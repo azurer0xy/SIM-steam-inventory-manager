@@ -1,13 +1,23 @@
 {
   "manifest_version": 3,
   "name": "Steam Batch Seller (页面内引擎)",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "在 steamcommunity.com 页面内运行的批量出售引擎：同源请求自带登录态，直接读取 g_sessionID/g_rgWalletInfo，无需后端桥接。",
-  "permissions": ["activeTab", "scripting"],
+  "minimum_chrome_version": "111",
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
   "host_permissions": ["*://steamcommunity.com/*"],
   "action": {
     "default_title": "Steam Batch Seller — 打开 Steam 市场页面使用面板",
-    "default_popup": "popup.html"
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
   },
   "content_scripts": [
     {

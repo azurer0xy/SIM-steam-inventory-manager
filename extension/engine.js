@@ -18,6 +18,10 @@
 
   // 手续费用 round（而非 floor）的币种；UAH(18) 在内 —— 用户钱包正是 UAH
   const ROUND_CODES = ['JPY', 'IDR', 'UAH', 'CLP', 'COP', 'TWD', 'KZT', 'CRC', 'UYU', 'KRW', 'VND'];
+  // 参考 Nuklon/Steam-Economy-Enhancer 的币种清单：这些币种在 Steam 价格字符串里
+  // 不带 2 位小数（SEE 注释中的 unit 字段是手续费取整步长，不是小数位，勿混用）。
+  // 解析 priceoverview 返回的价格时不能统一 ×100。
+  const ZERO_DECIMAL_CODES = [8, 24, 28, 29, 30, 34, 38]; // JPY CLP KRW VND IDR CRC UYU
   const CODE_TO_NAME = {
     1: 'USD', 2: 'GBP', 3: 'EUR', 5: 'RUB', 6: 'PLN', 7: 'BRL', 8: 'JPY', 9: 'NOK',
     10: 'SEK', 11: 'CHF', 12: 'RON', 13: 'TRY', 14: 'HKD', 15: 'AUD', 16: 'NZD',
@@ -34,6 +38,7 @@
   const publisherDefault = Number(wallet.wallet_publisher_fee_percent_default || 0.10);
   const minFee = Number(wallet.wallet_fee_minimum || 1);
   const feeBase = Number(wallet.wallet_fee_base || 0);
+  const priceUnit = ZERO_DECIMAL_CODES.includes(currencyCode) ? 1 : 100;
 
   function roundFee(x) {
     // JS Math.round 语义；x 为非负数
@@ -72,6 +77,9 @@
     const m = document.cookie.match(new RegExp('(?:^|;\\s*)' + name + '=([^;]+)'));
     return m ? decodeURIComponent(m[1]) : '';
   }
+  // sessionid 优先 cookie（与 SEE 的 readCookie 一致），cookie 被 HttpOnly 屏蔽时
+  // 回退页面全局变量 g_sessionID，避免以空 sessionid 批量提交触发风控。
+  function getSessionId() { return getCookie('sessionid') || window.g_sessionID || ''; }
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   // 分段睡眠：每 200ms 检查一次中止标志，点停止后最多等 200ms 而非整段 30-45s
   async function sleepInterruptible(ms) {
@@ -85,22 +93,42 @@
   }
   const randInt = (a, b) => a + Math.floor(Math.random() * (b - a + 1));
 
+  // 风控参数参考 Nuklon/Steam-Economy-Enhancer：
+  //   全局错误计数连续 5 次 4xx/429 即熔断（SEE request.errors），
+  //   市场请求之间留节流间隔（SEE complete 里的 delay=1000ms）。
+  let errorStreak = 0, circuitOpen = false, lastPriceAt = 0;
+  const PRICE_GAP_MS = 800;
+  const CIRCUIT_STATUSES = [400, 401, 403, 404, 405, 429];
+
   async function jsonFetch(url, options, attemptsLeft) {
-    const res = await fetch(url, Object.assign({ credentials: 'same-origin' }, options || {}));
-    // priceoverview 有速率限制，429 时按 Retry-After 退避重试（最多 3 次）
-    if (res.status === 429 && (attemptsLeft == null ? 3 : attemptsLeft) > 0) {
-      const left = attemptsLeft == null ? 3 : attemptsLeft;
-      const ra = Number(res.headers && res.headers.get && res.headers.get('Retry-After')) || 2;
-      await sleep(Math.min(ra, 10) * 1000);
-      return jsonFetch(url, options, left - 1);
+    if (circuitOpen) {
+      return { success: false, __httpStatus: 0, message: '连续错误过多，已熔断；刷新页面或稍后重试' };
     }
-    return res.json();
+    const res = await fetch(url, Object.assign({ credentials: 'same-origin' }, options || {}));
+    const status = Number(res.status) || 0;
+    if (status >= 400) {
+      errorStreak++;
+      if (CIRCUIT_STATUSES.includes(status) && errorStreak >= 5) circuitOpen = true;
+      // priceoverview 有速率限制，429 时按 Retry-After 退避重试（最多 3 次）
+      if (status === 429 && (attemptsLeft == null ? 3 : attemptsLeft) > 0) {
+        const left = attemptsLeft == null ? 3 : attemptsLeft;
+        const ra = Number(res.headers && res.headers.get && res.headers.get('Retry-After')) || 2;
+        await sleepInterruptible(Math.min(ra, 10) * 1000 + randInt(0, 300));
+        if (abortRequested) return { success: false, __httpStatus: 429, message: '已中止' };
+        return jsonFetch(url, options, left - 1);
+      }
+      let body = null;
+      try { body = await res.json(); } catch (e) { /* 429/5xx 常返回 HTML */ }
+      return Object.assign({ success: false, __httpStatus: status }, body || {});
+    }
+    errorStreak = 0;
+    try { return await res.json(); }
+    catch (e) { return { success: false, __httpStatus: status, message: '响应不是 JSON' }; }
   }
 
   function parsePrice(str) {
     if (!str) return 0;
-    // 注意：×100 假设货币有 2 位小数，面向 UAH/USD/EUR 等验证；
-    // JPY/KRW/VND 等零小数货币可能需调整倍数（已在 README 标注为已知限制）。
+    // 注意：JPY/KRW/VND 等零小数货币不能 ×100（见 ZERO_DECIMAL_CODES）。
     // Steam 价格字符串按地区本地化：美国 $12.00、欧洲 12,00 €、俄区 1 234,56 ₽。
     // 判断小数分隔符：与另一分隔符共存时取靠右者；仅一种时看其后是否恰好 2 位。
     let s = String(str).replace(/[^\d.,\s]/g, '').replace(/\s/g, '');
@@ -113,7 +141,7 @@
     if (decSep === ',') s = s.replace(/\./g, '').replace(',', '.');
     else s = s.replace(/,/g, '');
     const val = parseFloat(s);
-    return isNaN(val) ? 0 : Math.round(val * 100); // 转最小单位(分)
+    return isNaN(val) ? 0 : Math.round(val * priceUnit); // 转最小单位
   }
 
   // 中止标志：由外壳设置 window.SteamSeller.stop() 中断正在进行的批量出售
@@ -121,8 +149,10 @@
 
   const api = {
     meta: {
+      version: '1.1.0',
       currency_code: currencyCode,
       currency_name: currencyName,
+      price_unit: priceUnit,
       use_round: useRound,
       fee_percent: feePercent,
       publisher_fee: publisherDefault,
@@ -134,24 +164,44 @@
       return Promise.resolve({
         logged_in: !!sid && sid !== '0',
         steamid: sid || null,
-        sessionid: window.g_sessionID || getCookie('sessionid') || null,
+        sessionid: getSessionId() || null,
+        circuit_open: circuitOpen,
         currency: currencyName,
         wallet: wallet,
       });
     },
 
-    /** 抓取库存中可售物品 */
-    async loadInventory(appid, contextid) {
+    /** 清理中止/熔断状态；面板开始新一轮操作时调用 */
+    reset() { abortRequested = false; circuitOpen = false; errorStreak = 0; lastPriceAt = 0; },
+
+    /** 抓取库存中可售物品。Steam 大库存按 start_assetid 分页，此处自动翻页合并。 */
+    async loadInventory(appid, contextid, onProgress) {
       const sid = window.g_steamID;
       if (!sid || sid === '0') throw new Error('未登录 Steam');
-      const data = await jsonFetch(`/inventory/${sid}/${appid}/${contextid}`);
-      if (!data || !data.success) throw new Error('库存接口返回失败: ' + JSON.stringify(data));
+      const assets = [], descriptions = [];
+      const seenPages = new Set();
+      let start = null;
+      for (let page = 0; page < 50 && !abortRequested && !circuitOpen; page++) {
+        const url = `/inventory/${sid}/${appid}/${contextid}` +
+          (start ? `?start_assetid=${encodeURIComponent(start)}` : '');
+        const data = await jsonFetch(url);
+        if (!data || !data.success) throw new Error('库存接口返回失败: ' + JSON.stringify(data));
+        (data.descriptions || []).forEach((d) => descriptions.push(d));
+        (data.assets || []).forEach((a) => assets.push(a));
+        if (onProgress) onProgress(assets.length);
+        const more = !!(data.more || data.more_start);
+        const next = String(data.last_assetid || (more && assets.length ? assets[assets.length - 1].assetid : '') || '');
+        if (!more || !next || next === String(start) || seenPages.has(next)) break;
+        seenPages.add(next);
+        start = next;
+        await sleepInterruptible(200);
+      }
       const rgDesc = {};
-      (data.descriptions || []).forEach((d) => {
+      descriptions.forEach((d) => {
         rgDesc[d.classid + '_' + d.instanceid] = d;
       });
       const items = [];
-      (data.assets || []).forEach((a) => {
+      assets.forEach((a) => {
         const desc = rgDesc[a.classid + '_' + a.instanceid] || {};
         if (desc.marketable !== 1) return; // 不可上架的跳过
         const amount = parseInt(a.amount || 1);
@@ -171,13 +221,19 @@
       return items;
     },
 
-    /** 并发抓取市场底价（priceoverview），附加到 item.lowest（分，挂牌价） */
+    /** 抓取市场底价（priceoverview），附加到 item.lowest（最小单位，挂牌价）。
+     *  全局节流 + 熔断参考 SEE：priceoverview 是 429 高发端点，并发默认 2。 */
     async fetchPrices(items, concurrent, onProgress) {
-      concurrent = concurrent || 4;
+      concurrent = concurrent || 2;
       let idx = 0, done = 0;
       const total = items.length;
       async function worker() {
-        while (idx < total) {
+        while (idx < total && !abortRequested && !circuitOpen) {
+          // 请求之间留间隔，避免并发 worker 同时撞限流（SEE 的 market delay=1000ms）
+          const wait = lastPriceAt + PRICE_GAP_MS - Date.now();
+          if (wait > 0) await sleepInterruptible(wait);
+          if (abortRequested || circuitOpen) break;
+          lastPriceAt = Date.now();
           const item = items[idx++];
           try {
             const url = `/market/priceoverview/?appid=${item.appid}&currency=${currencyCode}&market_hash_name=${encodeURIComponent(item.name)}`;
@@ -199,20 +255,22 @@
      *  返回 [{...item, ok, received, listing, error}]，供预览与 sell 共用定价逻辑。 */
     plan(items, opts) {
       opts = opts || {};
+      const undercut = Math.max(0, Number(opts.undercut) || 0);
+      const minReceived = Math.max(0, Number(opts.minReceived) || 0);
       return items.map((item) => {
         const out = { name: item.name, assetid: item.assetid, amount: item.amount,
                       appid: item.appid, contextid: item.contextid, market_fee: item.market_fee,
                       lowest: item.lowest, ok: false, received: 0, listing: 0, error: '' };
         let received;
         if (opts.priceMode === 'fixed') {
-          received = opts.fixedPrice;
+          received = Math.round(Number(opts.fixedPrice) || 0);
         } else {
           if (!item.lowest) { out.error = '无市场底价'; return out; }
-          // lowest 是买家挂牌价 -> 反推到手价，再减 undercut(分)
-          received = receivedFromListing(item.lowest, item.market_fee) - (opts.undercut || 0);
+          // lowest 是买家挂牌价 -> 反推到手价，再减 undercut(最小单位)
+          received = receivedFromListing(item.lowest, item.market_fee) - undercut;
         }
         if (!received || received < 1) { out.error = '价格低于最低可上架额'; return out; }
-        if (opts.minReceived && received < opts.minReceived) { out.error = '低于设定的最低到手价'; return out; }
+        if (minReceived && received < minReceived) { out.error = '低于设定的最低到手价'; return out; }
         // sellitem.price 是「卖家到手价」(before fees)，Steam 自动加手续费。
         // listing(买家价)仅用于展示，不提交。
         const listing = listingFromReceived(received, item.market_fee).price;
@@ -236,11 +294,20 @@
       const retryMax = opts.retryWaitMax != null ? opts.retryWaitMax : 45000;
       const maxRetries = opts.maxRetries != null ? opts.maxRetries : 3;
       const report = { total: items.length, success: 0, failed: 0, skipped: 0, aborted: false, results: [] };
+      const sessionid = getSessionId();
+      // 没有 sessionid 时绝不以空值提交（会被 Steam 判为异常请求/风控）
+      if (!sessionid) {
+        items.forEach((it) => report.results.push({ name: it.name, assetid: it.assetid,
+          ok: false, error: '缺少 sessionid：请刷新 Steam 页面并确认已登录' }));
+        report.failed = items.length;
+        report.aborted = true;
+        return report;
+      }
       const plans = this.plan(items, opts); // 复用同一定价逻辑
       let stopHit = false;
 
       for (let i = 0; i < items.length; i++) {
-        if (abortRequested) { stopHit = true; break; }
+        if (abortRequested || circuitOpen) { stopHit = true; break; }
         const item = items[i];
         const p = plans[i];
         const base = { name: item.name, assetid: item.assetid, amount: item.amount };
@@ -259,7 +326,7 @@
           if (abortRequested) { abortInRetry = true; break; }
           try {
             const body = new URLSearchParams({
-              sessionid: getCookie('sessionid'),
+              sessionid: sessionid,
               appid: item.appid,
               contextid: item.contextid,
               assetid: item.assetid,
@@ -319,7 +386,7 @@
     },
 
     cancel(listingId) {
-      const body = new URLSearchParams({ sessionid: getCookie('sessionid') });
+      const body = new URLSearchParams({ sessionid: getSessionId() });
       return jsonFetch(`/market/removelisting/${listingId}`, { method: 'POST', body: body });
     },
   };

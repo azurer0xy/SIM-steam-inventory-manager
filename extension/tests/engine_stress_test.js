@@ -36,6 +36,7 @@ function makeEnv(opts = {}) {
     sellHandler: opts.sellHandler || null,   // (body, n) -> response 对象
     priceHandler: opts.priceHandler || null, // (url, n) -> response 对象（可含 __httpStatus）
     inventoryResponse: opts.inventoryResponse || null,
+    inventoryHandler: opts.inventoryHandler || null,   // (url, n) -> 分页响应
     headers: opts.headers || {},             // 模拟 Retry-After 等响应头
   };
 
@@ -75,7 +76,10 @@ function makeEnv(opts = {}) {
     }
     if (url.indexOf('/inventory/') !== -1) {
       state.inventoryCalls++;
-      return makeResponse(state.inventoryResponse || { success: true, assets: [], descriptions: [] });
+      const r = state.inventoryHandler
+        ? state.inventoryHandler(url, state.inventoryCalls)
+        : (state.inventoryResponse || { success: true, assets: [], descriptions: [] });
+      return makeResponse(r && r.__httpStatus ? r.body : r, r && r.__httpStatus);
     }
     return makeResponse({ success: false });
   }
@@ -90,10 +94,10 @@ function makeEnv(opts = {}) {
 
   const windowObj = {
     g_steamID: opts.steamid !== undefined ? opts.steamid : '76561198000000000',
-    g_sessionID: 'TESTSESSION',
+    g_sessionID: opts.sessionId !== undefined ? opts.sessionId : 'TESTSESSION',
     g_rgWalletInfo: wallet,
   };
-  const documentObj = { cookie: opts.cookie || 'sessionid=TESTSESSION' };
+  const documentObj = { cookie: opts.cookie !== undefined ? opts.cookie : 'sessionid=TESTSESSION' };
 
   const sandbox = {
     window: windowObj,
@@ -339,6 +343,87 @@ async function run() {
     assert(rep.success === 1000, '应全部成功, 实际 ' + rep.success);
     assert(rep.success + rep.failed + rep.skipped === rep.total, '计数不守恒');
     assert(env.state.sellCalls.length === 1000, '提交次数应为 1000');
+  });
+
+  await test('sessionid 回退：cookie 缺失时读 g_sessionID', async () => {
+    const env = makeEnv({ cookie: '' });
+    const rep = await env.api.sell(mkItems(1), { delayMin: 0, delayMax: 0 });
+    assert(rep.success === 1, '应上架成功');
+    assert(env.state.sellCalls[0].sessionid === 'TESTSESSION',
+      'sessionid 应回退到 g_sessionID, 实际 ' + env.state.sellCalls[0].sessionid);
+  });
+
+  await test('sessionid 全缺失：不提交且计数守恒', async () => {
+    const env = makeEnv({ cookie: '', sessionId: null });
+    const rep = await env.api.sell(mkItems(3), { delayMin: 0, delayMax: 0 });
+    assert(env.state.sellCalls.length === 0, '不应提交任何 sellitem');
+    assert(rep.failed === 3 && rep.success + rep.failed + rep.skipped === rep.total, '计数不守恒');
+    assert((await env.api.status()).sessionid === null, 'status 应报告 sessionid 缺失');
+  });
+
+  await test('库存分页：more/last_assetid 自动翻页合并', async () => {
+    const env = makeEnv({
+      inventoryHandler: (url, n) => (n === 1
+        ? { success: true, more: true, last_assetid: 'p2',
+            descriptions: [{ classid: '1', instanceid: '1', marketable: 1, market_hash_name: 'A' }],
+            assets: [{ assetid: 'a1', classid: '1', instanceid: '1', appid: 730, contextid: 2, amount: 1 }] }
+        : { success: true, more: false,
+            descriptions: [{ classid: '2', instanceid: '2', marketable: 1, market_hash_name: 'B' }],
+            assets: [{ assetid: 'a2', classid: '2', instanceid: '2', appid: 730, contextid: 2, amount: 1 }] }),
+    });
+    const items = await env.api.loadInventory('730', '2');
+    assert(items.length === 2 && items[1].name === 'B',
+      '应合并两页, 实际 ' + JSON.stringify(items.map((i) => i.name)));
+    assert(env.state.inventoryCalls === 2, '应请求 2 页, 实际 ' + env.state.inventoryCalls);
+  });
+
+  await test('零小数币种：JPY 价格不 ×100（SEE 币种清单）', async () => {
+    const env = makeEnv({ wallet: { wallet_currency_code: 8 },
+      priceHandler: () => ({ success: true, lowest_price: '\u00a51,234' }) });
+    const items = [{ appid: '730', contextid: '2', name: 'X', lowest: null }];
+    await env.api.fetchPrices(items, 1);
+    assert(env.api.meta.price_unit === 1, 'price_unit 应为 1');
+    assert(items[0].lowest === 1234, 'JPY 应为 1234 最小单位, 实际 ' + items[0].lowest);
+  });
+
+  await test('风控熔断：连续 5 次 429 后停止请求并可 reset（SEE 策略）', async () => {
+    const env = makeEnv({ headers: { 'Retry-After': '0.001' },
+      priceHandler: () => ({ __httpStatus: 429, body: { __notJson: true } }) });
+    const many = Array.from({ length: 8 }, (_, i) =>
+      ({ appid: '730', contextid: '2', name: 'I' + i, lowest: null }));
+    await env.api.fetchPrices(many, 1);
+    assert((await env.api.status()).circuit_open === true, '应触发熔断');
+    const before = env.state.priceCalls;
+    await env.api.fetchPrices(many, 1);
+    assert(env.state.priceCalls === before, '熔断后不应再发请求');
+    env.api.reset();
+    assert((await env.api.status()).circuit_open === false, 'reset 应清熔断');
+  });
+
+  await test('抓底价可中止：stop() 后不再发请求', async () => {
+    let apiRef = null;
+    const env = makeEnv({ priceHandler: () => {
+      if (apiRef) apiRef.stop();
+      return { success: true, lowest_price: '$10.00' };
+    } });
+    apiRef = env.api;
+    await env.api.fetchPrices(mkItems(10), 1);
+    assert(env.state.priceCalls === 1, 'stop 后应只有 1 次请求, 实际 ' + env.state.priceCalls);
+  });
+
+  await test('4xx 非 JSON 响应：给出明确错误而非解析异常', async () => {
+    const env = makeEnv({ inventoryHandler: () => ({ __httpStatus: 403, body: { __notJson: true } }) });
+    let err = '';
+    try { await env.api.loadInventory('730', '2'); } catch (e) { err = String(e); }
+    assert(err.indexOf('库存接口返回失败') !== -1, '应给出明确错误, 实际 ' + err);
+  });
+
+  await test('定价参数数值化：fixedPrice / minReceived 字符串输入', async () => {
+    const env = makeEnv();
+    const p = env.api.plan(
+      [{ name: 'A', assetid: 'a', appid: '730', contextid: '2', amount: 1, market_fee: null, lowest: 2000 }],
+      { priceMode: 'fixed', fixedPrice: '1000', undercut: '-5', minReceived: '10' });
+    assert(p[0].ok && p[0].received === 1000, 'fixedPrice 应数值化, 实际 ' + p[0].received);
   });
 
   /* ---------------------------------------------------------------- */
