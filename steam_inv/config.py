@@ -11,32 +11,34 @@ from typing import Any, Dict, Optional
 
 DEFAULTS: Dict[str, Any] = {
     "steamid": "",
-    "api_key": "",
     "sessionid": "",
     "language": "english",
     "currency": 1,  # 1 = USD, 23 = CNY
-    "appids": [730, 440, 570, 753],  # CS2, TF2, Dota 2, Steam
+    "appids": [730, 440, 570, 753],
     "contextid": "2",
-    "request_timeout": 15,
     "max_retries": 3,
     "sell_delay_seconds": 1.5,
     "cache_ttl_seconds": 900,
+    "browser_headless": False,
+    "browser_port": 9223,
+    "icon_size": 96,
 }
 
 
 @dataclass
 class Config:
     steamid: str = ""
-    api_key: str = ""
     sessionid: str = ""
     language: str = "english"
     currency: int = 1
     appids: Any = None
     contextid: str = "2"
-    request_timeout: int = 15
     max_retries: int = 3
     sell_delay_seconds: float = 1.5
     cache_ttl_seconds: int = 900
+    browser_headless: bool = False
+    browser_port: int = 9223
+    icon_size: int = 96
 
     def __post_init__(self) -> None:
         if self.appids is None:
@@ -47,10 +49,13 @@ class Config:
         raw: Dict[str, Any] = dict(DEFAULTS)
         if path and Path(path).exists():
             with open(path, "r", encoding="utf-8") as f:
-                raw.update(json.load(f))
+                saved = json.load(f)
+            # 已废弃字段（直连 / WebAPI / SNI 绕过）不再读取
+            for key in DEFAULTS:
+                if key in saved:
+                    raw[key] = saved[key]
         env_map = {
             "STEAMID": "steamid",
-            "STEAM_API_KEY": "api_key",
             "STEAM_SESSIONID": "sessionid",
             "STEAM_LANGUAGE": "language",
             "STEAM_CURRENCY": "currency",

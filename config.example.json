@@ -1,13 +1,14 @@
 {
   "steamid": "76561198000000000",
-  "api_key": "",
   "sessionid": "",
   "language": "english",
   "currency": 1,
   "appids": [730, 440, 570, 753],
   "contextid": "2",
-  "request_timeout": 15,
   "max_retries": 3,
   "sell_delay_seconds": 1.5,
-  "cache_ttl_seconds": 900
+  "cache_ttl_seconds": 900,
+  "browser_headless": false,
+  "browser_port": 9223,
+  "icon_size": 96
 }

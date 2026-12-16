@@ -9,3 +9,6 @@ inventory_snapshot.json
 demo_snapshot.json
 sell_report.json
 .pytest_cache/
+build/
+dist/
+*.spec

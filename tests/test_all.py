@@ -113,6 +113,21 @@ class ParseTests(unittest.TestCase):
         self.assertEqual(items[0].rarity, "Classified")
         self.assertTrue(items[0].is_sellable)
 
+    def test_icon_url_is_kept(self):
+        raw = {
+            "assets": [
+                {"id": "1", "classid": "10", "instanceid": "20",
+                 "appid": 730, "contextid": "2", "amount": "1"}
+            ],
+            "descriptions": [
+                {"classid": "10", "instanceid": "20", "name": "AK-47 | Redline",
+                 "market_hash_name": "AK-47 | Redline",
+                 "icon_url": "fakeicon"}
+            ],
+        }
+        item = SteamClient(Config()).parse_inventory(raw, 730)[0]
+        self.assertEqual(item.icon_url, "fakeicon")
+
 
 if __name__ == "__main__":
     unittest.main()

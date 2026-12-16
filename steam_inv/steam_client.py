@@ -1,9 +1,14 @@
-"""Steam Community / Web API client with offline parsing support."""
+"""Steam inventory client - browser channel only.
+
+All community requests are made by a real Edge/Chrome tab through the CDP
+bridge, so no direct HTTP / SNI-bypass / WebAPI fallback paths remain.
+"""
 
 from __future__ import annotations
 
 import time
 from typing import Any, Dict, List, Optional
+from urllib.parse import urlencode
 
 from .config import Config
 from .models import InventoryItem, InventorySnapshot
@@ -18,68 +23,111 @@ class SteamError(RuntimeError):
 
 
 class SteamClient:
-    """Thin, testable wrapper around Steam endpoints.
-
-    Pass a custom ``session`` (e.g. ``requests.Session``) to enable real HTTP;
-    the default uses a lazily-imported requests session.
-    """
+    """Inventory client that uses a browser tab as its only HTTP transport."""
 
     def __init__(self, config: Config, session: Any = None) -> None:
         self.config = config
-        self._session = session
+        self._bridge: Any = None
 
-    @property
-    def session(self) -> Any:
-        if self._session is None:
-            try:
-                import requests  # type: ignore
-            except ImportError as exc:  # pragma: no cover - dependency guard
-                raise SteamError(
-                    "requests is required for online mode: pip install requests"
-                ) from exc
-            self._session = requests.Session()
-            self._session.headers.update(
-                {"User-Agent": "steam-inventory-manager/1.0 (+https://github.com)"}
+    # ---------- browser channel ----------
+    def _get_bridge(self) -> Any:
+        if self._bridge is None:
+            from .browser_bridge import BrowserBridge
+
+            self._bridge = BrowserBridge(
+                port=getattr(self.config, "browser_port", 9223),
+                headless=getattr(self.config, "browser_headless", False),
             )
-        return self._session
+        return self._bridge
+
+    def close(self) -> None:
+        if self._bridge is not None:
+            self._bridge.close()
+            self._bridge = None
 
     # ---------- inventory ----------
     def fetch_inventory(
         self, appid: int, contextid: Optional[str] = None
     ) -> Dict[str, Any]:
-        """Fetch raw inventory JSON for one app context."""
+        """Fetch a full inventory through the browser, following Steam pagination."""
+        from .browser_bridge import BrowserBridgeError
+
+        bridge = self._get_bridge()
         ctx = contextid or self.config.contextid
         url = INVENTORY_URL.format(
             steamid=self.config.steamid, appid=appid, contextid=ctx
         )
-        for attempt in range(1, self.config.max_retries + 1):
-            try:
-                resp = self.session.get(
-                    url,
-                    params={"l": self.config.language, "count": 5000},
-                    timeout=self.config.request_timeout,
-                )
-                if resp.status_code == 429:
-                    time.sleep(attempt * 2)
-                    continue
+        params: Dict[str, Any] = {"l": self.config.language, "count": 75}
+        assets: List[Dict[str, Any]] = []
+        descriptions: Dict[str, Dict[str, Any]] = {}
+        seen_assets: set = set()
+
+        try:
+            for page in range(20):  # Steam returns ~75 assets per response
+                resp = None
+                last_error: Optional[Exception] = None
+                for retry in range(max(1, self.config.max_retries)):
+                    try:
+                        candidate = bridge.request(url, params=params)
+                        if candidate.status_code == 429:
+                            wait = 5 * (retry + 1)
+                            retry_after = candidate.headers.get("Retry-After", "")
+                            if retry_after.isdigit():
+                                wait = max(wait, min(int(retry_after), 60))
+                            last_error = SteamError(
+                                f"Steam 限流(429)，等待 {wait}s 后重试"
+                            )
+                            time.sleep(wait)
+                            continue
+                        resp = candidate
+                        break
+                    except Exception as exc:
+                        last_error = exc
+                        time.sleep(1.0 + retry)
+                if resp is None:
+                    raise BrowserBridgeError(str(last_error))
                 resp.raise_for_status()
                 data = resp.json()
                 if data.get("success") is False:
-                    raise SteamError(f"Steam returned failure for appid {appid}")
-                return data
-            except SteamError:
-                raise
-            except Exception as exc:
-                if attempt == self.config.max_retries:
-                    raise SteamError(f"Failed to fetch inventory {appid}: {exc}") from exc
-                time.sleep(attempt)
-        raise SteamError(f"Failed to fetch inventory {appid}")
+                    raise SteamError(
+                        f"Steam 返回失败：appid {appid} 库存不可用（可能设为私密）"
+                    )
+                for asset in data.get("assets", []):
+                    key = str(asset.get("assetid"))
+                    if key and key not in seen_assets:
+                        seen_assets.add(key)
+                        assets.append(asset)
+                for desc in data.get("descriptions", []):
+                    key = f"{desc.get('classid')}:{desc.get('instanceid')}"
+                    descriptions[key] = desc
+                if not data.get("more_items") or not data.get("last_assetid"):
+                    break
+                params["start_assetid"] = data["last_assetid"]
+                time.sleep(2.5)  # 模拟人工翻页，降低触发限流概率
+        except SteamError:
+            raise
+        except BrowserBridgeError as exc:
+            raise SteamError(f"浏览器抓取库存 {appid} 失败：{exc}") from exc
+        except Exception as exc:
+            raise SteamError(f"浏览器抓取库存 {appid} 失败：{exc}") from exc
+
+        return {
+            "success": True,
+            "assets": assets,
+            "inventory": assets,
+            "descriptions": list(descriptions.values()),
+            "total_inventory_count": len(assets),
+        }
 
     def fetch_all(self) -> InventorySnapshot:
-        """Fetch and merge inventories across configured app ids."""
-        snapshot = InventorySnapshot(steamid=self.config.steamid, appids=list(self.config.appids))
+        """Fetch and merge all configured game inventories."""
+        snapshot = InventorySnapshot(
+            steamid=self.config.steamid, appids=list(self.config.appids)
+        )
         game_names = self._known_game_names()
-        for appid in self.config.appids:
+        for index, appid in enumerate(self.config.appids):
+            if index:
+                time.sleep(5.0)  # 游戏之间间隔，避免按 IP 限流
             raw = self.fetch_inventory(appid)
             snapshot.items.extend(self.parse_inventory(raw, appid, game_names))
         return snapshot
@@ -140,21 +188,19 @@ class SteamClient:
     def fetch_price(self, market_hash_name: str, appid: int) -> Optional[int]:
         """Return lowest listing price in cents, or None if unavailable."""
         try:
-            resp = self.session.get(
+            resp = self._get_bridge().request(
                 PRICE_URL,
                 params={
                     "appid": appid,
                     "currency": self.config.currency,
                     "market_hash_name": market_hash_name,
                 },
-                timeout=self.config.request_timeout,
             )
             resp.raise_for_status()
             data = resp.json()
             if not data.get("success"):
                 return None
-            lowest = data.get("lowest_price") or ""
-            return self.parse_price_to_cents(lowest)
+            return self.parse_price_to_cents(data.get("lowest_price") or "")
         except Exception:
             return None
 
@@ -178,7 +224,6 @@ class SteamClient:
         if not digits:
             return None
         if decimal_seen and decimal_places == 0:
-            # separator used as thousands grouping, ignore it
             return int(digits)
         value = int(digits)
         if not decimal_seen:
@@ -203,8 +248,13 @@ class SteamClient:
             return {"ok": True, "dry_run": True, "payload": payload}
         if not self.config.sessionid:
             return {"ok": False, "error": "sessionid not configured", "payload": payload}
-        resp = self.session.post(
-            SELL_URL, data=payload, timeout=self.config.request_timeout
+        bridge = self._get_bridge()
+        bridge.open_inventory(self.config.steamid, item.appid, item.contextid)
+        resp = bridge.request(
+            SELL_URL,
+            method="POST",
+            headers={"Content-Type": "application/x-www-form-urlencoded"},
+            body=urlencode(payload),
         )
         resp.raise_for_status()
         data = resp.json()
