@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /* ============================================================================
- * engine_stress_test.js —— embedded/engine.js 压力与边界测试
+ * engine_stress_test.js —— extension/engine.js 压力与边界测试
  *
  * 用 Node 的 vm 模拟 Steam 页面环境（window / document / fetch / cookie），
  * 不依赖真实账号即可覆盖：
@@ -21,7 +21,7 @@ const fs = require('fs');
 const vm = require('vm');
 const path = require('path');
 
-const ENGINE_PATH = path.join(__dirname, '..', 'embedded', 'engine.js');
+const ENGINE_PATH = path.join(__dirname, '..', 'engine.js');
 const ENGINE = fs.readFileSync(ENGINE_PATH, 'utf8');
 
 /* ------------------------------------------------------------------ */

@@ -35,7 +35,7 @@
 | 文件 | 作用 |
 |---|---|
 | `manifest.json` | MV3 清单；content script 以 `world: "MAIN"` 注入社区域 |
-| `engine.js` | 页面内引擎（源自 `embedded/engine.js`，已过 13 项压力测试）：库存/底价/定价/上架/退避/中止。暴露 `window.SteamSeller` |
+| `engine.js` | 页面内引擎（已过 13 项压力测试）：库存/底价/定价/上架/退避/中止。暴露 `window.SteamSeller` |
 | `panel.js` | 页面内浮动面板（Shadow DOM 隔离），直接调用引擎 |
 | `popup.html` | 工具栏弹窗，引导打开 Steam 市场页 |
 | `tests/test_e2e.py` | Playwright 加载真实扩展 + mock Steam 的端到端测试 |
@@ -53,8 +53,8 @@
 # 端到端：加载真实扩展 + mock Steam 页面/接口（需 xvfb 提供显示）
 xvfb-run -a python3.11 extension/tests/test_e2e.py
 
-# 引擎压力/边界测试（与 embedded 共用同一引擎）
-node tests/engine_stress_test.js
+# 引擎压力/边界测试（直接读 extension/engine.js）
+node extension/tests/engine_stress_test.js
 ```
 
 端到端测试覆盖：扩展被浏览器加载、MAIN world 注入、面板驱动引擎完成
