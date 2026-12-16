@@ -73,19 +73,50 @@
     return m ? decodeURIComponent(m[1]) : '';
   }
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  // 分段睡眠：每 200ms 检查一次中止标志，点停止后最多等 200ms 而非整段 30-45s
+  async function sleepInterruptible(ms) {
+    const step = 200;
+    let waited = 0;
+    while (waited < ms && !abortRequested) {
+      const t = Math.min(step, ms - waited);
+      await sleep(t);
+      waited += t;
+    }
+  }
   const randInt = (a, b) => a + Math.floor(Math.random() * (b - a + 1));
 
-  async function jsonFetch(url, options) {
+  async function jsonFetch(url, options, retry429) {
     const res = await fetch(url, Object.assign({ credentials: 'same-origin' }, options || {}));
+    // priceoverview 有速率限制，429 时按 Retry-After 退避重试（最多 3 次）
+    if (res.status === 429 && retry429 !== false) {
+      const ra = Number(res.headers && res.headers.get && res.headers.get('Retry-After')) || 2;
+      await sleep(Math.min(ra, 10) * 1000);
+      return jsonFetch(url, options, false);
+    }
     return res.json();
   }
 
   function parsePrice(str) {
     if (!str) return 0;
-    const m = String(str).replace(/,/g, '').match(/[\d.]+/);
-    if (!m) return 0;
-    return Math.round(parseFloat(m[0]) * 100); // 转最小单位(分)
+    // 注意：×100 假设货币有 2 位小数，面向 UAH/USD/EUR 等验证；
+    // JPY/KRW/VND 等零小数货币可能需调整倍数（已在 README 标注为已知限制）。
+    // Steam 价格字符串按地区本地化：美国 $12.00、欧洲 12,00 €、俄区 1 234,56 ₽。
+    // 判断小数分隔符：与另一分隔符共存时取靠右者；仅一种时看其后是否恰好 2 位。
+    let s = String(str).replace(/[^\d.,\s]/g, '').replace(/\s/g, '');
+    const lastComma = s.lastIndexOf(',');
+    const lastDot = s.lastIndexOf('.');
+    let decSep = null;
+    if (lastComma >= 0 && lastDot >= 0) decSep = lastComma > lastDot ? ',' : '.';
+    else if (lastComma >= 0) decSep = (s.length - lastComma - 1 === 2) ? ',' : null;
+    else if (lastDot >= 0) decSep = (s.length - lastDot - 1 === 2) ? '.' : null;
+    if (decSep === ',') s = s.replace(/\./g, '').replace(',', '.');
+    else s = s.replace(/,/g, '');
+    const val = parseFloat(s);
+    return isNaN(val) ? 0 : Math.round(val * 100); // 转最小单位(分)
   }
+
+  // 中止标志：由外壳设置 window.SteamSeller.stop() 中断正在进行的批量出售
+  let abortRequested = false;
 
   const api = {
     meta: {
@@ -163,59 +194,62 @@
       return items;
     },
 
+    /** 计算定价方案（不提交）。opts: {priceMode, undercut, fixedPrice, minReceived}
+     *  返回 [{...item, ok, received, listing, error}]，供预览与 sell 共用定价逻辑。 */
+    plan(items, opts) {
+      opts = opts || {};
+      return items.map((item) => {
+        const out = { name: item.name, assetid: item.assetid, amount: item.amount,
+                      appid: item.appid, contextid: item.contextid, market_fee: item.market_fee,
+                      lowest: item.lowest, ok: false, received: 0, listing: 0, error: '' };
+        let received;
+        if (opts.priceMode === 'fixed') {
+          received = opts.fixedPrice;
+        } else {
+          if (!item.lowest) { out.error = '无市场底价'; return out; }
+          // lowest 是买家挂牌价 -> 反推到手价，再减 undercut(分)
+          received = receivedFromListing(item.lowest, item.market_fee) - (opts.undercut || 0);
+        }
+        if (!received || received < 1) { out.error = '价格低于最低可上架额'; return out; }
+        if (opts.minReceived && received < opts.minReceived) { out.error = '低于设定的最低到手价'; return out; }
+        // sellitem.price 是「卖家到手价」(before fees)，Steam 自动加手续费。
+        // listing(买家价)仅用于展示，不提交。
+        const listing = listingFromReceived(received, item.market_fee).price;
+        if (listing < minFee * 2) { out.error = '挂牌价低于钱包最低价'; return out; }
+        out.ok = true; out.received = received; out.listing = listing;
+        return out;
+      });
+    },
+
+    /** 请求中止当前批量出售 */
+    stop() { abortRequested = true; },
+
     /** 批量上架。opts: {priceMode:'undercut'|'fixed', undercut:分, fixedPrice:分,
      *  minReceived:分, delayMin, delayMax, retryWaitMin, retryWaitMax, maxRetries, onProgress } */
     async sell(items, opts) {
       opts = opts || {};
+      abortRequested = false;
       const delayMin = opts.delayMin != null ? opts.delayMin : 1200;
       const delayMax = opts.delayMax != null ? opts.delayMax : 1800;
       const retryMin = opts.retryWaitMin != null ? opts.retryWaitMin : 30000;
       const retryMax = opts.retryWaitMax != null ? opts.retryWaitMax : 45000;
       const maxRetries = opts.maxRetries != null ? opts.maxRetries : 3;
       const report = { total: items.length, success: 0, failed: 0, skipped: 0, aborted: false, results: [] };
-      let fatalHit = false;
+      const plans = this.plan(items, opts); // 复用同一定价逻辑
+      let stopHit = false;
 
       for (let i = 0; i < items.length; i++) {
+        if (abortRequested) { stopHit = true; break; }
         const item = items[i];
+        const p = plans[i];
         const base = { name: item.name, assetid: item.assetid, amount: item.amount };
-        if (fatalHit) {
+        if (!p.ok) {
           report.skipped++;
-          report.results.push(Object.assign({}, base, { ok: false, skipped: true, error: '前序发生致命错误，已中止' }));
+          report.results.push(Object.assign({}, base, { ok: false, skipped: true, error: p.error }));
           continue;
         }
-
-        // 定价：得到「卖家到手价 received(分)」，再换算成挂牌价提交
-        let received;
-        if (opts.priceMode === 'fixed') {
-          received = opts.fixedPrice;
-        } else {
-          if (!item.lowest) {
-            report.skipped++;
-            report.results.push(Object.assign({}, base, { ok: false, skipped: true, error: '无市场底价' }));
-            continue;
-          }
-          // lowest 是买家挂牌价 -> 先反推底价对应的到手价，再减 undercut(分)
-          received = receivedFromListing(item.lowest, item.market_fee) - (opts.undercut || 0);
-        }
-        if (!received || received < 1) {
-          report.skipped++;
-          report.results.push(Object.assign({}, base, { ok: false, skipped: true, error: '价格低于最低可上架额' }));
-          continue;
-        }
-        if (opts.minReceived && received < opts.minReceived) {
-          report.skipped++;
-          report.results.push(Object.assign({}, base, { ok: false, skipped: true, error: '低于设定的最低到手价' }));
-          continue;
-        }
-        // sellitem.price 就是「卖家到手价」(before fees)，Steam 自动加手续费显示给买家。
-        // 这是 SEE 的做法：sellItem(item, sellPrice)，日志 "you will receive sellPrice"。
-        // listing(买家价)仅用于展示，不提交。
-        const listing = listingFromReceived(received, item.market_fee).price;
-        if (listing < minFee * 2) {
-          report.skipped++;
-          report.results.push(Object.assign({}, base, { ok: false, skipped: true, error: '挂牌价低于钱包最低价' }));
-          continue;
-        }
+        const received = p.received;
+        const listing = p.listing;
 
         // 提交（带有限重试）—— 提交的是到手价 received，不是 listing
         let attempt = 0, ok = false, message = '', isFatal = false;
@@ -237,21 +271,17 @@
             if (FATAL_MARKERS.some((m) => low.includes(m))) { isFatal = true; break; }
             if (RETRY_MESSAGES.some((m) => message.startsWith(m)) && attempt < maxRetries) {
               attempt++;
-              await sleep(randInt(retryMin, retryMax));
+              await sleepInterruptible(randInt(retryMin, retryMax));
               continue;
             }
             break;
           } catch (e) {
             message = String(e && e.message || e);
-            if (attempt < maxRetries) { attempt++; await sleep(randInt(retryMin, retryMax)); continue; }
+            if (attempt < maxRetries) { attempt++; await sleepInterruptible(randInt(retryMin, retryMax)); continue; }
             break;
           }
         }
 
-        if (isFatal) {
-          for (let j = i + 1; j < items.length; j++) report.skipped++;
-          fatalHit = true;
-        }
         if (ok) report.success++; else if (!isFatal) report.failed++;
         const rec = Object.assign({}, base, {
           ok: ok, received: received, listing: listing,
@@ -259,9 +289,19 @@
         });
         report.results.push(rec);
         if (opts.onProgress) opts.onProgress(i + 1, items.length, rec);
-        if (i < items.length - 1) await sleep(randInt(1000, 1500));
+        if (isFatal) { stopHit = true; break; } // 致命错误立即中止，剩余项统一计 skipped
+        if (abortRequested) { stopHit = true; break; }
+        if (i < items.length - 1) await sleep(randInt(delayMin, delayMax));
       }
-      report.aborted = fatalHit;
+      if (stopHit) {
+        const processed = report.results.length;
+        for (let i = processed; i < items.length; i++) {
+          report.skipped++;
+          report.results.push({ name: items[i].name, assetid: items[i].assetid,
+                                ok: false, skipped: true, error: '已中止，未提交' });
+        }
+      }
+      report.aborted = stopHit;
       return report;
     },
 
