@@ -17,14 +17,17 @@
 1. 打开 `chrome://extensions`（Edge 为 `edge://extensions`）
 2. 右上角打开「开发者模式」
 3. 点「加载已解压的扩展程序」，选择本 `extension` 目录
-4. 工具栏出现插件图标；登录后打开 Steam 市场页面，右下角出现圆形 **S** 按钮，点开面板
+4. 工具栏出现插件图标（Steam 官方图标的**反转色**版本：浅色底 + 深蓝 logo）；
+   登录后打开 Steam 市场页面，右下角出现同款圆形 Steam 图标按钮，点开面板
 
 > Firefox 可在 `about:debugging` →「临时载入附加组件」选择 `manifest.json` 测试（MV3 `world:MAIN` 需较新版本）。
 
 ## 使用流程
 
 1. 在 Steam 页面登录你的账号
-2. 点右下角 **S** 打开面板，确认顶部状态为「已登录」（含 steamid、钱包币种、手续费规则）
+2. 点右下角圆形 Steam 图标打开面板，确认顶部状态为「已登录」（含 steamid、钱包币种、手续费规则）
+   想确认是否为最新版，可点顶栏「检查更新」：会拉取 GitHub 最新版本并与当前版本比较，
+   提示「已是最新」或「发现新版本 + 查看更新链接」（失败时给出手动查看入口）
 3. 选游戏 →「抓库存」（自动过滤不可上架物品）
 4.「抓底价」（并发抓 `priceoverview`，本地化价格解析）
 5. 定价模式默认「跟随市场最低价」（压价 0，即按市场在售最低价挂牌）；
@@ -49,12 +52,14 @@
 | `tests/simulation_test.js` | 真实场景模拟（11 场景）：多钱包配置矩阵、完整流程、混合结果、限流恢复 |
 | `tests/test_e2e.py` | Playwright 加载真实扩展 + mock Steam 的端到端测试 + UI 风格断言 |
 | `tests/test_stacking_e2e.py` | 堆叠 + 批量出售端到端测试（同名合并 ×N / 计数 / 全部串行上架 / 售出移除） |
+| `tests/test_update_e2e.py` | 检查更新端到端测试（已是最新/发现新版本/失败降级 + 反转色图标校验） |
 
 面板采用 Steam 官方视觉语言：深蓝黑渐变顶栏、蓝色/绿色渐变按钮（对应 Steam 的导航与购买按钮）、
 现代化系统字体栈（`-apple-system / Segoe UI / 微软雅黑`，比 Arial 更精致）、方正小圆角、
 蓝色分区标题 `#66c0f4`、终端风格日志框与自定义滚动条。
 出售区为借鉴 CS2 库存 App 的**两列物品堆叠卡片网格**（磨损条/缩略图/磨损标签/名称/橙色价格/`×N` 角标），
 无多选控件，底部 sticky 常驻「批量出售全部」。UI 全部在 Shadow DOM 内，不污染 Steam 原页面。
+扩展图标与悬浮球采用 Steam 官方活塞 logo 的**颜色反转版**（官方深底浅 logo → 浅底深蓝 logo）。
 
 ## 定价语义
 
@@ -80,6 +85,9 @@ xvfb-run -a python3.11 extension/tests/test_e2e.py
 
 # 4) 堆叠 + 批量出售端到端测试（同名合并 ×N / 全部串行上架 / 售出移除）
 xvfb-run -a python3.11 extension/tests/test_stacking_e2e.py
+
+# 5) 检查更新端到端测试（已是最新/发现新版本/失败降级 + 反转色图标）
+xvfb-run -a python3.11 extension/tests/test_update_e2e.py
 ```
 
 - **压力测试**：价格解析（4 种本地化格式）、手续费与二分反算、钱包发行商费=0 回归、
@@ -90,6 +98,8 @@ xvfb-run -a python3.11 extension/tests/test_stacking_e2e.py
   抓库存→抓底价→预览→出售、XSS 转义、固定价模式、有效 sessionid、Steam 风格 UI 计算样式、无 JS 异常。
 - **堆叠测试**（17 项）：同名同磨损合并为 ×N 卡片、种类/件数计数、无多选控件、全部 3 件串行上架、
   售出后网格清空（含空列表 DOM 残留回归）、无 JS 异常。
+- **检查更新测试**（14 项）：mock GitHub API 覆盖已是最新/发现新版本（含更新链接）/请求失败降级，
+  并静态校验图标为反转配色（浅底 + 深蓝 logo、四角透明）与悬浮球内联 SVG。
 
 以 SEE（Steam Economy Enhancer）手续费算法为 oracle 的差分校验：数千组输入 0 不一致。
 

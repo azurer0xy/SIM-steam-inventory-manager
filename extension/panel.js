@@ -52,19 +52,18 @@
       ::-webkit-scrollbar-thumb { background: #3d6a8a; border: 2px solid #16202d; border-radius: 6px; }
       ::-webkit-scrollbar-thumb:hover { background: #66c0f4; }
 
-      /* 悬浮球 */
+      /* 悬浮球：Steam 官方图标颜色反转版（浅色渐变底 + 深蓝 logo） */
       .fab {
         position: fixed; right: 22px; bottom: 22px; z-index: 2147483647;
         width: 58px; height: 58px; border-radius: 50%; cursor: pointer;
-        border: 2px solid #66c0f4;
-        background: radial-gradient(circle at 34% 28%, #4b7a9e, #1b2838 72%);
-        color: #fff; font-size: 26px; font-weight: 700; font-family: inherit;
-        text-shadow: 0 1px 2px rgba(0,0,0,.6);
-        box-shadow: 0 4px 16px rgba(0,0,0,.7), inset 0 1px 2px rgba(255,255,255,.25);
+        border: 2px solid #8fd0f7;
+        background: radial-gradient(circle at 34% 28%, #ffffff, #d9e8f3 72%);
+        display: flex; align-items: center; justify-content: center; padding: 0;
+        box-shadow: 0 4px 16px rgba(0,0,0,.7), inset 0 1px 2px rgba(255,255,255,.9);
         transition: transform .14s ease, box-shadow .14s ease;
       }
       .fab:hover { transform: translateY(-2px);
-        box-shadow: 0 7px 22px rgba(102,192,244,.4), inset 0 1px 2px rgba(255,255,255,.3); }
+        box-shadow: 0 7px 22px rgba(143,208,247,.5), inset 0 1px 2px rgba(255,255,255,1); }
 
       /* 面板 */
       .panel {
@@ -92,8 +91,23 @@
       .hd .x { background:none; border:none; color:#8f98a0; font-size:24px;
         line-height:1; cursor:pointer; font-family:inherit; padding:0 2px; }
       .hd .x:hover { color:#fff; }
+      .hd .upd { margin-left:9px; padding:3px 8px; font-size:11px; cursor:pointer;
+        background:rgba(102,192,244,.1); color:#8fd0f7;
+        border:1px solid #417a9b; border-radius:3px; font-family:inherit; }
+      .hd .upd:hover:not(:disabled) { background:rgba(102,192,244,.22); color:#fff; }
+      .hd .upd:disabled { opacity:.5; cursor:default; }
 
       .body { padding:15px 16px 16px; overflow-y:auto; }
+
+      /* 检查更新结果条 */
+      .updatebar { font-size:11.5px; margin-top:9px; padding:9px 11px; border-radius:3px;
+        background:#223247; border:1px solid #2a475e; border-left:3px solid #417a9b;
+        line-height:1.6; }
+      .updatebar.new { border-left-color:#8ab017; }
+      .updatebar.bad { border-left-color:#a4362f; color:#f0a9a4; }
+      .updatebar b { color:#fff; }
+      .updatebar a { color:#66c0f4; text-decoration:none; }
+      .updatebar a:hover { text-decoration:underline; }
 
       /* 分区标题 */
       .hd2 { font-size:12px; color:#66c0f4; margin:16px 0 9px; font-weight:600;
@@ -189,14 +203,16 @@
         border-left:2px solid #d8b25a; border-radius:2px; }
       .hidden { display:none !important; }
     </style>
-    <button class="fab" id="fab" title="批量出售面板" aria-label="打开批量出售面板">S</button>
+    <button class="fab" id="fab" title="批量出售面板" aria-label="打开批量出售面板"><svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true" style="pointer-events:none;display:block" fill="#1b2838"><path d="M11.979 0C5.678 0 .511 4.86.022 11.037l6.432 2.658c.545-.371 1.203-.59 1.912-.59.063 0 .125.004.188.006l2.861-4.142V8.91c0-2.495 2.028-4.524 4.524-4.524 2.494 0 4.524 2.031 4.524 4.527s-2.03 4.525-4.524 4.525h-.105l-4.076 2.911c0 .052.004.105.004.159 0 1.875-1.515 3.396-3.39 3.396-1.635 0-3.016-1.173-3.331-2.727L.436 15.27C1.862 20.307 6.486 24 11.979 24c6.627 0 11.999-5.373 11.999-12S18.605 0 11.979 0zM7.54 18.21l-1.473-.61c.262.543.714.999 1.314 1.25 1.297.539 2.793-.076 3.332-1.375.263-.63.264-1.319.005-1.949s-.75-1.121-1.377-1.383c-.624-.26-1.29-.249-1.878-.03l1.523.63c.956.4 1.409 1.5 1.009 2.455-.397.957-1.497 1.41-2.454 1.012H7.54zm11.415-9.303c0-1.662-1.353-3.015-3.015-3.015-1.665 0-3.015 1.353-3.015 3.015 0 1.665 1.35 3.015 3.015 3.015 1.663 0 3.015-1.35 3.015-3.015zm-5.273-.005c0-1.252 1.013-2.266 2.265-2.266 1.249 0 2.266 1.014 2.266 2.266 0 1.251-1.017 2.265-2.266 2.265-1.253 0-2.265-1.014-2.265-2.265z"/></svg></button>
     <div class="panel" id="panel">
       <div class="hd">
-        <div class="ttl"><span class="mark"></span><b>批量出售引擎</b><small id="ver"></small></div>
+        <div class="ttl"><span class="mark"></span><b>批量出售引擎</b><small id="ver"></small>
+          <button class="upd" id="upd" title="检查 GitHub 最新版本">检查更新</button></div>
         <button class="x" id="x" aria-label="关闭">×</button>
       </div>
       <div class="body">
         <div class="status" id="status">检测登录态…</div>
+        <div class="updatebar hidden" id="updatebar"></div>
 
         <div class="hd2">库存来源</div>
         <label for="game">游戏</label>
@@ -256,12 +272,14 @@
 
   const $ = (id) => shadow.getElementById(id);
   const logEl = $('log');
+  const REPO = 'azurer0xy/steam-inventory-manager';
+  const RELEASES_URL = 'https://github.com/' + REPO + '/releases';
   let items = [];
   let stacks = [];               // 堆叠后的展示数据（每组含 items[] 与 count）
   let selling = false;
   let busy = false;
   let statusOk = false;
-  $('ver').textContent = 'v' + ((window.SteamSeller && window.SteamSeller.meta.version) || '1.4.1');
+  $('ver').textContent = 'v' + ((window.SteamSeller && window.SteamSeller.meta.version) || '1.5.0');
 
   function log(msg) {
     logEl.textContent += '\n' + String(msg);
@@ -348,6 +366,84 @@
     if (!window.SteamSeller) { log('引擎未就绪：请刷新 steamcommunity.com 页面'); return false; }
     return true;
   }
+
+
+  // ---- 检查更新（GitHub API；面板运行于 MAIN world，可跨域 GET，无需后端） ----
+  // "v1.5.0" / "1.5.0" -> [1,5,0]；无法解析返回 null
+  function parseVer(v) {
+    const m = String(v == null ? '' : v).match(/v?(\d+)\.(\d+)\.(\d+)/);
+    return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+  }
+  // a > b 返回 1，a == b 返回 0，a < b 返回 -1
+  function cmpVer(a, b) {
+    for (let i = 0; i < 3; i++) {
+      if (a[i] !== b[i]) return a[i] > b[i] ? 1 : -1;
+    }
+    return 0;
+  }
+
+  // 带 8 秒超时的简单 GET（无自定义头，避免 CORS 预检）；返回 Response
+  function getWithTimeout(url, ms) {
+    const ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), ms) : null;
+    return fetch(url, ctrl ? { signal: ctrl.signal, cache: 'no-store' } : { cache: 'no-store' })
+      .finally(() => { if (timer) clearTimeout(timer); });
+  }
+
+  async function checkUpdate() {
+    const bar = $('updatebar');
+    const cur = parseVer((window.SteamSeller && window.SteamSeller.meta.version) || '1.5.0') || [0, 0, 0];
+    const ts = Date.now();
+    // 先试 releases/latest（有 html_url 更好），失败回退 tags（仓库可能未发 release）
+    let data;
+    try {
+      try {
+        const r = await getWithTimeout(
+          `https://api.github.com/repos/azurer0xy/steam-inventory-manager/releases/latest?t=${ts}`, 8000);
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        data = await r.json();
+      } catch (e1) {
+        const r = await getWithTimeout(
+          `https://api.github.com/repos/azurer0xy/steam-inventory-manager/tags?per_page=1&t=${ts}`, 8000);
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        const tags = await r.json();
+        if (!Array.isArray(tags) || !tags.length) throw new Error('无版本标签');
+        data = tags[0];
+      }
+      const tag = String(data.tag_name || data.name || '');
+      const latest = parseVer(tag);
+      if (!latest) throw new Error('无法解析版本号：' + tag);
+      const link = String(data.html_url ||
+        'https://github.com/azurer0xy/steam-inventory-manager/releases');
+      const cmp = cmpVer(latest, cur);
+      if (cmp > 0) {
+        bar.className = 'updatebar new';
+        bar.innerHTML = `发现新版本 <b>${esc(tag)}</b>（当前 v${esc(cur.join('.'))}） · ` +
+          `<a href="${esc(link)}" target="_blank" rel="noopener noreferrer">查看更新 →</a>`;
+        log(`检查更新：发现新版本 ${tag}`);
+      } else {
+        bar.className = 'updatebar';
+        bar.innerHTML = `已是最新版本 <b>v${esc(cur.join('.'))}</b>`;
+        log('检查更新：已是最新版本');
+      }
+    } catch (e) {
+      bar.className = 'updatebar bad';
+      bar.innerHTML = `检查失败：${esc(String(e && e.message || e))} · ` +
+        `<a href="https://github.com/azurer0xy/steam-inventory-manager/releases" ` +
+        `target="_blank" rel="noopener noreferrer">手动查看</a>`;
+      log('检查更新失败：' + e);
+    } finally {
+      $('upd').disabled = false;
+    }
+  }
+
+  $('upd').addEventListener('click', async () => {
+    $('updatebar').classList.remove('hidden');
+    $('updatebar').className = 'updatebar';
+    $('updatebar').textContent = '正在检查更新…';
+    $('upd').disabled = true;
+    await checkUpdate();
+  });
 
   // 登录态
   async function checkStatus() {
