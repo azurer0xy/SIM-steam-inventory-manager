@@ -6,6 +6,7 @@
  * 不依赖真实账号即可覆盖：
  *   - 价格解析（4 种本地化格式 + 边界）
  *   - UAH round 手续费 + 二分反算互逆
+ *   - 钱包发行商费=0 时不得 falsy 回退成 10%（bug 回归）
  *   - 库存过滤 / plan 预览 / 定价边界
  *   - 批量上架计数守恒（success+failed+skipped == total）
  *   - 停止语义：retry 退避中停止、物品间延迟中停止
@@ -184,6 +185,30 @@ async function run() {
       {});
     assert(back[0].received === 1000,
       '反算 received 应为 1000, 实际 ' + back[0].received);
+  });
+
+  await test('钱包发行商费为 0 时不得 falsy 回退成 10%（bug 回归）', async () => {
+    // defPub=0 是合法值：曾因 `wallet_publisher_fee_percent_default || 0.10`
+    // 被错误回退成 0.10，导致 market_fee=null 的物品多扣约 10% 发行商费、
+    // 反推到手价偏低约 9%，挂单价低于底价造成亏损。
+    // 与 SEE 对齐：字段存在（含 0）即用，仅 null/undefined 才回退。
+    for (const code of [1, 18]) { // 1=USD(floor), 18=UAH(round)
+      const env = makeEnv({ wallet: {
+        wallet_currency_code: code,
+        wallet_fee_percent: 0.05,
+        wallet_publisher_fee_percent_default: 0, // 关键：钱包默认发行商费为 0
+        wallet_fee_minimum: 1,
+        wallet_fee_base: 0,
+      } });
+      assert(env.api.meta.publisher_fee === 0,
+        '币种 ' + code + ' 的 publisher_fee 应保留 0, 实际 ' + env.api.meta.publisher_fee);
+      const plan = env.api.plan(
+        [{ name: 'A', assetid: 'a', appid: '730', contextid: '2', amount: 1, market_fee: null, lowest: null }],
+        { priceMode: 'fixed', fixedPrice: 1000 });
+      // 只有 5% Steam 手续费、无发行商费：steam=50, listing=1050（而非含 10% 的 1150）
+      assert(plan[0].listing === 1050,
+        '币种 ' + code + ' defPub=0 时 received=1000 应得 listing=1050, 实际 ' + plan[0].listing);
+    }
   });
 
   await test('库存解析：过滤不可上架物品', async () => {

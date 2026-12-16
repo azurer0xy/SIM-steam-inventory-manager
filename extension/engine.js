@@ -34,10 +34,13 @@
   const currencyCode = Number(wallet.wallet_currency_code || 18);
   const currencyName = CODE_TO_NAME[currencyCode] || 'USD';
   const useRound = ROUND_CODES.includes(currencyName);
-  const feePercent = Number(wallet.wallet_fee_percent || 0.05);
-  const publisherDefault = Number(wallet.wallet_publisher_fee_percent_default || 0.10);
-  const minFee = Number(wallet.wallet_fee_minimum || 1);
-  const feeBase = Number(wallet.wallet_fee_base || 0);
+  // 钱包字段的合法值可能是 0（尤其 publisher_fee=0、fee_base=0）。
+  // 不能用 `||` 兜底，否则 0 被 falsy 回退成默认值 —— 与 SEE 语义对齐：
+  // 字段存在（含 0）即用，仅 null/undefined 才回退。
+  const feePercent = Number(wallet.wallet_fee_percent != null ? wallet.wallet_fee_percent : 0.05);
+  const publisherDefault = Number(wallet.wallet_publisher_fee_percent_default != null ? wallet.wallet_publisher_fee_percent_default : 0.10);
+  const minFee = Number(wallet.wallet_fee_minimum != null ? wallet.wallet_fee_minimum : 1);
+  const feeBase = Number(wallet.wallet_fee_base != null ? wallet.wallet_fee_base : 0);
   const priceUnit = ZERO_DECIMAL_CODES.includes(currencyCode) ? 1 : 100;
 
   function roundFee(x) {
