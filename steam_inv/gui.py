@@ -1534,7 +1534,7 @@ class MainWindow(QMainWindow):
                 except Exception:
                     pass
             from .fees import estimate_income_cents
-            total += estimate_income_cents(p.price_cents) * p.amount
+            total += estimate_income_cents(p.price_cents, currency=self.config.currency) * p.amount
         return total
 
     def _update_sell_summary(self) -> None:

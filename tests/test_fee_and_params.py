@@ -122,6 +122,31 @@ class FeeMathTests(unittest.TestCase):
     def test_estimate_income_is_below_listing(self) -> None:
         self.assertLess(estimate_income_cents(1000), 1000)
 
+    def test_uah_uses_round_not_floor(self) -> None:
+        """Dec-2025 rule: UAH fees round instead of floor."""
+        fees_round = WalletFees(fee_percent=0.05, publisher_fee=0.10,
+                                minimum_fee=1, use_round=True)
+        fees_floor = WalletFees(fee_percent=0.05, publisher_fee=0.10,
+                                minimum_fee=1, use_round=False)
+        # Pick a value where round(x) and floor(x) differ for the fee.
+        # e.g. received=13: 0.05*13=0.65 -> round=1, floor=0 (clamped to min 1);
+        #      0.10*13=1.3 -> round=1, floor=1. Use a larger number to differ.
+        received = 130
+        # 0.05*130=6.5 -> round 7 vs floor 6
+        self.assertGreater(fees_round.fees_for_received(received),
+                           fees_floor.fees_for_received(received))
+
+    def test_currency_round_detection(self) -> None:
+        from steam_inv.fees import currency_uses_round
+        self.assertTrue(currency_uses_round("UAH"))
+        self.assertTrue(currency_uses_round(18))   # UAH id
+        self.assertFalse(currency_uses_round("USD"))
+        self.assertFalse(currency_uses_round(1))   # USD id
+
+    def test_uah_wallet_defaults_to_round(self) -> None:
+        fees = WalletFees.defaults(currency=18)
+        self.assertTrue(fees.use_round)
+
 
 class SellParamTests(unittest.TestCase):
     def test_payload_uses_assetid(self) -> None:

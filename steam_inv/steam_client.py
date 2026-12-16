@@ -124,12 +124,16 @@ class SteamClient:
             except (TypeError, ValueError):
                 return default
 
+        from .fees import currency_uses_round
+
         p = profile or {}
+        currency = p.get("currency_code") or self.config.currency
         fees = WalletFees(
             fee_percent=to_float(p.get("fee_percent"), self.config.fee_percent),
             publisher_fee=to_float(p.get("publisher_fee"), self.config.publisher_fee),
             minimum_fee=to_int(p.get("minimum_fee"), self.config.minimum_fee),
             fee_base=to_int(p.get("fee_base"), self.config.fee_base),
+            use_round=currency_uses_round(currency),
         )
         self.config.fee_percent = fees.fee_percent
         self.config.publisher_fee = fees.publisher_fee

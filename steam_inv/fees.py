@@ -31,6 +31,30 @@ DEFAULT_PUBLISHER_FEE = 0.10
 DEFAULT_MINIMUM_FEE = 1
 DEFAULT_FEE_BASE = 0
 
+# Steam's December 2025 market rule change: for these currencies fee amounts
+# are rounded (not floored), and the minimum fee is $0.01 equivalent.  The
+# logged-in wallet in this project is UAH (code 18), which is on this list —
+# using the old floor rule here is a direct cause of wrong prices.
+# Source: Steam Economy Enhancer / Steam community announcements.
+CURRENCY_CODES_TO_ROUND = {
+    "JPY", "IDR", "UAH", "CLP", "COP", "TWD", "KZT", "CRC", "UYU", "KRW", "VND",
+}
+# Steam currency id -> code (only the round-affected ones needed here).
+CURRENCY_ID_TO_CODE = {
+    1: "USD", 2: "GBP", 3: "EUR", 4: "CHF", 5: "RUB", 8: "JPY", 18: "UAH",
+    23: "CNY", 28: "BRL", 34: "ARS", 37: "KZT", 41: "KRW", 43: "JPY",
+}
+
+
+def currency_uses_round(currency: Any) -> bool:
+    """Whether ``currency`` (code str or Steam id) uses round for fees."""
+    if isinstance(currency, str):
+        return currency.upper() in CURRENCY_CODES_TO_ROUND
+    try:
+        return CURRENCY_ID_TO_CODE.get(int(currency), "") in CURRENCY_CODES_TO_ROUND
+    except (TypeError, ValueError):
+        return False
+
 
 @dataclass(frozen=True)
 class WalletFees:
@@ -40,22 +64,38 @@ class WalletFees:
     publisher_fee: float = DEFAULT_PUBLISHER_FEE
     minimum_fee: int = DEFAULT_MINIMUM_FEE
     fee_base: int = DEFAULT_FEE_BASE
+    use_round: bool = False
 
     @classmethod
-    def defaults(cls) -> "WalletFees":
-        return cls()
+    def defaults(cls, currency: Any = None) -> "WalletFees":
+        return cls(use_round=currency_uses_round(currency) if currency is not None else False)
+
+    def _apply_rounding(self, value: float) -> int:
+        import math
+        # JS Math.round() rounds half UP, but Python's round() is banker's
+        # rounding (round(6.5) == 6). Steam's script uses Math.round, so use
+        # floor(x + 0.5) to match it exactly for the round-currencies.
+        if self.use_round:
+            return int(math.floor(value + 0.5))
+        return int(math.floor(value))
 
     def fees_for_received(self, received: int) -> int:
-        """Total fee charged on top of ``received`` (seller net) minor units."""
+        """Total fee charged on top of ``received`` (seller net) minor units.
+
+        Per Steam's Dec-2025 rules: apply round/floor to the percentage+base
+        first, then clamp to the minimum ($0.01 equivalent) — for both the
+        Steam fee and the publisher fee.
+        """
         if received <= 0:
             return 0
-        steam_fee = int(
-            max(received * self.fee_percent, self.minimum_fee) + self.fee_base
+        steam_fee = max(
+            self._apply_rounding(received * self.fee_percent + self.fee_base),
+            self.minimum_fee,
         )
-        publisher_fee = (
-            int(max(received * self.publisher_fee, 1)) if self.publisher_fee > 0 else 0
-        )
-        return steam_fee + publisher_fee
+        publisher_fee = max(
+            self._apply_rounding(received * self.publisher_fee), self.minimum_fee
+        ) if self.publisher_fee > 0 else 0
+        return int(steam_fee + publisher_fee)
 
     def listing_price_for_received(self, received: int) -> int:
         """Buyer price (what ``sellitem.price`` expects) for a desired net."""
@@ -86,11 +126,16 @@ class WalletFees:
         return net
 
     def minimum_listing_price(self) -> int:
-        """Lowest buyer price Steam accepts (net 1 minor unit + fees)."""
+        """Lowest buyer price Steam accepts (net 1 minor unit + fees).
+
+        After the Dec-2025 change the publisher fee minimum is also $0.01
+        equivalent for round-currencies, so the floor is 1 + max(fee, min)
+        for both fees rather than the old flat "1+1+1 = 3".
+        """
         return self.listing_price_for_received(1)
 
 
-def parse_wallet_fees(text: str) -> Optional[WalletFees]:
+def parse_wallet_fees(text: str, currency: Any = None) -> Optional[WalletFees]:
     """Read the wallet fee config from a Steam market page's HTML/JSON.
 
     Steam embeds ``g_rgWalletInfo`` in the market page; depending on the
@@ -132,10 +177,13 @@ def parse_wallet_fees(text: str) -> Optional[WalletFees]:
         publisher_fee=as_float(publisher_raw, DEFAULT_PUBLISHER_FEE),
         minimum_fee=as_int(minimum_raw, DEFAULT_MINIMUM_FEE),
         fee_base=as_int(base_raw, DEFAULT_FEE_BASE),
+        use_round=currency_uses_round(currency) if currency is not None else False,
     )
 
 
-def estimate_income_cents(listing_price: int, fees: Optional[WalletFees] = None) -> int:
+def estimate_income_cents(
+    listing_price: int, fees: Optional[WalletFees] = None, currency: Any = None
+) -> int:
     """Convenience helper: seller net for a listing (buyer) price."""
-    wallet = fees or WalletFees.defaults()
+    wallet = fees or WalletFees.defaults(currency)
     return wallet.received_for_listing_price(listing_price)
