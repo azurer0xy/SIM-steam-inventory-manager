@@ -73,7 +73,7 @@ def main():
         results.append(msg)
 
     manifest = json.loads((ROOT / "manifest.json").read_text(encoding="utf-8"))
-    check(manifest["manifest_version"] == 3 and manifest["version"] == "1.1.0", "manifest MV3 / v1.1.0")
+    check(manifest["manifest_version"] == 3 and manifest["version"] == "1.2.0", "manifest MV3 / v1.2.0")
     check("permissions" not in manifest, "manifest 最小权限（无未使用的 activeTab/scripting）")
     check(all((ROOT / v).exists() for v in manifest["icons"].values()), "工具栏图标 16/48/128 齐全")
     check(manifest["content_scripts"][0]["world"] == "MAIN", "content script 注入 MAIN world")
@@ -94,8 +94,8 @@ def main():
 
         host = page.locator("#__sbs_host__")
         check(host.count() == 1, "真实浏览器加载扩展并注入面板 DOM")
-        check(page.evaluate("window.SteamSeller && window.SteamSeller.meta.version") == "1.1.0",
-              "引擎暴露 window.SteamSeller v1.1.0")
+        check(page.evaluate("window.SteamSeller && window.SteamSeller.meta.version") == "1.2.0",
+              "引擎暴露 window.SteamSeller v1.2.0")
         check("✅ 已登录" in host.locator("css=#status").inner_text(), "登录态/钱包/手续费展示")
         host.locator("css=#fab").click()
         page.wait_for_timeout(300)
@@ -129,6 +129,20 @@ def main():
         check("成功 1" in log and "失败 0" in log, "批量出售提交到 /sellitem")
         check(len(SELL_REQUESTS) == 1 and "sessionid=TESTSESSION" in SELL_REQUESTS[0],
               "提交携带有效 sessionid 且只提交 1 次")
+
+        # UI 风格断言（Steam 视觉语言，Shadow DOM 内计算样式）
+        def css(sel, prop):
+            return host.locator(f"css={sel}").first.evaluate(
+                "(el, p) => getComputedStyle(el)[p]", prop)
+        check("linear-gradient" in css("button.sell", "backgroundImage"),
+              "UI: 出售按钮 Steam 绿色渐变")
+        check("linear-gradient" in css("#inv", "backgroundImage"),
+              "UI: 普通按钮 Steam 蓝色渐变")
+        check(css(".hd2", "color") == "rgb(102, 192, 244)",
+              "UI: 分区标题 Steam 蓝 #66c0f4")
+        check(css(".panel", "borderRadius") == "3px", "UI: 面板方正小圆角")
+        check("gradient" in css(".fab", "backgroundImage"), "UI: 悬浮球渐变质感")
+
         check(not errors, "无页面 JS 异常: " + str(errors[:2]))
         ctx.close()
 

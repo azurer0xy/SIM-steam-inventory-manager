@@ -38,58 +38,108 @@
 
   shadow.innerHTML = `
     <style>
-      :host { all: initial; font-family: -apple-system, "Segoe UI", Roboto, sans-serif; }
+      :host { all: initial; font-family: Arial, Helvetica, "Microsoft YaHei", sans-serif; }
       * { box-sizing: border-box; }
+      /* Steam 蓝色滚动条 */
+      ::-webkit-scrollbar { width: 8px; height: 8px; }
+      ::-webkit-scrollbar-track { background: #16202d; }
+      ::-webkit-scrollbar-thumb { background: #3d6a8a; border: 1px solid #16202d; }
+      ::-webkit-scrollbar-thumb:hover { background: #66c0f4; }
+      /* 悬浮球：Steam 圆形图标质感 */
       .fab {
-        position: fixed; right: 18px; bottom: 18px; z-index: 2147483647;
-        width: 54px; height: 54px; border-radius: 50%; border: none; cursor: pointer;
-        background: linear-gradient(135deg,#1b2838,#2a475e); color: #fff;
-        font-size: 22px; font-weight: 700; box-shadow: 0 4px 18px rgba(0,0,0,.5);
+        position: fixed; right: 20px; bottom: 20px; z-index: 2147483647;
+        width: 56px; height: 56px; border-radius: 50%; cursor: pointer;
+        border: 2px solid #66c0f4;
+        background: radial-gradient(circle at 34% 28%, #4b7a9e, #1b2838 72%);
+        color: #fff; font-size: 24px; font-weight: 700;
+        text-shadow: 0 1px 2px rgba(0,0,0,.6);
+        box-shadow: 0 3px 14px rgba(0,0,0,.7), inset 0 1px 2px rgba(255,255,255,.25);
+        transition: transform .12s, box-shadow .12s;
       }
+      .fab:hover { transform: translateY(-2px);
+        box-shadow: 0 5px 20px rgba(102,192,244,.35), inset 0 1px 2px rgba(255,255,255,.3); }
+      /* 面板：Steam 客户端深色硬朗质感 */
       .panel {
-        position: fixed; right: 18px; bottom: 84px; z-index: 2147483647;
-        width: 380px; max-width: calc(100vw - 32px); max-height: 78vh;
+        position: fixed; right: 20px; bottom: 88px; z-index: 2147483647;
+        width: 400px; max-width: calc(100vw - 32px); max-height: 82vh;
         display: none; flex-direction: column;
-        background: #16212e; color: #c7d5e0; border: 1px solid #2a475e;
-        border-radius: 14px; box-shadow: 0 10px 40px rgba(0,0,0,.6); overflow: hidden;
+        background: #16202d; color: #c7d5e0;
+        border: 1px solid #3d6a8a; border-radius: 3px;
+        box-shadow: 0 0 0 1px #0a0f16, 0 14px 50px rgba(0,0,0,.85);
+        font-size: 12px;
       }
       .panel.open { display: flex; }
+      /* 头部：Steam 顶栏渐变 */
       .hd { display:flex; align-items:center; justify-content:space-between;
-        padding:12px 14px; background:#1b2838; border-bottom:1px solid #2a475e; }
-      .hd b { color:#fff; font-size:15px; }
-      .hd small { color:#8f98a0; font-size:10px; margin-left:6px; font-weight:400; }
-      .hd .x { background:none;border:none;color:#8f98a0;font-size:20px;cursor:pointer; }
-      .body { padding:12px 14px; overflow-y:auto; }
-      .status { font-size:12px; padding:8px 10px; border-radius:8px; margin-bottom:10px;
-        background:#1b2838; border:1px solid #2a475e; line-height:1.5; }
-      .status.ok { border-color:#3d6a4a; }
-      .status.bad { border-color:#a4362f; color:#f0a9a4; }
-      label { display:block; font-size:12px; color:#8f98a0; margin:10px 0 4px; }
-      select, input { width:100%; padding:8px 10px; border-radius:7px;
-        background:#0e1620; color:#e5e9ec; border:1px solid #2a475e; font-size:13px; }
+        padding:11px 13px;
+        background: linear-gradient(to right, #171a21, #1b2838 55%, #24384d);
+        border-bottom: 1px solid #000;
+        box-shadow: inset 0 -1px 0 rgba(102,192,244,.25); }
+      .hd b { color:#fff; font-size:14px; font-weight:400; letter-spacing:.4px; }
+      .hd .mark { display:inline-block; width:8px; height:8px; border-radius:50%;
+        background:#66c0f4; box-shadow:0 0 8px #66c0f4; margin-right:8px; vertical-align:1px; }
+      .hd small { color:#66c0f4; font-size:10px; margin-left:8px; font-weight:400; }
+      .hd .x { background:none;border:none;color:#8f98a0;font-size:22px;cursor:pointer;line-height:1; }
+      .hd .x:hover { color:#fff; }
+      .body { padding:13px 14px 14px; overflow-y:auto; }
+      /* 分区标题：Steam section header */
+      .hd2 { font-size:11px; color:#66c0f4; margin:15px 0 3px; font-weight:700;
+        text-transform:uppercase; letter-spacing:.6px; padding-bottom:5px;
+        border-bottom:1px solid #2a475e; }
+      .hd2:first-child { margin-top:2px; }
+      /* 状态卡：Steam alert 风格 */
+      .status { font-size:11.5px; padding:9px 11px; border-radius:2px; margin-bottom:12px;
+        background:#1b2838; border:1px solid #2a475e; border-left:3px solid #417a9b;
+        line-height:1.6; }
+      .status.ok { border-left-color:#8ab017; }
+      .status.bad { border-left-color:#a4362f; color:#f0a9a4; }
+      label { display:block; font-size:10.5px; color:#8f98a0; margin:10px 0 5px;
+        text-transform:uppercase; letter-spacing:.4px; }
+      select, input { width:100%; padding:8px 9px; border-radius:2px;
+        background:#0d1620; color:#c7d5e0; border:1px solid #2a475e; font-size:12px;
+        font-family:inherit; box-shadow:inset 0 1px 3px rgba(0,0,0,.55); }
+      select:focus, input:focus { outline:none; border-color:#66c0f4; }
       .row { display:flex; gap:8px; margin-top:10px; }
-      .row > * { flex:1; }
-      button.act { padding:9px 10px; border:none; border-radius:7px; cursor:pointer;
-        background:#2a475e; color:#fff; font-size:13px; font-weight:600; }
-      button.act:hover { background:#365b78; }
-      button.act:disabled { opacity:.45; cursor:not-allowed; }
-      button.sell { background:#a4362f; }
-      button.sell:hover { background:#c0433b; }
-      button.stop { background:#5c5c5c; }
-      .sum { font-size:12px; margin-top:10px; padding:8px; border-radius:7px;
-        background:#1b2838; border:1px solid #2a475e; }
-      .log { margin-top:10px; font-size:11.5px; line-height:1.55; max-height:200px;
-        overflow-y:auto; background:#0c1219; border:1px solid #2a475e; border-radius:7px;
-        padding:8px; white-space:pre-wrap; word-break:break-word; color:#a9b6c2; }
-      .warn { font-size:11px; color:#e5b567; line-height:1.5; margin-top:6px; }
-      .hd2 { font-size:12px;color:#66c0f4;margin:12px 0 2px;font-weight:600; }
+      .row > * { flex:1; min-width:0; }
+      /* Steam 渐变按钮 */
+      button.act { padding:9px 11px; border:none; border-radius:2px; cursor:pointer;
+        background:linear-gradient(to bottom, #67c1f5 5%, #417a9b 95%);
+        color:#fff; font-size:12px; font-weight:700; font-family:inherit;
+        text-shadow:0 1px 1px rgba(0,0,0,.45);
+        box-shadow:inset 0 1px 0 rgba(255,255,255,.28), 0 1px 2px rgba(0,0,0,.45);
+        transition:filter .12s; }
+      button.act:hover:not(:disabled) { filter:brightness(1.15); }
+      button.act:active:not(:disabled) { filter:brightness(.88);
+        box-shadow:inset 0 2px 5px rgba(0,0,0,.5); }
+      button.act:disabled { opacity:.4; cursor:not-allowed; filter:grayscale(.4); }
+      /* 出售按钮：Steam 绿色购买按钮 */
+      button.sell { background:linear-gradient(to bottom, #a4d007 5%, #66900a 95%);
+        color:#1b2805; text-shadow:0 1px 0 rgba(255,255,255,.3); }
+      button.sell:hover:not(:disabled) { background:linear-gradient(to bottom, #b6e508 5%, #74a00b 95%); }
+      /* 停止按钮：Steam 灰色按钮 */
+      button.stop { background:linear-gradient(to bottom, #7d848c 5%, #4a5158 95%); }
+      /* 预览汇总卡 */
+      .sum { font-size:11.5px; margin-top:11px; padding:10px 11px; border-radius:2px;
+        background:#1b2838; border:1px solid #2a475e; line-height:1.65;
+        box-shadow:inset 0 1px 3px rgba(0,0,0,.35); }
+      /* 日志：Steam 终端框 */
+      .log { margin-top:11px; font-size:11px; line-height:1.6; max-height:190px;
+        overflow-y:auto; background:#0a1017; border:1px solid #2a475e; border-radius:2px;
+        padding:9px 10px; white-space:pre-wrap; word-break:break-word; color:#8f98a0;
+        font-family:Consolas, "Courier New", monospace;
+        box-shadow:inset 0 1px 5px rgba(0,0,0,.7); }
+      /* 风控提示：Steam 黄色警示 */
+      .warn { font-size:10.5px; color:#d8b25a; line-height:1.6; margin-top:10px;
+        padding:8px 10px; background:rgba(216,178,90,.07);
+        border-left:2px solid #d8b25a; border-radius:2px; }
       .hidden { display:none !important; }
     </style>
     <button class="fab" id="fab" title="批量出售面板" aria-label="打开批量出售面板">S</button>
     <div class="panel" id="panel">
-      <div class="hd"><div><b>⚙ 批量出售引擎</b><small id="ver"></small></div><button class="x" id="x" aria-label="关闭">×</button></div>
+      <div class="hd"><div><span class="mark"></span><b>批量出售引擎</b><small id="ver"></small></div><button class="x" id="x" aria-label="关闭">×</button></div>
       <div class="body">
         <div class="status" id="status">检测登录态…</div>
+        <div class="hd2">库存来源</div>
         <label>游戏</label>
         <select id="game">
           <option value="730_2">CS2</option>
@@ -106,6 +156,7 @@
           <button class="act" id="inv">抓库存</button>
           <button class="act" id="price">抓底价</button>
         </div>
+        <div class="hd2">定价策略</div>
         <div class="row">
           <div><label>定价模式</label>
             <select id="mode"><option value="undercut">按底价压价</option><option value="fixed">固定到手价</option></select>
@@ -119,7 +170,7 @@
         <div class="row" id="minrow"><div><label>最低到手(最小单位)</label><input id="minr2" type="number" value="0" min="0"></div><div></div></div>
         <div class="row"><button class="act" id="preview">预览定价</button></div>
         <div class="sum" id="sum" style="display:none"></div>
-        <div class="hd2">出售（不可逆，请核对预览后由本人操作）</div>
+        <div class="hd2">执行出售（不可逆，请核对预览后由本人操作）</div>
         <div class="row">
           <button class="act sell" id="sell" disabled>▶ 批量出售</button>
           <button class="act stop" id="stop" disabled>■ 停止</button>
@@ -137,7 +188,7 @@
   let selling = false;
   let busy = false;
   let statusOk = false;
-  $('ver').textContent = 'v' + ((window.SteamSeller && window.SteamSeller.meta.version) || '1.1.0');
+  $('ver').textContent = 'v' + ((window.SteamSeller && window.SteamSeller.meta.version) || '1.2.0');
 
   function log(msg) {
     logEl.textContent += '\n' + String(msg);

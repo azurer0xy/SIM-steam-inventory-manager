@@ -4,22 +4,38 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <style>
-    body { margin:0; width:280px; font-family:-apple-system,"Segoe UI",Roboto,sans-serif;
-           background:#16212e; color:#c7d5e0; padding:16px; }
-    h3 { margin:0 0 8px; color:#fff; font-size:15px; }
-    p { font-size:12px; line-height:1.6; color:#8f98a0; margin:8px 0; }
-    a.btn { display:block; text-align:center; text-decoration:none; margin-top:12px;
-            padding:10px; border-radius:7px; background:#2a475e; color:#fff;
-            font-size:13px; font-weight:600; }
-    a.btn:hover { background:#365b78; }
+    body { margin:0; width:300px; font-family:Arial, Helvetica, "Microsoft YaHei", sans-serif;
+           background:#16202d; color:#c7d5e0; padding:0; }
+    .hd { display:flex; align-items:center; padding:12px 14px;
+          background:linear-gradient(to right, #171a21, #1b2838 55%, #24384d);
+          border-bottom:1px solid #000; box-shadow:inset 0 -1px 0 rgba(102,192,244,.25); }
+    .hd .mark { display:inline-block; width:8px; height:8px; border-radius:50%;
+                background:#66c0f4; box-shadow:0 0 8px #66c0f4; margin-right:8px; }
+    h3 { margin:0; color:#fff; font-size:14px; font-weight:400; letter-spacing:.4px; }
+    .ver { font-size:10px; color:#66c0f4; margin-left:7px; font-weight:400; }
+    .content { padding:14px; }
+    p { font-size:12px; line-height:1.65; color:#8f98a0; margin:0 0 10px; }
     .dot { color:#66c0f4; }
+    .feat { font-size:11px; color:#d8b25a; line-height:1.6; margin:12px 0 0;
+            padding:8px 10px; background:rgba(216,178,90,.07);
+            border-left:2px solid #d8b25a; }
+    a.btn { display:block; text-align:center; text-decoration:none; margin-top:14px;
+            padding:10px; border-radius:2px;
+            background:linear-gradient(to bottom, #67c1f5 5%, #417a9b 95%);
+            color:#fff; font-size:12px; font-weight:700;
+            text-shadow:0 1px 1px rgba(0,0,0,.45);
+            box-shadow:inset 0 1px 0 rgba(255,255,255,.28), 0 1px 2px rgba(0,0,0,.45); }
+    a.btn:hover { filter:brightness(1.15); }
+    a.btn:active { filter:brightness(.88); }
   </style>
 </head>
 <body>
-  <h3>⚙ Steam 批量出售 <span style="font-size:11px;color:#66c0f4;font-weight:400">v1.1.0</span></h3>
-  <p>插件会在 <span class="dot">steamcommunity.com</span> 页面内注入浮动面板（右下角圆形 <b>S</b> 按钮）。</p>
-  <p>请先在 Steam 页面登录，然后打开面板操作。所有请求都在 Steam 页面同源执行，不带任何后端。</p>
-  <p style="color:#e5b567">面板支持：库存自动翻页、底价节流与熔断、按底价压价 / 固定到手价、自定义 appid、预览定价、随时停止。</p>
-  <a class="btn" href="https://steamcommunity.com/market/" target="_blank">打开 Steam 市场 →</a>
+  <div class="hd"><span class="mark"></span><h3>Steam 批量出售 <span class="ver">v1.2.0</span></h3></div>
+  <div class="content">
+    <p>插件会在 <span class="dot">steamcommunity.com</span> 页面内注入浮动面板（右下角圆形 <b>S</b> 按钮）。</p>
+    <p>请先在 Steam 页面登录，然后打开面板操作。所有请求都在 Steam 页面同源执行，不带任何后端。</p>
+    <div class="feat">面板支持：库存自动翻页、底价节流与熔断、按底价压价 / 固定到手价、自定义 appid、预览定价、随时停止。</div>
+    <a class="btn" href="https://steamcommunity.com/market/" target="_blank">打开 Steam 市场 →</a>
+  </div>
 </body>
 </html>

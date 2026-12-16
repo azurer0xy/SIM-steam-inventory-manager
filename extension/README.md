@@ -35,10 +35,16 @@
 | 文件 | 作用 |
 |---|---|
 | `manifest.json` | MV3 清单；content script 以 `world: "MAIN"` 注入社区域 |
-| `engine.js` | 页面内引擎（已过 13 项压力测试）：库存/底价/定价/上架/退避/中止。暴露 `window.SteamSeller` |
-| `panel.js` | 页面内浮动面板（Shadow DOM 隔离），直接调用引擎 |
-| `popup.html` | 工具栏弹窗，引导打开 Steam 市场页 |
-| `tests/test_e2e.py` | Playwright 加载真实扩展 + mock Steam 的端到端测试 |
+| `engine.js` | 页面内引擎（已过 23 项压力测试）：库存/底价/定价/上架/退避/中止。暴露 `window.SteamSeller` |
+| `panel.js` | 页面内浮动面板（Shadow DOM 隔离），Steam 风格 UI，直接调用引擎 |
+| `popup.html` | 工具栏弹窗，引导打开 Steam 市场页（Steam 风格） |
+| `tests/engine_stress_test.js` | 引擎压力/边界测试（23 项）：价格解析、手续费、中止语义、熔断、节流回归等 |
+| `tests/simulation_test.js` | 真实场景模拟（11 场景）：多钱包配置矩阵、完整流程、混合结果、限流恢复 |
+| `tests/test_e2e.py` | Playwright 加载真实扩展 + mock Steam 的端到端测试 + UI 风格断言 |
+
+面板采用 Steam 官方视觉语言：深蓝黑渐变顶栏、蓝色/绿色渐变按钮（对应 Steam 的导航与购买按钮）、
+Arial 字体、方正小圆角、蓝色分区标题 `#66c0f4`、终端风格日志框与自定义滚动条，整体与 Steam 页面一致。
+UI 全部在 Shadow DOM 内，样式不污染 Steam 原页面。
 
 ## 定价语义
 
@@ -50,15 +56,24 @@
 ## 测试
 
 ```bash
-# 端到端：加载真实扩展 + mock Steam 页面/接口（需 xvfb 提供显示）
-xvfb-run -a python3.11 extension/tests/test_e2e.py
-
-# 引擎压力/边界测试（直接读 extension/engine.js）
+# 1) 引擎压力/边界测试（23 项，直接读 extension/engine.js）
 node extension/tests/engine_stress_test.js
+
+# 2) 真实场景模拟测试（11 场景：多钱包配置/完整流程/混合结果/限流恢复）
+node extension/tests/simulation_test.js
+
+# 3) 端到端隔离测试：加载真实扩展 + mock Steam（需 xvfb 提供显示）
+xvfb-run -a python3.11 extension/tests/test_e2e.py
 ```
 
-端到端测试覆盖：扩展被浏览器加载、MAIN world 注入、面板驱动引擎完成
-抓库存（过滤不可售）→ 抓底价（价格解析）→ 预览 → 出售提交，且无 JS 异常。
+- **压力测试**：价格解析（4 种本地化格式）、手续费与二分反算、钱包发行商费=0 回归、
+  停止语义、可重试/致命错误、429 退避、并发节流不扎堆回归、1000 件大数据量。
+- **模拟测试**：USD/EUR/UAH/JPY/KRW/RUB/CNY 多钱包配置下的定价自洽、分页库存→底价→
+  定价→混合结果出售全流程、致命错误中止、连续 429 恢复、零小数币种矩阵。
+- **端到端测试**（真实 Chromium + 隔离 profile）：扩展加载、MAIN world 注入、面板驱动引擎
+  抓库存→抓底价→预览→出售、XSS 转义、固定价模式、有效 sessionid、Steam 风格 UI 计算样式、无 JS 异常。
+
+以 SEE（Steam Economy Enhancer）手续费算法为 oracle 的差分校验：数千组输入 0 不一致。
 
 ## 安全与合规
 
