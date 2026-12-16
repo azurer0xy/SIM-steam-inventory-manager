@@ -35,6 +35,7 @@ class SteamClient:
         self._listing_session = ""
         self._listing_url = ""
         self._listing_force = False
+        self._wallet_fees_cache: Any = None
 
     # ---------- browser channel ----------
     def _get_bridge(self) -> Any:
@@ -75,6 +76,7 @@ class SteamClient:
         """
         if self._wallet_checked:
             return self.config.currency
+        profile: Dict[str, str] = {}
         try:
             profile = self.profile_info()
             code = int(profile.get("currency_code") or 0)
@@ -85,8 +87,64 @@ class SteamClient:
                 self.config.wallet_country = country
         except Exception:
             pass
+        # Reuse the market-page data already fetched by profile_info(); no
+        # second request is needed to learn the fee configuration.
+        self.detect_wallet_fees(profile)
         self._wallet_checked = True
         return self.config.currency
+
+    # ---------- market fees ----------
+    def wallet_fees(self) -> Any:
+        """Return the logged-in wallet's fee config (parsed once, cached)."""
+        if self._wallet_fees_cache is None:
+            # Avoid an extra network request: derive fee config from config
+            # defaults (already refreshed from profile_info on login if any).
+            self.detect_wallet_fees()
+        return self._wallet_fees_cache
+
+    def detect_wallet_fees(self, profile: Optional[Dict[str, str]] = None) -> Any:
+        """Build the wallet's fee config from already-fetched profile data.
+
+        ``profile_info()`` parses the fee fields from the market page in the
+        same request it uses for currency detection; passing that dict here
+        avoids a second HTTP round trip.  Falls back to the CS2/Dota/TF2
+        defaults (5% + 10%, min one minor unit) when fields are unavailable.
+        """
+        from .fees import WalletFees
+
+        def to_float(value: Any, default: float) -> float:
+            try:
+                return float(value) if value not in (None, "") else default
+            except (TypeError, ValueError):
+                return default
+
+        def to_int(value: Any, default: int) -> int:
+            try:
+                return int(float(value)) if value not in (None, "") else default
+            except (TypeError, ValueError):
+                return default
+
+        p = profile or {}
+        fees = WalletFees(
+            fee_percent=to_float(p.get("fee_percent"), self.config.fee_percent),
+            publisher_fee=to_float(p.get("publisher_fee"), self.config.publisher_fee),
+            minimum_fee=to_int(p.get("minimum_fee"), self.config.minimum_fee),
+            fee_base=to_int(p.get("fee_base"), self.config.fee_base),
+        )
+        self.config.fee_percent = fees.fee_percent
+        self.config.publisher_fee = fees.publisher_fee
+        self.config.minimum_fee = fees.minimum_fee
+        self.config.fee_base = fees.fee_base
+        self._wallet_fees_cache = fees
+        return fees
+
+    def minimum_listing_price(self) -> int:
+        """Lowest buyer price Steam accepts for this wallet, in minor units."""
+        return self.wallet_fees().minimum_listing_price()
+
+    def net_income(self, listing_price_cents: int) -> int:
+        """Seller net (what lands in the wallet) for a buyer/listing price."""
+        return self.wallet_fees().received_for_listing_price(listing_price_cents)
 
     def profile_info(self) -> Dict[str, str]:
         """Persona name, avatar URL and wallet region from the browser session."""
@@ -435,6 +493,11 @@ class SteamClient:
             "sessionid": self.config.sessionid,
             "appid": item.appid,
             "contextid": item.contextid,
+            # ``assetid`` is the field the current Steam inventory script and
+            # every mature client (steampy, node-steam-community, SIH) send.
+            # ``itemid`` is kept as a compatibility alias for older Steam
+            # endpoints; sending both is harmless and maximally compatible.
+            "assetid": primary,
             "itemid": primary,
             "amount": list_amount,
             "price": price_cents,
@@ -448,8 +511,20 @@ class SteamClient:
             return {"ok": False, "error": "浏览器会话未登录 Steam", "payload": payload}
         if not primary:
             return {"ok": False, "error": "物品缺少 assetid，无法上架", "payload": payload}
-        if price_cents < 1:
-            return {"ok": False, "error": "价格必须大于 0", "payload": payload}
+        # Steam rejects listings below the wallet's minimum price (net 1 minor
+        # unit + fees, typically 3 units: 1 seller + 1 Steam + 1 publisher).
+        # Reject locally with a clear reason instead of burning an API call.
+        minimum_price = self.minimum_listing_price()
+        if price_cents < minimum_price:
+            return {
+                "ok": False,
+                "error": (
+                    f"价格 {price_cents} 低于 Steam 最低挂牌价 {minimum_price}"
+                    "（最小单位），请提高价格"
+                ),
+                "minimum_price": minimum_price,
+                "payload": payload,
+            }
 
         session = self.prepare_listing_session()
         payload["sessionid"] = session
@@ -491,17 +566,39 @@ class SteamClient:
         ok = bool(data.get("success")) if isinstance(data, dict) else False
         message = str(data.get("message", "")) if isinstance(data, dict) else ""
         fatal = False
+        error_kind = ""
         if not ok:
             lowered = f"{message} {data}".lower()
-            fatal = any(marker in lowered for marker in (
+            # Session problems are fatal: every later request in the batch
+            # would fail for the same reason, so stop immediately.
+            session_markers = (
                 "session mismatch", "invalid session", "not logged in",
                 "no valid session", "please log in", "expired",
                 "会话", "未登录", "登录状态",
-            ))
+            )
+            # Trade/market restrictions are also fatal for the whole batch:
+            # a restricted account cannot list anything until the hold lapses.
+            restriction_markers = (
+                "not eligible", "not available for sale", "trade restriction",
+                "market restriction", "unable to use the market",
+                "temporarily", "15 days", "交易限制", "市场限制",
+            )
+            if any(m in lowered for m in session_markers):
+                fatal = True
+                error_kind = "session"
+            elif any(m in lowered for m in restriction_markers):
+                fatal = True
+                error_kind = "restriction"
+            elif "minimum" in lowered or "price" in lowered and "low" in lowered:
+                error_kind = "price"
+            elif "confirm" in lowered:
+                error_kind = "confirmation"
+            else:
+                error_kind = "other"
         if fatal:
-            # The cached page session is now known-bad. Drop it so the next
-            # listing re-navigates the inventory page and picks up the fresh
-            # sessionid (e.g. after the user re-scans the QR code).
+            # The cached page session (or account eligibility) is now known
+            # to be bad. Drop it so a later batch re-navigates and reads a
+            # fresh sessionid (e.g. after the user re-scans the QR code).
             self._listing_session = ""
             self._listing_force = True
         return {
@@ -510,6 +607,7 @@ class SteamClient:
             "response": data,
             "message": message,
             "fatal": fatal,
+            "error_kind": error_kind,
             "payload": payload,
             "currency": self.config.currency,
         }

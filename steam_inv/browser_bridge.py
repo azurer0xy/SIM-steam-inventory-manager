@@ -339,6 +339,10 @@ class BrowserBridge:
 
         country = ""
         currency_code = ""
+        fee_percent = ""
+        publisher_fee = ""
+        minimum_fee = ""
+        fee_base = ""
         try:
             text = self.request("https://steamcommunity.com/market/").text
             match = re.search(r'\\?"wallet_country_code\\?"\s*:\s*\\?"([A-Z]{2})\\?"', text)
@@ -348,6 +352,26 @@ class BrowserBridge:
                 cur = re.search(r'\\?"currency_code\\?"\s*:\s*(\d+)', segment)
                 if cur:
                     currency_code = cur.group(1)
+            # Fee percentages are in the same wallet-info blob. Parse them in
+            # the same request so price math needs no extra round trip.
+            for field, target in (
+                ("wallet_fee_percent", "fee_percent"),
+                ("wallet_publisher_fee_percent_default", "publisher_fee"),
+                ("wallet_fee_minimum", "minimum_fee"),
+                ("wallet_fee_base", "fee_base"),
+            ):
+                fm = re.search(
+                    r'\\?"' + field + r'\\?"\s*:\s*\\?"?(-?\d+(?:\.\d+)?)\\?"?', text
+                )
+                if fm:
+                    if target == "fee_percent":
+                        fee_percent = fm.group(1)
+                    elif target == "publisher_fee":
+                        publisher_fee = fm.group(1)
+                    elif target == "minimum_fee":
+                        minimum_fee = fm.group(1)
+                    else:
+                        fee_base = fm.group(1)
         except Exception:
             pass
         return {
@@ -355,6 +379,10 @@ class BrowserBridge:
             "avatar": avatar,
             "country": country,
             "currency_code": currency_code,
+            "fee_percent": fee_percent,
+            "publisher_fee": publisher_fee,
+            "minimum_fee": minimum_fee,
+            "fee_base": fee_base,
         }
 
     def open_home(self) -> None:

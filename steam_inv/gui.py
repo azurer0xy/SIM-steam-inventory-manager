@@ -653,6 +653,7 @@ class MainWindow(QMainWindow):
         self.config = Config.load(str(config_path()))
         self.snapshot = InventorySnapshot()
         self.filtered: List[InventoryItem] = []
+        self._filter_applied = False
         self._worker: Optional[Worker] = None
         self._icon_worker: Optional[Worker] = None
         self._icons: Dict[str, QPixmap] = {}
@@ -1176,6 +1177,7 @@ class MainWindow(QMainWindow):
                 None if self.max_price.value() >= 100000000 else self.max_price.value()
             ),
         )
+        self._filter_applied = True
         self.model.set_items(self.filtered)
         self.card_model.set_items(self.filtered)
         shown_units = sum(i.units for i in self.filtered)
@@ -1230,11 +1232,16 @@ class MainWindow(QMainWindow):
         session, and written both to the item and to the live sell-plan price
         map, so one-click sell uses the real floor price by default.
         """
-        items = list(self._sell_items) or [
-            i for i in (self.filtered or self.snapshot.items) if i.is_sellable
-        ]
+        if self._sell_items:
+            items = list(self._sell_items)
+        else:
+            source = (
+                self.filtered if getattr(self, "_filter_applied", False)
+                else self.snapshot.items
+            )
+            items = [i for i in source if i.is_sellable]
         if not items:
-            QMessageBox.information(self, "提取底价", "请先抓取库存。")
+            QMessageBox.information(self, "提取底价", "请先抓取库存或勾选可售物品。")
             return
 
         def work() -> Dict[str, int]:
@@ -1398,8 +1405,9 @@ class MainWindow(QMainWindow):
         note_layout.setContentsMargins(16, 12, 16, 12)
         tip = QLabel(
             "点击卡片勾选要出售的物品；点击卡片右下角的价格即可修改单价。"
-            "价格按当前钱包货币的最小单位填写；没有市场价的物品使用默认单价，"
-            "单价为 0 的物品会被跳过。"
+            "单价填的是买家看到的挂牌价（含 Steam 手续费），按钱包货币最小单位填写；"
+            "「预计到手」已扣除 Steam 交易费与发行商手续费。低于 Steam 最低挂牌价的物品会被跳过，"
+            "没有市场价的物品使用默认单价。"
         )
         tip.setWordWrap(True)
         note_layout.addWidget(tip, 1)
@@ -1466,7 +1474,11 @@ class MainWindow(QMainWindow):
         if not hasattr(self, "sell_card_model"):
             return
         self._sync_currency_ui()
-        self._sell_items = [i for i in (self.filtered or self.snapshot.items) if i.is_sellable]
+        # Use the filtered view as-is: when a filter yields zero rows the sell
+        # grid must also be empty. ``filtered or snapshot.items`` would fall
+        # back to the whole inventory and silently re-add hidden items.
+        source = self.filtered if getattr(self, "_filter_applied", False) else self.snapshot.items
+        self._sell_items = [i for i in source if i.is_sellable]
         default_price = (
             self.default_price_spin.value() if hasattr(self, "default_price_spin") else 100
         )
@@ -1505,13 +1517,33 @@ class MainWindow(QMainWindow):
         self.sell_view.viewport().update()
         self._update_sell_summary()
 
+    def _net_income_cents(self, plans: List[SellPlan]) -> int:
+        """Seller payout for the selected plans, net of Steam fees.
+
+        ``price_cents`` is the buyer/listing price; showing its raw sum as
+        "income" overstates the payout by ~15%.  Use the logged-in wallet's
+        fee config to display what actually lands in the Steam Wallet.
+        """
+        client = self._client
+        total = 0
+        for p in plans:
+            if client is not None:
+                try:
+                    total += client.net_income(p.price_cents) * p.amount
+                    continue
+                except Exception:
+                    pass
+            from .fees import estimate_income_cents
+            total += estimate_income_cents(p.price_cents) * p.amount
+        return total
+
     def _update_sell_summary(self) -> None:
         if not hasattr(self, "sell_summary"):
             return
         plans, _missing = self._selected_sell_plans()
-        total = sum(p.price_cents * p.amount for p in plans)
+        total = self._net_income_cents(plans)
         self.sell_summary.setText(
-            f"已选 {len(plans)} 件 · 预计 {money(total, self.config.currency)}"
+            f"已选 {len(plans)} 件 · 预计到手 {money(total, self.config.currency)}"
         )
 
     def select_all_sell(self) -> None:
@@ -1551,12 +1583,13 @@ class MainWindow(QMainWindow):
                 f"有 {missing} 件勾选物品单价为 0，已跳过。请填写价格后重试。",
             )
             return
-        total = sum(p.price_cents * p.amount for p in plans)
+        total = self._net_income_cents(plans)
         if not dry_run:
             reply = QMessageBox.question(
                 self, "确认出售",
-                f"即将在 Steam 市场上架 {len(plans)} 件物品，预计收入 "
-                f"{money(total, self.config.currency)}。\n确认继续？",
+                f"即将在 Steam 市场上架 {len(plans)} 件物品，预计到手 "
+                f"{money(total, self.config.currency)}"
+                f"（已扣除 Steam 交易费与发行商手续费）。\n确认继续？",
                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
             )
             if reply != QMessageBox.Yes:

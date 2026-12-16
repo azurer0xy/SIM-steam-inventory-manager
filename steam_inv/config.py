@@ -23,6 +23,12 @@ DEFAULTS: Dict[str, Any] = {
     "browser_headless": True,  # 静默运行，无窗口/弹窗
     "browser_port": 9223,
     "icon_size": 96,
+    # Steam market fee config. Populated from the live wallet at runtime; the
+    # defaults (5% Steam + 10% publisher, min 1 minor unit) match CS2/Dota/TF2.
+    "fee_percent": 0.05,
+    "publisher_fee": 0.10,
+    "minimum_fee": 1,
+    "fee_base": 0,
 }
 
 
@@ -41,6 +47,10 @@ class Config:
     browser_headless: bool = True
     browser_port: int = 9223
     icon_size: int = 96
+    fee_percent: float = 0.05
+    publisher_fee: float = 0.10
+    minimum_fee: int = 1
+    fee_base: int = 0
 
     def __post_init__(self) -> None:
         if self.appids is None:

@@ -87,6 +87,13 @@ class BatchSeller:
         self.confirm_callback = confirm_callback
         self._price_cache: Dict[tuple, Optional[int]] = {}
 
+    def _min_listing_price(self) -> int:
+        """Lowest buyer price Steam accepts for this wallet (fee-aware)."""
+        try:
+            return max(1, int(self.client.minimum_listing_price()))
+        except Exception:
+            return 3  # Steam's typical minimum: 1 seller + 1 Steam + 1 publisher
+
     def build_plan(
         self,
         items: Iterable[InventoryItem],
@@ -117,18 +124,20 @@ class BatchSeller:
         fixed_price_cents: Optional[int],
         use_cache_prices: bool,
     ) -> Optional[int]:
+        floor = self._min_listing_price()
+
         if mode == PriceMode.FIXED:
             return fixed_price_cents
         cache_key = (item.appid, item.market_hash_name)
         if mode == PriceMode.UNDERCUT:
             if use_cache_prices and item.price_cents is not None:
-                return max(1, item.price_cents - undercut_cents)
+                return max(floor, item.price_cents - undercut_cents)
             if cache_key in self._price_cache:
                 lowest = self._price_cache[cache_key]
             else:
                 lowest = self.client.fetch_price(item.market_hash_name, item.appid)
                 self._price_cache[cache_key] = lowest
-            return max(1, lowest - undercut_cents) if lowest else None
+            return max(floor, lowest - undercut_cents) if lowest else None
         if use_cache_prices and item.price_cents is not None:
             return item.price_cents
         if cache_key in self._price_cache:

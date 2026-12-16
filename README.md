@@ -62,7 +62,10 @@ CLI 保留离线快照分析能力；实时抓取同样从浏览器会话读取�
 
 - **堆叠合并**：相同 `classid:instanceid` 的物品合并为一张卡，保留每个 `assetid` 于 `asset_ids`；普通皮肤按 assetid 逐件上架，商品（commodity）用一次 listing + amount，单 assetid 但 `amount>1` 也按实际数量上架
 - **价格优先级**：用户手动改价 > 市场底价 > 默认单价；提取底价/改默认价只作用于未手动改价的物品，换库存时清理旧勾选与手动价
-- **会话复用**：整批只准备一次库存页会话（导航一次、复用页面 `g_sessionID`），用轮询替代固定等待；429 按 `Retry-After` 重试；Session mismatch 视为致命错误立即中止并清空会话缓存，恢复登录后强制重新导航
+- **会话复用**：整批只准备一次库存页会话（导航一次、复用页面 `g_sessionID`），用轮询替代固定等待；429 按 `Retry-After` 重试；Session mismatch / 交易限制视为致命错误立即中止并清空会话缓存，恢复登录后强制重新导航
+- **手续费与真实到手价**（参考 Steam Inventory Helper 的 `economy_common.js`）：`sellitem.price` 与 `priceoverview.lowest_price` 都是**买家挂牌价**；界面「预计到手」用 Steam 的真实费率（登录时从市场页解析 `wallet_fee_percent` / `wallet_publisher_fee_percent_default` 等，解析不到则用 CS2/Dota/TF2 的 5%+10% 默认值）扣除手续费后计算，不再把挂牌价当收入虚高约 15%。压价保底到钱包最低挂牌价（净 1 最小单位 + 手续费，通常为 3），避免低价被 Steam 直接拒绝
+- **上架参数**：`sellitem` 同时发送 `assetid` 与 `itemid`（当前 Steam 与主流客户端以 `assetid` 为准），兼容旧接口；价格低于最低挂牌价在本地拦截并给出明确原因，不再空耗一次请求
+- **筛选一致性**：筛选结果为空时出售列表也为空，不再回退显示整仓物品；状态标志 `_filter_applied` 区分「未筛选」与「筛选为零」
 - **防重复点击**：后台任务运行时忽略新的任务启动；关闭窗口时等待 worker 结束，避免 Qt native 崩溃
 
 ## 测试
@@ -72,6 +75,8 @@ CLI 保留离线快照分析能力；实时抓取同样从浏览器会话读取�
 python tests/test_all.py
 # 批量出售专项（16 项）
 python tests/test_batch_sell.py
+# 手续费 / 上架参数 / 最低价回归（10 项）
+python tests/test_fee_and_params.py
 # 端到端模拟使用（注入模拟 Steam 会话，真实 Qt 鼠标事件）
 python tests/simulate_usage.py
 # 对抗性压力测试（异常数据 / 会话失效 / 重复点击）
