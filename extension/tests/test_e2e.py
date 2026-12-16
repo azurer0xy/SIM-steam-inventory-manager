@@ -73,7 +73,7 @@ def main():
         results.append(msg)
 
     manifest = json.loads((ROOT / "manifest.json").read_text(encoding="utf-8"))
-    check(manifest["manifest_version"] == 3 and manifest["version"] == "1.3.0", "manifest MV3 / v1.3.0")
+    check(manifest["manifest_version"] == 3 and manifest["version"] == "1.4.0", "manifest MV3 / v1.4.0")
     check("permissions" not in manifest, "manifest 最小权限（无未使用的 activeTab/scripting）")
     check(all((ROOT / v).exists() for v in manifest["icons"].values()), "工具栏图标 16/48/128 齐全")
     check(manifest["content_scripts"][0]["world"] == "MAIN", "content script 注入 MAIN world")
@@ -94,24 +94,26 @@ def main():
 
         host = page.locator("#__sbs_host__")
         check(host.count() == 1, "真实浏览器加载扩展并注入面板 DOM")
-        check(page.evaluate("window.SteamSeller && window.SteamSeller.meta.version") == "1.3.0",
-              "引擎暴露 window.SteamSeller v1.3.0")
-        check("✅ 已登录" in host.locator("css=#status").inner_text(), "登录态/钱包/手续费展示")
+        check(page.evaluate("window.SteamSeller && window.SteamSeller.meta.version") == "1.4.0",
+              "引擎暴露 window.SteamSeller v1.4.0")
+        check("已登录" in host.locator("css=#status").inner_text(), "登录态/钱包/手续费展示")
         host.locator("css=#fab").click()
         page.wait_for_timeout(300)
 
         host.locator("css=#inv").click()
         page.wait_for_timeout(700)
         check("抓到 1 件可售物品" in host.locator("css=#log").inner_text(), "抓库存（过滤不可售）")
-        check(host.locator("css=#pickarea").is_visible(), "抓库存后显示物品卡片网格")
-        check(host.locator("css=.card").count() == 1, "卡片网格渲染 1 张物品卡")
+        check(host.locator("css=#pickarea").is_visible(), "抓库存后显示物品堆叠网格")
+        check(host.locator("css=.card").count() == 1, "堆叠网格渲染 1 张物品卡")
+        check(host.locator("css=#kindcnt").inner_text() == "1", "堆叠计数：1 种")
+        check(host.locator("css=#itemcnt").inner_text() == "1", "堆叠计数：1 件")
         check(not host.locator("css=#sell").is_enabled(), "无底价时出售按钮禁用")
 
         host.locator("css=#price").click()
         page.wait_for_timeout(1200)
         check("1/1 件有市场价" in host.locator("css=#log").inner_text(), "抓底价（$1.15→115 最小单位）")
-        check(host.locator("css=#selcount").inner_text() == "1", "抓底价后默认全选（已选 1 件）")
-        check(host.locator("css=#sell").is_enabled(), "有底价且选中后启用出售按钮")
+        check(host.locator("css=#sell").is_enabled(), "有底价后启用批量出售按钮")
+        check(host.locator("css=#selall").count() == 0, "多选控件（全选）已移除")
 
         host.locator("css=#preview").click()
         page.wait_for_timeout(300)
@@ -144,7 +146,8 @@ def main():
               "UI: 普通按钮 Steam 蓝色渐变")
         check(css(".hd2", "color") == "rgb(102, 192, 244)",
               "UI: 分区标题 Steam 蓝 #66c0f4")
-        check(css(".panel", "borderRadius") == "3px", "UI: 面板方正小圆角")
+        check(css(".panel", "borderRadius") == "4px", "UI: 面板方正小圆角")
+        check("-apple-system" in css(".panel", "fontFamily"), "UI: 现代化系统字体栈")
         check("gradient" in css(".fab", "backgroundImage"), "UI: 悬浮球渐变质感")
 
         check(not errors, "无页面 JS 异常: " + str(errors[:2]))

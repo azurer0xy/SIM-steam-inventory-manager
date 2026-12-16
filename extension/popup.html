@@ -4,8 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <style>
-    body { margin:0; width:300px; font-family:Arial, Helvetica, "Microsoft YaHei", sans-serif;
-           background:#16202d; color:#c7d5e0; padding:0; }
+    body { margin:0; width:310px;
+           font-family:-apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+                       "Hiragino Sans GB", "Microsoft YaHei", Roboto, sans-serif;
+           -webkit-font-smoothing:antialiased;
+           background:#1b2838; color:#c7d5e0; padding:0; }
     .hd { display:flex; align-items:center; padding:12px 14px;
           background:linear-gradient(to right, #171a21, #1b2838 55%, #24384d);
           border-bottom:1px solid #000; box-shadow:inset 0 -1px 0 rgba(102,192,244,.25); }
@@ -30,11 +33,11 @@
   </style>
 </head>
 <body>
-  <div class="hd"><span class="mark"></span><h3>Steam 批量出售 <span class="ver">v1.3.0</span></h3></div>
+  <div class="hd"><span class="mark"></span><h3>Steam 批量出售 <span class="ver">v1.4.0</span></h3></div>
   <div class="content">
     <p>插件会在 <span class="dot">steamcommunity.com</span> 页面内注入浮动面板（右下角圆形 <b>S</b> 按钮）。</p>
     <p>请先在 Steam 页面登录，然后打开面板操作。所有请求都在 Steam 页面同源执行，不带任何后端。</p>
-    <div class="feat">面板支持：库存自动翻页、底价节流与熔断、按底价压价 / 固定到手价、自定义 appid、预览定价、随时停止。</div>
+    <div class="feat">面板支持：同种物品堆叠（×N）、库存自动翻页、底价节流与熔断、按底价压价 / 固定到手价、预览定价、逐件串行批量出售、随时停止。不出售多选，降低风控风险。</div>
     <a class="btn" href="https://steamcommunity.com/market/" target="_blank">打开 Steam 市场 →</a>
   </div>
 </body>

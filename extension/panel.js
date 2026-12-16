@@ -3,6 +3,10 @@
  *
  * 直接调用同源注入的 window.SteamSeller。UI 用 Shadow DOM 隔离，避免与
  * Steam 页面样式互相污染。不依赖任何 chrome.* API，也不需要后台通信。
+ *
+ * 出售交互：同种物品（market_hash_name + 磨损）堆叠成一张卡片，显示 ×N；
+ * 底部单一「批量出售」按钮，把所有有底价的堆叠逐件串行上架（引擎内建
+ * 1.2–1.8s 随机间隔，不会并发提交）——不做多选，降低触发风控的概率。
  * ========================================================================== */
 (function () {
   'use strict';
@@ -38,152 +42,164 @@
 
   shadow.innerHTML = `
     <style>
-      :host { all: initial; font-family: Arial, Helvetica, "Microsoft YaHei", sans-serif; }
+      :host { all: initial;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+                     "Hiragino Sans GB", "Microsoft YaHei", Roboto, Helvetica, Arial, sans-serif;
+        -webkit-font-smoothing: antialiased; }
       * { box-sizing: border-box; }
-      /* Steam 蓝色滚动条 */
-      ::-webkit-scrollbar { width: 8px; height: 8px; }
+      ::-webkit-scrollbar { width: 9px; height: 9px; }
       ::-webkit-scrollbar-track { background: #16202d; }
-      ::-webkit-scrollbar-thumb { background: #3d6a8a; border: 1px solid #16202d; }
+      ::-webkit-scrollbar-thumb { background: #3d6a8a; border: 2px solid #16202d; border-radius: 6px; }
       ::-webkit-scrollbar-thumb:hover { background: #66c0f4; }
-      /* 悬浮球：Steam 圆形图标质感 */
+
+      /* 悬浮球 */
       .fab {
-        position: fixed; right: 20px; bottom: 20px; z-index: 2147483647;
-        width: 56px; height: 56px; border-radius: 50%; cursor: pointer;
+        position: fixed; right: 22px; bottom: 22px; z-index: 2147483647;
+        width: 58px; height: 58px; border-radius: 50%; cursor: pointer;
         border: 2px solid #66c0f4;
         background: radial-gradient(circle at 34% 28%, #4b7a9e, #1b2838 72%);
-        color: #fff; font-size: 24px; font-weight: 700;
+        color: #fff; font-size: 26px; font-weight: 700; font-family: inherit;
         text-shadow: 0 1px 2px rgba(0,0,0,.6);
-        box-shadow: 0 3px 14px rgba(0,0,0,.7), inset 0 1px 2px rgba(255,255,255,.25);
-        transition: transform .12s, box-shadow .12s;
+        box-shadow: 0 4px 16px rgba(0,0,0,.7), inset 0 1px 2px rgba(255,255,255,.25);
+        transition: transform .14s ease, box-shadow .14s ease;
       }
       .fab:hover { transform: translateY(-2px);
-        box-shadow: 0 5px 20px rgba(102,192,244,.35), inset 0 1px 2px rgba(255,255,255,.3); }
-      /* 面板：Steam 客户端深色硬朗质感 */
+        box-shadow: 0 7px 22px rgba(102,192,244,.4), inset 0 1px 2px rgba(255,255,255,.3); }
+
+      /* 面板 */
       .panel {
-        position: fixed; right: 20px; bottom: 88px; z-index: 2147483647;
-        width: 400px; max-width: calc(100vw - 32px); max-height: 82vh;
+        position: fixed; right: 22px; bottom: 90px; z-index: 2147483647;
+        width: 412px; max-width: calc(100vw - 32px); max-height: 84vh;
         display: none; flex-direction: column;
-        background: #16202d; color: #c7d5e0;
-        border: 1px solid #3d6a8a; border-radius: 3px;
-        box-shadow: 0 0 0 1px #0a0f16, 0 14px 50px rgba(0,0,0,.85);
-        font-size: 12px;
+        background: #1b2838; color: #c7d5e0;
+        border: 1px solid #3d6a8a; border-radius: 4px;
+        box-shadow: 0 0 0 1px #0a0f16, 0 18px 60px rgba(0,0,0,.9);
+        font-size: 13px; line-height: 1.5;
       }
       .panel.open { display: flex; }
-      /* 头部：Steam 顶栏渐变 */
+
+      /* 头部 */
       .hd { display:flex; align-items:center; justify-content:space-between;
-        padding:11px 13px;
-        background: linear-gradient(to right, #171a21, #1b2838 55%, #24384d);
+        padding:13px 15px;
+        background: linear-gradient(110deg, #171a21 0%, #1b2838 55%, #2a475e 100%);
         border-bottom: 1px solid #000;
-        box-shadow: inset 0 -1px 0 rgba(102,192,244,.25); }
-      .hd b { color:#fff; font-size:14px; font-weight:400; letter-spacing:.4px; }
-      .hd .mark { display:inline-block; width:8px; height:8px; border-radius:50%;
-        background:#66c0f4; box-shadow:0 0 8px #66c0f4; margin-right:8px; vertical-align:1px; }
-      .hd small { color:#66c0f4; font-size:10px; margin-left:8px; font-weight:400; }
-      .hd .x { background:none;border:none;color:#8f98a0;font-size:22px;cursor:pointer;line-height:1; }
+        box-shadow: inset 0 -1px 0 rgba(102,192,244,.22); }
+      .hd .ttl { display:flex; align-items:center; gap:9px; }
+      .hd .mark { width:9px; height:9px; border-radius:50%;
+        background:#66c0f4; box-shadow:0 0 9px #66c0f4; }
+      .hd b { color:#fff; font-size:15px; font-weight:600; letter-spacing:.3px; }
+      .hd small { color:#7fb2d1; font-size:11px; font-weight:400; }
+      .hd .x { background:none; border:none; color:#8f98a0; font-size:24px;
+        line-height:1; cursor:pointer; font-family:inherit; padding:0 2px; }
       .hd .x:hover { color:#fff; }
-      .body { padding:13px 14px 14px; overflow-y:auto; }
-      /* 分区标题：Steam section header */
-      .hd2 { font-size:11px; color:#66c0f4; margin:15px 0 3px; font-weight:700;
-        text-transform:uppercase; letter-spacing:.6px; padding-bottom:5px;
-        border-bottom:1px solid #2a475e; }
+
+      .body { padding:15px 16px 16px; overflow-y:auto; }
+
+      /* 分区标题 */
+      .hd2 { font-size:12px; color:#66c0f4; margin:16px 0 9px; font-weight:600;
+        letter-spacing:.3px; padding-bottom:6px; border-bottom:1px solid #2a475e; }
       .hd2:first-child { margin-top:2px; }
-      /* 状态卡：Steam alert 风格 */
-      .status { font-size:11.5px; padding:9px 11px; border-radius:2px; margin-bottom:12px;
-        background:#1b2838; border:1px solid #2a475e; border-left:3px solid #417a9b;
-        line-height:1.6; }
+
+      /* 状态卡 */
+      .status { font-size:12.5px; padding:11px 13px; border-radius:3px; margin-bottom:4px;
+        background:#223247; border:1px solid #2a475e; border-left:3px solid #417a9b;
+        line-height:1.65; }
       .status.ok { border-left-color:#8ab017; }
       .status.bad { border-left-color:#a4362f; color:#f0a9a4; }
-      label { display:block; font-size:10.5px; color:#8f98a0; margin:10px 0 5px;
-        text-transform:uppercase; letter-spacing:.4px; }
-      select, input { width:100%; padding:8px 9px; border-radius:2px;
-        background:#0d1620; color:#c7d5e0; border:1px solid #2a475e; font-size:12px;
-        font-family:inherit; box-shadow:inset 0 1px 3px rgba(0,0,0,.55); }
-      select:focus, input:focus { outline:none; border-color:#66c0f4; }
-      .row { display:flex; gap:8px; margin-top:10px; }
+
+      label { display:block; font-size:11px; color:#9fb0bd; margin:12px 0 5px;
+        font-weight:600; letter-spacing:.2px; }
+      .row { display:flex; gap:9px; margin-top:10px; }
       .row > * { flex:1; min-width:0; }
-      /* Steam 渐变按钮 */
-      button.act { padding:9px 11px; border:none; border-radius:2px; cursor:pointer;
+      select, input { width:100%; padding:9px 10px; border-radius:3px;
+        background:#0e1621; color:#e2e8ee; border:1px solid #3d6a8a; font-size:13px;
+        font-family:inherit; box-shadow:inset 0 1px 4px rgba(0,0,0,.55); }
+      select:focus, input:focus { outline:none; border-color:#66c0f4;
+        box-shadow:0 0 0 2px rgba(102,192,244,.18), inset 0 1px 4px rgba(0,0,0,.55); }
+
+      /* 按钮 */
+      button.act { padding:10px 12px; border:none; border-radius:3px; cursor:pointer;
         background:linear-gradient(to bottom, #67c1f5 5%, #417a9b 95%);
-        color:#fff; font-size:12px; font-weight:700; font-family:inherit;
+        color:#fff; font-size:13px; font-weight:600; font-family:inherit;
         text-shadow:0 1px 1px rgba(0,0,0,.45);
-        box-shadow:inset 0 1px 0 rgba(255,255,255,.28), 0 1px 2px rgba(0,0,0,.45);
-        transition:filter .12s; }
-      button.act:hover:not(:disabled) { filter:brightness(1.15); }
-      button.act:active:not(:disabled) { filter:brightness(.88);
-        box-shadow:inset 0 2px 5px rgba(0,0,0,.5); }
-      button.act:disabled { opacity:.4; cursor:not-allowed; filter:grayscale(.4); }
-      /* 出售按钮：Steam 绿色购买按钮 */
+        box-shadow:inset 0 1px 0 rgba(255,255,255,.28), 0 1px 3px rgba(0,0,0,.45);
+        transition:filter .12s, transform .08s; }
+      button.act:hover:not(:disabled) { filter:brightness(1.14); }
+      button.act:active:not(:disabled) { filter:brightness(.9); transform:translateY(1px); }
+      button.act:disabled { opacity:.4; cursor:not-allowed; filter:grayscale(.45); }
       button.sell { background:linear-gradient(to bottom, #a4d007 5%, #66900a 95%);
-        color:#1b2805; text-shadow:0 1px 0 rgba(255,255,255,.3); }
+        color:#1b2805; font-size:14px; font-weight:700;
+        text-shadow:0 1px 0 rgba(255,255,255,.3); }
       button.sell:hover:not(:disabled) { background:linear-gradient(to bottom, #b6e508 5%, #74a00b 95%); }
-      /* 停止按钮：Steam 灰色按钮 */
       button.stop { background:linear-gradient(to bottom, #7d848c 5%, #4a5158 95%); }
-      /* 预览汇总卡 */
-      .sum { font-size:11.5px; margin-top:11px; padding:10px 11px; border-radius:2px;
-        background:#1b2838; border:1px solid #2a475e; line-height:1.65;
-        box-shadow:inset 0 1px 3px rgba(0,0,0,.35); }
-      /* 日志：Steam 终端框 */
-      .log { margin-top:11px; font-size:11px; line-height:1.6; max-height:190px;
-        overflow-y:auto; background:#0a1017; border:1px solid #2a475e; border-radius:2px;
-        padding:9px 10px; white-space:pre-wrap; word-break:break-word; color:#8f98a0;
-        font-family:Consolas, "Courier New", monospace;
-        box-shadow:inset 0 1px 5px rgba(0,0,0,.7); }
-      /* 风控提示：Steam 黄色警示 */
-      .warn { font-size:10.5px; color:#d8b25a; line-height:1.6; margin-top:10px;
-        padding:8px 10px; background:rgba(216,178,90,.07);
-        border-left:2px solid #d8b25a; border-radius:2px; }
-      /* 物品卡片网格（借鉴 CS2 库存 App 风格） */
-      .sellbar { display:flex; align-items:center; justify-content:space-between;
-        margin:8px 0 2px; }
-      .sellbar .selinfo { font-size:11px; color:#8f98a0; }
-      .sellbar .selinfo b { color:#66c0f4; }
-      .sellbar .tools { display:flex; gap:5px; }
-      .sellbar .tools button { padding:4px 8px; border:1px solid #3d6a8a;
-        border-radius:2px; background:#1b2838; color:#c7d5e0; font-size:10.5px;
-        cursor:pointer; font-family:inherit; }
-      .sellbar .tools button:hover { background:#2a475e; color:#fff; }
-      .grid { display:grid; grid-template-columns:repeat(2,1fr); gap:7px;
-        margin-top:7px; max-height:270px; overflow-y:auto; padding-right:2px; }
-      .card { position:relative; background:#1b2838; border:1px solid #2a475e;
-        border-radius:3px; overflow:hidden; cursor:pointer;
-        transition:border-color .12s, box-shadow .12s; }
-      .card:hover { border-color:#4d7a9e; }
-      .card.sel { border-color:#66c0f4;
-        box-shadow:0 0 0 1px #66c0f4, 0 0 12px rgba(102,192,244,.3); }
+
+      /* 预览汇总 */
+      .sum { font-size:12.5px; margin-top:11px; padding:11px 13px; border-radius:3px;
+        background:#223247; border:1px solid #2a475e; line-height:1.7;
+        box-shadow:inset 0 1px 4px rgba(0,0,0,.35); }
+      .sum b { color:#fff; }
+
+      /* 物品堆叠网格 */
+      .invbar { display:flex; align-items:baseline; justify-content:space-between;
+        margin:9px 0 2px; }
+      .invbar .cnt { font-size:12px; color:#9fb0bd; }
+      .invbar .cnt b { color:#fff; font-size:13px; }
+      .grid { display:grid; grid-template-columns:repeat(2,1fr); gap:9px;
+        margin-top:8px; max-height:300px; overflow-y:auto; padding:2px 3px 4px 0; }
+      .card { position:relative; background:#223247; border:1px solid #2a475e;
+        border-radius:4px; overflow:hidden;
+        box-shadow:0 1px 4px rgba(0,0,0,.4); transition:border-color .14s, transform .14s; }
+      .card:hover { border-color:#5a8db0; transform:translateY(-1px); }
+      .card.no-price { opacity:.5; }
       .card .wearbar { height:3px; background:linear-gradient(to right,#5cb85c,#d8b25a,#c0392b); }
-      .card .aid { position:absolute; top:5px; left:6px; font-size:8.5px;
-        color:#7d8b97; font-family:Consolas,monospace; z-index:2;
-        text-shadow:0 1px 2px #000; max-width:70%; overflow:hidden;
-        white-space:nowrap; text-overflow:ellipsis; }
-      .card .chk { position:absolute; top:4px; right:5px; width:15px; height:15px;
-        border-radius:2px; border:1px solid #6b7c89; background:rgba(13,22,32,.75);
-        z-index:2; font-size:11px; line-height:13px; text-align:center; color:transparent; }
-      .card.sel .chk { background:#66c0f4; border-color:#66c0f4; color:#0d1620; }
-      .card .img { height:74px; background:radial-gradient(circle at 50% 40%,#3a4450,#20262e);
+      .card .stack { position:absolute; top:6px; right:6px; z-index:2;
+        min-width:24px; padding:2px 6px; text-align:center;
+        font-size:12px; font-weight:700; font-family:inherit; color:#fff;
+        background:linear-gradient(to bottom,#67c1f5,#3a6f92);
+        border:1px solid #8fd0f7; border-radius:10px;
+        box-shadow:0 1px 4px rgba(0,0,0,.6); }
+      .card .img { height:88px; background:radial-gradient(circle at 50% 38%,#3a4655,#1c232c);
         display:flex; align-items:center; justify-content:center; overflow:hidden; }
-      .card .img img { max-width:92%; max-height:92%; object-fit:contain; }
-      .card .ph { color:#5a6875; font-size:22px; }
-      .card .wear { display:inline-block; margin:5px 5px 0; padding:1px 5px;
-        font-size:9px; border-radius:2px; background:#3a4b3f; color:#b6d7b8; }
-      .card .nm { font-size:10.5px; color:#c7d5e0; padding:4px 6px 1px;
-        line-height:1.3; height:30px; overflow:hidden; }
-      .card .pr { font-size:12.5px; color:#e59b3c; font-weight:700;
-        padding:1px 6px 6px; }
-      .card.disabled { opacity:.45; cursor:not-allowed; }
-      /* 出售按钮区常驻底部：滚动卡片列表时始终可一键出售 */
-      .sellzone { position:sticky; bottom:-14px; z-index:5; margin-top:4px;
-        padding:9px 0 14px; background:linear-gradient(to top,#16202d 82%,rgba(22,32,45,0));
-        border-top:1px solid #2a475e; }
-      .sellzone .hd2 { margin-top:0; border-bottom:none; padding-bottom:3px; }
+      .card .img img { max-width:94%; max-height:94%; object-fit:contain; }
+      .card .ph { color:#5a6875; font-size:26px; }
+      .card .meta { padding:7px 9px 9px; }
+      .card .wear { display:inline-block; padding:1px 6px; margin-bottom:5px;
+        font-size:10px; border-radius:3px; background:#33463a; color:#a9d3ad; }
+      .card .nm { font-size:11.5px; color:#e2e8ee; line-height:1.35;
+        height:31px; overflow:hidden; }
+      .card .pr { margin-top:5px; font-size:14px; color:#e59b3c; font-weight:700; }
+      .card .pr small { color:#8f98a0; font-size:10.5px; font-weight:400; }
+
+      /* 出售区常驻底部 */
+      .sellzone { position:sticky; bottom:-16px; z-index:5; margin-top:6px;
+        padding:11px 0 16px; background:linear-gradient(to top,#1b2838 84%,rgba(27,40,56,0)); }
+      .sellzone .hd2 { margin-top:0; border-bottom:none; padding-bottom:5px; }
+      .sellzone .row { margin-top:8px; }
+
+      /* 日志 */
+      .log { margin-top:12px; font-size:11.5px; line-height:1.65; max-height:180px;
+        overflow-y:auto; background:#0d151e; border:1px solid #2a475e; border-radius:3px;
+        padding:10px 11px; white-space:pre-wrap; word-break:break-word; color:#9fb0bd;
+        font-family:"SFMono-Regular",Consolas,"Liberation Mono",monospace;
+        box-shadow:inset 0 1px 5px rgba(0,0,0,.7); }
+
+      /* 风控提示 */
+      .warn { font-size:11px; color:#d8b25a; line-height:1.7; margin-top:11px;
+        padding:9px 11px; background:rgba(216,178,90,.07);
+        border-left:2px solid #d8b25a; border-radius:2px; }
       .hidden { display:none !important; }
     </style>
     <button class="fab" id="fab" title="批量出售面板" aria-label="打开批量出售面板">S</button>
     <div class="panel" id="panel">
-      <div class="hd"><div><span class="mark"></span><b>批量出售引擎</b><small id="ver"></small></div><button class="x" id="x" aria-label="关闭">×</button></div>
+      <div class="hd">
+        <div class="ttl"><span class="mark"></span><b>批量出售引擎</b><small id="ver"></small></div>
+        <button class="x" id="x" aria-label="关闭">×</button>
+      </div>
       <div class="body">
         <div class="status" id="status">检测登录态…</div>
+
         <div class="hd2">库存来源</div>
-        <label>游戏</label>
+        <label for="game">游戏</label>
         <select id="game">
           <option value="730_2">CS2</option>
           <option value="570_2">Dota 2</option>
@@ -192,48 +208,46 @@
           <option value="custom">自定义 appid / contextid</option>
         </select>
         <div class="row hidden" id="customrow">
-          <div><label>appid</label><input id="appid" type="number" value="730" min="1"></div>
-          <div><label>contextid</label><input id="ctx" type="number" value="2" min="1"></div>
+          <div><label for="appid">appid</label><input id="appid" type="number" value="730" min="1"></div>
+          <div><label for="ctx">contextid</label><input id="ctx" type="number" value="2" min="1"></div>
         </div>
         <div class="row">
           <button class="act" id="inv">抓库存</button>
           <button class="act" id="price">抓底价</button>
         </div>
+
         <div class="hd2">定价策略</div>
         <div class="row">
-          <div><label>定价模式</label>
+          <div><label for="mode">定价模式</label>
             <select id="mode"><option value="undercut">按底价压价</option><option value="fixed">固定到手价</option></select>
           </div>
-          <div><label id="lblUnd">压价(最小单位)</label><input id="under" type="number" value="1" min="0"></div>
+          <div><label for="under" id="lblUnd">压价（最小单位）</label><input id="under" type="number" value="1" min="0"></div>
         </div>
         <div class="row hidden" id="fixedrow">
-          <div><label>固定到手价(最小单位)</label><input id="fixedp" type="number" value="100" min="1"></div>
-          <div><label>最低到手(最小单位)</label><input id="minr" type="number" value="0" min="0"></div>
+          <div><label for="fixedp">固定到手价（最小单位）</label><input id="fixedp" type="number" value="100" min="1"></div>
+          <div><label for="minr">最低到手（最小单位）</label><input id="minr" type="number" value="0" min="0"></div>
         </div>
-        <div class="row" id="minrow"><div><label>最低到手(最小单位)</label><input id="minr2" type="number" value="0" min="0"></div><div></div></div>
+        <div class="row" id="minrow"><div><label for="minr2">最低到手（最小单位）</label><input id="minr2" type="number" value="0" min="0"></div><div></div></div>
         <div class="row"><button class="act" id="preview">预览定价</button></div>
         <div class="sum" id="sum" style="display:none"></div>
+
         <div id="pickarea" class="hidden">
-          <div class="hd2">选择出售物品（点击卡片多选）</div>
-          <div class="sellbar">
-            <span class="selinfo">已选 <b id="selcount">0</b> 件</span>
-            <span class="tools">
-              <button id="selall" type="button">全选</button>
-              <button id="selnone" type="button">清空</button>
-            </span>
-          </div>
+          <div class="hd2">待售物品（同种已堆叠）</div>
+          <div class="invbar"><span class="cnt">共 <b id="kindcnt">0</b> 种 / <b id="itemcnt">0</b> 件</span></div>
           <div class="grid" id="grid"></div>
         </div>
+
         <div class="sellzone">
-          <div class="hd2">执行出售（已选 <span id="selsummary">0</span> 件 · 不可逆，请核对预览）</div>
+          <div class="hd2">执行出售（不可逆，请核对预览）</div>
           <div class="row">
-            <button class="act sell" id="sell" disabled>▶ 一键出售选中</button>
-            <button class="act stop" id="stop" disabled>■ 停止</button>
+            <button class="act sell" id="sell" disabled>批量出售全部</button>
+            <button class="act stop" id="stop" disabled>停止</button>
           </div>
         </div>
+
         <div class="log" id="log">就绪。请先确认上方登录态为「已登录」。</div>
-        <div class="warn">风控提示（参考 Steam Economy Enhancer）：底价请求全局节流 800ms、并发 2，
-          连续 5 次 4xx/429 自动熔断；出售串行并带 1.2–1.8s 随机间隔。</div>
+        <div class="warn">安全提示：出售逐件串行上架、每件间隔 1.2–1.8 秒，不会并发提交；
+          底价请求节流 800ms、并发 2，连续 5 次 4xx/429 自动熔断。</div>
       </div>
     </div>
   `;
@@ -241,11 +255,11 @@
   const $ = (id) => shadow.getElementById(id);
   const logEl = $('log');
   let items = [];
-  let selected = new Set();          // 被选中的物品索引（一键出售只处理这些）
+  let stacks = [];               // 堆叠后的展示数据（每组含 items[] 与 count）
   let selling = false;
   let busy = false;
   let statusOk = false;
-  $('ver').textContent = 'v' + ((window.SteamSeller && window.SteamSeller.meta.version) || '1.3.0');
+  $('ver').textContent = 'v' + ((window.SteamSeller && window.SteamSeller.meta.version) || '1.4.0');
 
   function log(msg) {
     logEl.textContent += '\n' + String(msg);
@@ -253,59 +267,64 @@
   }
   function clearLog() { logEl.textContent = ''; }
 
-  // 当前选中的物品数组
-  function selectedItems() { return items.filter((_, i) => selected.has(i)); }
-
-  // 同步两处选中计数显示
-  function updateSelCount() {
-    $('selcount').textContent = String(selected.size);
-    if ($('selsummary')) $('selsummary').textContent = String(selected.size);
+  // 同种物品堆叠：market_hash_name + 磨损 相同则合并为一组
+  function buildStacks(arr) {
+    const map = new Map();
+    arr.forEach((it) => {
+      const key = (it.name || '') + '\u0001' + (it.wear || '');
+      let s = map.get(key);
+      if (!s) {
+        s = { key, name: it.name, wear: it.wear, icon_url: it.icon_url || '', items: [] };
+        map.set(key, s);
+      }
+      if (!s.icon_url && it.icon_url) s.icon_url = it.icon_url;
+      s.items.push(it);
+    });
+    return Array.from(map.values());
   }
 
-  // 渲染物品卡片网格（借鉴 CS2 库存 App：磨损条 + 图标 + 磨损标签 + 名称 + 橙色价格）
+  // 有底价的、可出售的原始物品（展开所有堆叠）
+  function sellableItems() { return items.filter((i) => i.lowest); }
+
+  // 渲染堆叠网格（无多选，纯展示）
   function renderGrid() {
     const area = $('pickarea');
     const grid = $('grid');
-    if (!items.length) { area.classList.add('hidden'); return; }
+    // 即使无物品也要清空旧卡片 DOM，避免售出后残留
+    if (!items.length) { grid.innerHTML = ''; area.classList.add('hidden'); return; }
     area.classList.remove('hidden');
+    stacks = buildStacks(items);
     const cur = (window.SteamSeller && window.SteamSeller.meta || {}).currency_code || 18;
-    grid.innerHTML = items.map((it, i) => {
-      const sel = selected.has(i);
-      const noPrice = !it.lowest;
-      const img = it.icon_url
-        ? `<img src="${esc(it.icon_url)}" alt="" loading="lazy">`
+    const total = items.length;
+    $('kindcnt').textContent = String(stacks.length);
+    $('itemcnt').textContent = String(total);
+    grid.innerHTML = stacks.map((s) => {
+      const priced = s.items.filter((i) => i.lowest);
+      const noPrice = priced.length === 0;
+      const img = s.icon_url
+        ? `<img src="${esc(s.icon_url)}" alt="" loading="lazy">`
         : `<span class="ph">▦</span>`;
-      const wear = it.wear ? `<span class="wear">${esc(it.wear)}</span>` : '';
-      const price = noPrice ? '<span style="color:#8f98a0;font-size:10px">无市场价</span>'
-                            : esc(fmt(it.lowest, cur));
-      return `<div class="card${sel ? ' sel' : ''}${noPrice ? ' disabled' : ''}" data-i="${i}" role="checkbox" aria-checked="${sel}">
+      const wear = s.wear ? `<span class="wear">${esc(s.wear)}</span>` : '';
+      const price = noPrice
+        ? '<small>无市场价</small>'
+        : `${esc(fmt(priced[0].lowest, cur))} <small>/ 件</small>`;
+      const stackTag = s.items.length > 1 ? `<span class="stack">×${s.items.length}</span>` : '';
+      return `<div class="card${noPrice ? ' no-price' : ''}">
         <div class="wearbar"></div>
-        <span class="aid">${esc(String(it.assetid).slice(0, 16))}</span>
-        <span class="chk">✓</span>
+        ${stackTag}
         <div class="img">${img}</div>
-        ${wear}
-        <div class="nm" title="${esc(it.name)}">${esc(it.name)}</div>
-        <div class="pr">${price}</div>
+        <div class="meta">
+          ${wear}
+          <div class="nm" title="${esc(s.name)}">${esc(s.name)}</div>
+          <div class="pr">${price}</div>
+        </div>
       </div>`;
     }).join('');
-    updateSelCount();
-    grid.querySelectorAll('.card').forEach((card) => {
-      card.addEventListener('click', () => {
-        const i = Number(card.getAttribute('data-i'));
-        const it = items[i];
-        if (!it || !it.lowest) { log('「' + (it ? it.name : '') + '」无市场价，无法定价出售'); return; }
-        if (selected.has(i)) selected.delete(i); else selected.add(i);
-        card.classList.toggle('sel', selected.has(i));
-        card.setAttribute('aria-checked', selected.has(i) ? 'true' : 'false');
-        updateSelCount();
-        refreshSell();
-      });
-    });
   }
 
   function refreshSell() {
-    const chosen = selectedItems().filter((i) => i.lowest).length;
-    $('sell').disabled = !(statusOk && chosen > 0 && !busy && !selling);
+    const n = sellableItems().length;
+    $('sell').disabled = !(statusOk && n > 0 && !busy && !selling);
     $('stop').disabled = !(busy || selling);
     $('inv').disabled = busy || selling;
     $('price').disabled = busy || selling;
@@ -315,19 +334,11 @@
   $('fab').addEventListener('click', () => $('panel').classList.toggle('open'));
   $('x').addEventListener('click', () => $('panel').classList.remove('open'));
   $('game').addEventListener('change', () => $('customrow').classList.toggle('hidden', $('game').value !== 'custom'));
-  // 全选 / 清空（只针对有底价的物品）
-  $('selall').addEventListener('click', () => {
-    items.forEach((it, i) => { if (it.lowest) selected.add(i); });
-    renderGrid(); refreshSell();
-  });
-  $('selnone').addEventListener('click', () => {
-    selected.clear(); renderGrid(); refreshSell();
-  });
   $('mode').addEventListener('change', () => {
     const fixed = $('mode').value === 'fixed';
     $('fixedrow').classList.toggle('hidden', !fixed);
     $('minrow').classList.toggle('hidden', fixed);
-    $('lblUnd').textContent = fixed ? '压价(不适用)' : '压价(最小单位)';
+    $('lblUnd').textContent = fixed ? '压价（不适用）' : '压价（最小单位）';
     $('under').disabled = fixed;
   });
 
@@ -346,15 +357,15 @@
       statusOk = !!(d.logged_in && d.sessionid && !d.circuit_open);
       if (statusOk) {
         st.className = 'status ok';
-        st.innerHTML = `✅ 已登录 · ${esc(d.currency || m.currency_name)}<br>` +
-          `steamid ${esc(d.steamid)} · session 正常<br>` +
+        st.innerHTML = `已登录 · ${esc(d.currency || m.currency_name)}<br>` +
+          `steamid ${esc(d.steamid)} · 会话正常<br>` +
           `手续费 ${(m.fee_percent * 100).toFixed(0)}% + 发行商 ${(m.publisher_fee * 100).toFixed(0)}% · ` +
           `${m.use_round ? 'round' : 'floor'} 规则`;
       } else {
         st.className = 'status bad';
-        st.textContent = d.circuit_open ? '⛔ 已熔断：连续错误过多，请刷新页面后重试'
-          : (!d.logged_in ? '⚠️ 未登录：请先在当前页面登录 Steam'
-            : '⚠️ 缺少 sessionid：刷新 Steam 页面后重试（禁止空 sessionid 提交）');
+        st.textContent = d.circuit_open ? '已熔断：连续错误过多，请刷新页面后重试'
+          : (!d.logged_in ? '未登录：请先在当前页面登录 Steam'
+            : '缺少 sessionid：刷新 Steam 页面后重试（禁止空 sessionid 提交）');
       }
     } catch (e) { statusOk = false; st.className = 'status bad'; st.textContent = '状态读取失败：' + e; }
     refreshSell();
@@ -373,7 +384,6 @@
     busy = true; refreshSell();
     window.SteamSeller.reset();
     items = [];
-    selected.clear();
     log(`抓取库存 ${appid}/${ctx}…（自动翻页）`);
     try {
       items = await window.SteamSeller.loadInventory(appid, ctx, (n) => {
@@ -398,9 +408,6 @@
       });
       const priced = items.filter((i) => i.lowest).length;
       log(`底价完成：${priced}/${items.length} 件有市场价`);
-      // 抓完底价默认全选所有有价物品（用户可在卡片网格里点选/取消）
-      selected.clear();
-      items.forEach((it, i) => { if (it.lowest) selected.add(i); });
     } catch (e) { log('底价失败：' + e); }
     busy = false; renderGrid(); refreshSell();
   });
@@ -419,8 +426,8 @@
   $('preview').addEventListener('click', () => {
     if (!apiReady()) return;
     if (!items.length) { log('请先抓库存和底价'); return; }
-    const chosen = selectedItems().filter((i) => i.lowest);
-    if (!chosen.length) { log('请先在卡片网格里选中至少一件有市场价的物品'); return; }
+    const chosen = sellableItems();
+    if (!chosen.length) { log('暂无有市场价的物品，请先抓底价'); return; }
     const plans = window.SteamSeller.plan(chosen, opts());
     const cur = (window.SteamSeller.meta || {}).currency_code || 18;
     const ok = plans.filter((p) => p.ok);
@@ -435,37 +442,27 @@
     log(`预览完成：${ok.length} 可上架 / ${bad.length} 跳过（未提交）`);
   });
 
-  // 批量出售
+  // 批量出售：所有有底价物品逐件串行上架（引擎内建间隔，非并发）
   $('sell').addEventListener('click', async () => {
     if (!apiReady() || selling || !statusOk) return;
     if (!items.length) { log('请先抓库存和底价'); return; }
-    const chosen = selectedItems().filter((i) => i.lowest);
-    if (!chosen.length) { log('请先在卡片网格里选中至少一件有市场价的物品'); return; }
-    if (!confirm('即将真实上架选中的 ' + chosen.length + ' 件物品，不可逆。确认继续？')) return;
+    const chosen = sellableItems();
+    if (!chosen.length) { log('暂无有市场价的物品，请先抓底价'); return; }
+    if (!confirm('即将逐件串行上架 ' + chosen.length + ' 件物品（每件间隔 1.2-1.8 秒），不可逆。确认继续？')) return;
     window.SteamSeller.reset();
     selling = true; refreshSell();
     clearLog();
-    log(`开始批量出售 ${chosen.length} 件…`);
+    log(`开始批量出售 ${chosen.length} 件（串行，非并发）…`);
     try {
       const o = opts();
       o.onProgress = (d, t, rec) => log(`${d}/${t} ${rec.name || ''} ` +
-        (rec.ok ? '✅成功' : '❌ ' + (rec.error || '')));
+        (rec.ok ? '成功' : '失败：' + (rec.error || '')));
       const rep = await window.SteamSeller.sell(chosen, o);
       log(`完成：成功 ${rep.success} / 失败 ${rep.failed} / 跳过 ${rep.skipped}` +
         (rep.aborted ? '（已中止）' : ''));
-      // 出售成功的物品从列表移除，避免重复上架；失败/跳过的保留选中状态
+      // 出售成功的物品从列表移除，避免重复上架
       const okIds = new Set(rep.results.filter((r) => r.ok).map((r) => String(r.assetid)));
-      if (okIds.size) {
-        const nextItems = items.filter((it) => !okIds.has(String(it.assetid)));
-        const nextSelected = new Set();
-        nextItems.forEach((it, i) => {
-          const oldIdx = items.indexOf(it);
-          if (selected.has(oldIdx)) nextSelected.add(i);
-        });
-        items = nextItems;
-        selected = nextSelected;
-        renderGrid();
-      }
+      if (okIds.size) { items = items.filter((it) => !okIds.has(String(it.assetid))); renderGrid(); }
     } catch (e) { log('出售异常：' + e); }
     selling = false; refreshSell();
   });

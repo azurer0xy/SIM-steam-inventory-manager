@@ -1,14 +1,15 @@
-"""多选交互端到端测试：物品卡片网格 点击多选 / 全选 / 清空 / 一键出售选中项。
+"""堆叠 + 批量出售端到端测试：同种物品合并 ×N，一键串行上架全部。
 
-用 3 件可售物品，验证：
-  - 抓库存后渲染 3 张卡片，默认未选（无底价）
-  - 抓底价后默认全选 3 件
-  - 清空 -> 已选 0，出售按钮禁用
-  - 点击其中 2 张卡片 -> 已选 2，出售按钮启用
-  - 一键出售 -> 只提交 2 次 sellitem，且只卖被选中的 assetid
-  - 售出后卡片网格移除对应物品
+用 3 件物品（2 件同名同磨损 + 1 件不同）验证：
+  - 抓库存后堆叠成 2 张卡片，第一张显示 ×2 角标
+  - 计数显示「2 种 / 3 件」
+  - 无多选控件（全选/清空/勾选框均已移除）
+  - 无底价时出售禁用；抓底价后启用
+  - 批量出售 -> 提交 3 次 sellitem（全部串行），3 件 assetid 都在
+  - 售出后堆叠网格清空
+  - 无 JS 异常
 
-运行：xvfb-run -a python3.11 extension/tests/test_multiselect_e2e.py
+运行：xvfb-run -a python3.11 extension/tests/test_stacking_e2e.py
 """
 from playwright.sync_api import sync_playwright
 from pathlib import Path
@@ -26,15 +27,11 @@ DESCS = [
      "market_hash_name": "AWP | Dragon Lore (Factory New)", "market_fee": 0.10,
      "icon_url": "https://example.invalid/awp.png",
      "tags": [{"category": "wearcategory", "name": "崭新出厂"}]},
-    {"classid": "3", "instanceid": "1", "marketable": 1,
-     "market_hash_name": "MP9 | Sand Dashed (Minimal Wear)", "market_fee": 0.10,
-     "icon_url": "https://example.invalid/mp9.png",
-     "tags": [{"category": "wearcategory", "name": "久经沙场"}]},
 ]
 ASSETS = [
-    {"assetid": "asset_ak", "classid": "1", "instanceid": "1", "appid": 730, "contextid": 2, "amount": 1},
+    {"assetid": "asset_ak1", "classid": "1", "instanceid": "1", "appid": 730, "contextid": 2, "amount": 1},
+    {"assetid": "asset_ak2", "classid": "1", "instanceid": "1", "appid": 730, "contextid": 2, "amount": 1},
     {"assetid": "asset_awp", "classid": "2", "instanceid": "1", "appid": 730, "contextid": 2, "amount": 1},
-    {"assetid": "asset_mp9", "classid": "3", "instanceid": "1", "appid": 730, "contextid": 2, "amount": 1},
 ]
 INV = {"success": True, "descriptions": DESCS, "assets": ASSETS}
 PRICE = {"success": True, "lowest_price": "$1.15", "median_sale_price": "$1.20"}
@@ -66,7 +63,7 @@ def main():
         assert cond, msg
         results.append(msg)
 
-    with tempfile.TemporaryDirectory(prefix="ms-ext-") as profile, sync_playwright() as p:
+    with tempfile.TemporaryDirectory(prefix="stack-ext-") as profile, sync_playwright() as p:
         ctx = p.chromium.launch_persistent_context(
             user_data_dir=profile, headless=False,
             args=[f"--disable-extensions-except={EXT}", f"--load-extension={EXT}", "--no-sandbox"])
@@ -82,38 +79,33 @@ def main():
 
         host.locator("css=#inv").click()
         page.wait_for_timeout(700)
-        check(host.locator("css=.card").count() == 3, "抓库存渲染 3 张卡片")
-        check(host.locator("css=.card .wear").count() == 3, "3 张卡片显示磨损标签")
-        check(host.locator("css=.card .img img").count() == 3, "3 张卡片显示物品缩略图")
+        check(host.locator("css=.card").count() == 2, "3 件物品堆叠成 2 张卡片")
+        check(host.locator("css=#kindcnt").inner_text() == "2", "堆叠计数：2 种")
+        check(host.locator("css=#itemcnt").inner_text() == "3", "堆叠计数：3 件")
+        check(host.locator("css=.card .stack").count() == 1, "同名同磨损的堆叠显示 1 个 ×N 角标")
+        check(host.locator("css=.card .stack").first.inner_text() == "×2", "堆叠角标为 ×2")
+        check(host.locator("css=.card .img img").count() == 2, "卡片显示物品缩略图")
+        check(host.locator("css=.card .wear").count() == 2, "卡片显示磨损标签")
+        check(host.locator("css=#selall").count() == 0 and host.locator("css=#selnone").count() == 0,
+              "多选控件（全选/清空）已移除")
+        check(host.locator("css=.card .chk").count() == 0, "勾选框已移除")
+        check(not host.locator("css=#sell").is_enabled(), "无底价时出售按钮禁用")
 
         host.locator("css=#price").click()
         page.wait_for_timeout(2800)  # 3 件 * 800ms 节流
-        check(host.locator("css=#selcount").inner_text() == "3", "抓底价后默认全选 3 件")
+        check(host.locator("css=#sell").is_enabled(), "抓底价后启用批量出售按钮")
+        check("批量出售全部" in host.locator("css=#sell").inner_text(), "出售按钮为批量出售全部")
 
-        # 清空 -> 0 选中，出售禁用
-        host.locator("css=#selnone").click()
-        page.wait_for_timeout(150)
-        check(host.locator("css=#selcount").inner_text() == "0", "清空后已选 0 件")
-        check(not host.locator("css=#sell").is_enabled(), "清空后出售按钮禁用")
-
-        # 点选第 1、3 张卡片
-        cards = host.locator("css=.card")
-        cards.nth(0).click()
-        cards.nth(2).click()
-        page.wait_for_timeout(150)
-        check(host.locator("css=#selcount").inner_text() == "2", "点选 2 张卡片后已选 2 件")
-        check(host.locator("css=.card.sel").count() == 2, "2 张卡片呈选中态")
-        check(host.locator("css=#sell").is_enabled(), "选中后出售按钮启用")
-
-        # 一键出售
+        # 批量出售：全部 3 件串行上架
         page.on("dialog", lambda d: d.accept())
         host.locator("css=#sell").click()
-        page.wait_for_timeout(1800)
-        check(len(SELL_REQUESTS) == 2, "只提交 2 次 sellitem（选中项）")
+        page.wait_for_timeout(6500)  # 3 件 * ~1.5s 随机间隔 + 缓冲
+        check(len(SELL_REQUESTS) == 3, "批量出售提交 3 次 sellitem（全部 3 件）")
         sold = " ".join(SELL_REQUESTS)
-        check("asset_ak" in sold and "asset_mp9" in sold and "asset_awp" not in sold,
-              "只出售被选中的 asset_ak / asset_mp9，未卖 asset_awp")
-        check(host.locator("css=.card").count() == 1, "售出后卡片网格移除已售 2 件，剩 1 件")
+        check(all(x in sold for x in ("asset_ak1", "asset_ak2", "asset_awp")),
+              "三件 assetid 全部上架（ak1/ak2/awp）")
+        check("成功 3" in host.locator("css=#log").inner_text(), "出售成功计数为 3")
+        check(host.locator("css=.card").count() == 0, "售出后堆叠网格清空")
         check(not errors, "无页面 JS 异常: " + str(errors[:2]))
         ctx.close()
 
