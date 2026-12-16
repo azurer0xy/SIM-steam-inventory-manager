@@ -85,13 +85,14 @@
   }
   const randInt = (a, b) => a + Math.floor(Math.random() * (b - a + 1));
 
-  async function jsonFetch(url, options, retry429) {
+  async function jsonFetch(url, options, attemptsLeft) {
     const res = await fetch(url, Object.assign({ credentials: 'same-origin' }, options || {}));
     // priceoverview 有速率限制，429 时按 Retry-After 退避重试（最多 3 次）
-    if (res.status === 429 && retry429 !== false) {
+    if (res.status === 429 && (attemptsLeft == null ? 3 : attemptsLeft) > 0) {
+      const left = attemptsLeft == null ? 3 : attemptsLeft;
       const ra = Number(res.headers && res.headers.get && res.headers.get('Retry-After')) || 2;
       await sleep(Math.min(ra, 10) * 1000);
-      return jsonFetch(url, options, false);
+      return jsonFetch(url, options, left - 1);
     }
     return res.json();
   }
@@ -252,8 +253,10 @@
         const listing = p.listing;
 
         // 提交（带有限重试）—— 提交的是到手价 received，不是 listing
-        let attempt = 0, ok = false, message = '', isFatal = false;
+        let attempt = 0, ok = false, message = '', isFatal = false, abortInRetry = false;
         while (attempt <= maxRetries) {
+          // 每轮重试前都检查中止标志，避免 stop() 后再次提交
+          if (abortRequested) { abortInRetry = true; break; }
           try {
             const body = new URLSearchParams({
               sessionid: getCookie('sessionid'),
@@ -272,26 +275,36 @@
             if (RETRY_MESSAGES.some((m) => message.startsWith(m)) && attempt < maxRetries) {
               attempt++;
               await sleepInterruptible(randInt(retryMin, retryMax));
+              // 可中断睡眠返回后必须复查：stop() 可能已在睡眠中置位
+              if (abortRequested) { abortInRetry = true; break; }
               continue;
             }
             break;
           } catch (e) {
             message = String(e && e.message || e);
-            if (attempt < maxRetries) { attempt++; await sleepInterruptible(randInt(retryMin, retryMax)); continue; }
+            if (attempt < maxRetries) {
+              attempt++;
+              await sleepInterruptible(randInt(retryMin, retryMax));
+              if (abortRequested) { abortInRetry = true; break; }
+              continue;
+            }
             break;
           }
         }
 
-        if (ok) report.success++; else if (!isFatal) report.failed++;
+        // 计数守恒：成功计 success；其余（普通失败 / 致命错误 / 重试中止）统一计 failed
+        // 剩余未处理项在下方统一计 skipped，确保 success+failed+skipped === total
+        if (ok) report.success++; else report.failed++;
         const rec = Object.assign({}, base, {
           ok: ok, received: received, listing: listing,
-          error: ok ? '' : (isFatal ? '致命错误(会话/限制): ' : '') + message,
+          error: ok ? '' : (isFatal ? '致命错误(会话/限制): ' : (abortInRetry ? '已中止，未继续重试: ' : '')) + message,
         });
         report.results.push(rec);
         if (opts.onProgress) opts.onProgress(i + 1, items.length, rec);
         if (isFatal) { stopHit = true; break; } // 致命错误立即中止，剩余项统一计 skipped
         if (abortRequested) { stopHit = true; break; }
-        if (i < items.length - 1) await sleep(randInt(delayMin, delayMax));
+        // 物品间延迟同样用可中断睡眠：点停止后最多 200ms 响应，而非等满 delayMax
+        if (i < items.length - 1) await sleepInterruptible(randInt(delayMin, delayMax));
       }
       if (stopHit) {
         const processed = report.results.length;

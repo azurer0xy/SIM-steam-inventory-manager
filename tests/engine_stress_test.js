@@ -1,0 +1,358 @@
+#!/usr/bin/env node
+/* ============================================================================
+ * engine_stress_test.js —— embedded/engine.js 压力与边界测试
+ *
+ * 用 Node 的 vm 模拟 Steam 页面环境（window / document / fetch / cookie），
+ * 不依赖真实账号即可覆盖：
+ *   - 价格解析（4 种本地化格式 + 边界）
+ *   - UAH round 手续费 + 二分反算互逆
+ *   - 库存过滤 / plan 预览 / 定价边界
+ *   - 批量上架计数守恒（success+failed+skipped == total）
+ *   - 停止语义：retry 退避中停止、物品间延迟中停止
+ *   - 可重试错误 / 致命错误中止
+ *   - priceoverview 429 退避（含连续 429 健壮性）
+ *   - 1000 件大数据量压力
+ *
+ * 运行：node tests/engine_stress_test.js
+ * ========================================================================== */
+'use strict';
+
+const fs = require('fs');
+const vm = require('vm');
+const path = require('path');
+
+const ENGINE_PATH = path.join(__dirname, '..', 'embedded', 'engine.js');
+const ENGINE = fs.readFileSync(ENGINE_PATH, 'utf8');
+
+/* ------------------------------------------------------------------ */
+/* 测试环境构造                                                        */
+/* ------------------------------------------------------------------ */
+function makeEnv(opts = {}) {
+  opts = opts || {};
+  const state = {
+    sellCalls: [],          // 每次 sellitem 提交的 body
+    priceCalls: 0,
+    inventoryCalls: 0,
+    sellHandler: opts.sellHandler || null,   // (body, n) -> response 对象
+    priceHandler: opts.priceHandler || null, // (url, n) -> response 对象（可含 __httpStatus）
+    inventoryResponse: opts.inventoryResponse || null,
+    headers: opts.headers || {},             // 模拟 Retry-After 等响应头
+  };
+
+  function makeResponse(obj, status) {
+    status = status == null ? 200 : status;
+    return {
+      status: status,
+      headers: { get: (k) => (state.headers[k] != null ? state.headers[k] : null) },
+      json: async () => {
+        // 模拟真实 429 响应体不是 JSON 的情况
+        if (status === 429 && obj && obj.__notJson) {
+          throw new Error('Unexpected token < in JSON at position 0');
+        }
+        return obj;
+      },
+    };
+  }
+
+  async function fetchMock(url, options) {
+    if (url.indexOf('/market/sellitem/') !== -1) {
+      let body = {};
+      if (options && options.body && options.body.entries) {
+        body = Object.fromEntries(options.body.entries());
+      }
+      state.sellCalls.push(body);
+      const r = state.sellHandler
+        ? state.sellHandler(body, state.sellCalls.length)
+        : { success: true };
+      return makeResponse(r && r.__httpStatus ? r.body : r, r && r.__httpStatus);
+    }
+    if (url.indexOf('/market/priceoverview/') !== -1) {
+      state.priceCalls++;
+      const r = state.priceHandler
+        ? state.priceHandler(url, state.priceCalls)
+        : { success: true, lowest_price: '$10.00' };
+      return makeResponse(r && r.__httpStatus ? r.body : r, r && r.__httpStatus);
+    }
+    if (url.indexOf('/inventory/') !== -1) {
+      state.inventoryCalls++;
+      return makeResponse(state.inventoryResponse || { success: true, assets: [], descriptions: [] });
+    }
+    return makeResponse({ success: false });
+  }
+
+  const wallet = Object.assign({
+    wallet_currency_code: 18,
+    wallet_fee_percent: 0.05,
+    wallet_publisher_fee_percent_default: 0.10,
+    wallet_fee_minimum: 1,
+    wallet_fee_base: 0,
+  }, opts.wallet || {});
+
+  const windowObj = {
+    g_steamID: opts.steamid !== undefined ? opts.steamid : '76561198000000000',
+    g_sessionID: 'TESTSESSION',
+    g_rgWalletInfo: wallet,
+  };
+  const documentObj = { cookie: opts.cookie || 'sessionid=TESTSESSION' };
+
+  const sandbox = {
+    window: windowObj,
+    document: documentObj,
+    fetch: fetchMock,
+    URLSearchParams,
+    setTimeout,
+    clearTimeout,
+    console,
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(ENGINE, sandbox, { filename: 'engine.js' });
+
+  return { api: windowObj.SteamSeller, state, window: windowObj, sandbox };
+}
+
+function mkItems(n, baseLowest) {
+  baseLowest = baseLowest == null ? 1000 : baseLowest;
+  return Array.from({ length: n }, (_, i) => ({
+    name: 'Item' + i,
+    assetid: 'a' + i,
+    classid: 'c' + i,
+    instanceid: 'i' + i,
+    appid: '730',
+    contextid: '2',
+    amount: 1,
+    market_fee: null,
+    lowest: baseLowest,
+    buy_price: null,
+  }));
+}
+
+/* ------------------------------------------------------------------ */
+/* 迷你测试运行器                                                      */
+/* ------------------------------------------------------------------ */
+const results = [];
+function assert(cond, msg) {
+  if (!cond) throw new Error(msg);
+}
+async function test(name, fn) {
+  const t0 = Date.now();
+  try {
+    await fn();
+    results.push({ name, ok: true, ms: Date.now() - t0 });
+    console.log('  \u2705 ' + name + '  (' + (Date.now() - t0) + 'ms)');
+  } catch (e) {
+    results.push({ name, ok: false, ms: Date.now() - t0, err: e.message });
+    console.log('  \u274c ' + name + '  :: ' + e.message);
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* 用例                                                                */
+/* ------------------------------------------------------------------ */
+async function run() {
+  console.log('\n=== engine.js 压力与边界测试 ===\n');
+
+  await test('价格解析：4 种本地化格式', async () => {
+    const cases = [
+      ['$12.00', 1200],
+      ['12,00 \u20b4', 1200],
+      ['1 234,56 \u20bd', 123456],
+      ['\uffe51,234', 123400], // 已知 \u00d7100 假设
+    ];
+    for (const [str, expect] of cases) {
+      const env = makeEnv({ priceHandler: () => ({ success: true, lowest_price: str }) });
+      const items = [{ appid: '730', contextid: '2', name: 'X', lowest: null }];
+      await env.api.fetchPrices(items, 1);
+      assert(items[0].lowest === expect,
+        'parsePrice(' + str + ') = ' + items[0].lowest + ', 期望 ' + expect);
+    }
+  });
+
+  await test('UAH round 手续费 + 二分反算互逆', async () => {
+    const env = makeEnv();
+    assert(env.api.meta.use_round === true, 'UAH 应使用 round 规则');
+    const plan = env.api.plan(
+      [{ name: 'A', assetid: 'a', appid: '730', contextid: '2', amount: 1, market_fee: null, lowest: null }],
+      { priceMode: 'fixed', fixedPrice: 1000 });
+    assert(plan[0].ok && plan[0].listing === 1150,
+      'received=1000 应得 listing=1150, 实际 ' + plan[0].listing);
+    const back = env.api.plan(
+      [{ name: 'A', assetid: 'a', appid: '730', contextid: '2', amount: 1, market_fee: null, lowest: 1150 }],
+      {});
+    assert(back[0].received === 1000,
+      '反算 received 应为 1000, 实际 ' + back[0].received);
+  });
+
+  await test('库存解析：过滤不可上架物品', async () => {
+    const env = makeEnv({
+      inventoryResponse: {
+        success: true,
+        descriptions: [
+          { classid: '1', instanceid: '1', marketable: 1, market_hash_name: 'OK' },
+          { classid: '2', instanceid: '2', marketable: 0, name: 'NO' },
+        ],
+        assets: [
+          { assetid: 'a1', classid: '1', instanceid: '1', appid: 730, contextid: 2, amount: 1 },
+          { assetid: 'a2', classid: '2', instanceid: '2', appid: 730, contextid: 2, amount: 1 },
+        ],
+      },
+    });
+    const items = await env.api.loadInventory('730', '2');
+    assert(items.length === 1 && items[0].name === 'OK',
+      '应只保留 1 件可售物品, 实际 ' + items.length);
+  });
+
+  await test('plan 预览：无底价 / 最低到手 / 正常', async () => {
+    const env = makeEnv();
+    const items = [
+      { name: 'no-lowest', assetid: 'a', appid: '730', contextid: '2', amount: 1, market_fee: null, lowest: null },
+      { name: 'low', assetid: 'b', appid: '730', contextid: '2', amount: 1, market_fee: null, lowest: 500 },
+      { name: 'ok', assetid: 'c', appid: '730', contextid: '2', amount: 1, market_fee: null, lowest: 2000 },
+    ];
+    const plan = env.api.plan(items, { minReceived: 500 });
+    assert(!plan[0].ok && plan[0].error === '无市场底价', '无底价项应跳过');
+    assert(!plan[1].ok, '低于最低到手项应跳过');
+    assert(plan[2].ok, '正常项应可上架');
+  });
+
+  await test('正常批量出售：全成功且计数守恒', async () => {
+    const env = makeEnv();
+    const rep = await env.api.sell(mkItems(5), { delayMin: 1, delayMax: 1 });
+    assert(rep.success === 5 && rep.failed === 0 && rep.skipped === 0,
+      '应为 5/0/0, 实际 ' + JSON.stringify({ s: rep.success, f: rep.failed, k: rep.skipped }));
+    assert(rep.success + rep.failed + rep.skipped === rep.total, '计数不守恒');
+    assert(env.state.sellCalls.length === 5, '提交次数应为 5, 实际 ' + env.state.sellCalls.length);
+  });
+
+  await test('可重试错误：退避后重试成功', async () => {
+    let n = 0;
+    const env = makeEnv({
+      sellHandler: () => (++n === 1
+        ? { success: false, message: 'You cannot sell any items until your previous action completes.' }
+        : { success: true }),
+    });
+    const rep = await env.api.sell(mkItems(1), { maxRetries: 3, retryWaitMin: 1, retryWaitMax: 1 });
+    assert(rep.success === 1, '重试后应成功');
+    assert(env.state.sellCalls.length === 2, '应提交 2 次, 实际 ' + env.state.sellCalls.length);
+  });
+
+  await test('致命错误中止：计数守恒（bug 探针）', async () => {
+    const env = makeEnv({
+      sellHandler: (body, n) => (n === 2
+        ? { success: false, message: 'Error: session mismatch, please log in' }
+        : { success: true }),
+    });
+    const rep = await env.api.sell(mkItems(3), { delayMin: 1, delayMax: 1 });
+    assert(rep.aborted === true, '致命错误应中止');
+    assert(rep.success + rep.failed + rep.skipped === rep.total,
+      '计数不守恒: ' + rep.success + '+' + rep.failed + '+' + rep.skipped + ' != ' + rep.total
+      + '（fatal 那件丢失）');
+  });
+
+  await test('停止语义 A：retry 退避中停止后不再提交（bug 探针）', async () => {
+    let apiRef = null;
+    const env = makeEnv({
+      sellHandler: (body, n) => {
+        if (n === 1) setTimeout(() => apiRef.stop(), 5);
+        return { success: false, message: 'You cannot sell any items until your previous action completes.' };
+      },
+    });
+    apiRef = env.api;
+    const rep = await env.api.sell(mkItems(1), { maxRetries: 3, retryWaitMin: 50, retryWaitMax: 50 });
+    assert(rep.aborted === true, '应标记为已中止');
+    assert(env.state.sellCalls.length === 1,
+      'stop 后不应再提交: 实际提交 ' + env.state.sellCalls.length + ' 次（期望 1）');
+    assert(rep.success + rep.failed + rep.skipped === rep.total, '计数不守恒');
+  });
+
+  await test('停止语义 B：物品间延迟中停止，剩余计 skipped', async () => {
+    let apiRef = null;
+    const env = makeEnv({
+      sellHandler: (body, n) => {
+        if (n === 1) setTimeout(() => apiRef.stop(), 2);
+        return { success: true };
+      },
+    });
+    apiRef = env.api;
+    const rep = await env.api.sell(mkItems(6), { delayMin: 60, delayMax: 60 });
+    assert(env.state.sellCalls.length === 1,
+      'stop 后只应提交 1 次, 实际 ' + env.state.sellCalls.length);
+    assert(rep.success === 1 && rep.skipped === 5,
+      '应为 1 成功 / 5 跳过, 实际 ' + JSON.stringify({ s: rep.success, k: rep.skipped }));
+    assert(rep.success + rep.failed + rep.skipped === rep.total, '计数不守恒');
+  });
+
+  await test('停止响应性：物品间长延迟中停止应快速返回（bug 探针）', async () => {
+    let apiRef = null;
+    const env = makeEnv({
+      sellHandler: (body, n) => {
+        if (n === 1) setTimeout(() => apiRef.stop(), 5);
+        return { success: true };
+      },
+    });
+    apiRef = env.api;
+    let done = false;
+    const p = env.api.sell(mkItems(6), { delayMin: 2000, delayMax: 2000 })
+      .then((rep) => { done = true; return rep; });
+    await new Promise((r) => setTimeout(r, 400));
+    assert(done, 'stop 后应在 400ms 内返回，而不是等满 2000ms 物品间延迟');
+    const rep = await p;
+    assert(env.state.sellCalls.length === 1, '只应提交 1 次');
+    assert(rep.success + rep.failed + rep.skipped === rep.total, '计数不守恒');
+  });
+
+  await test('429 退避：priceoverview 首次 429 后重试成功', async () => {
+    const env = makeEnv({
+      headers: { 'Retry-After': '0.001' },
+      priceHandler: (url, n) => (n === 1
+        ? { __httpStatus: 429, body: {} }
+        : { success: true, lowest_price: '$9.00' }),
+    });
+    const items = [{ appid: '730', contextid: '2', name: 'X', lowest: null }];
+    await env.api.fetchPrices(items, 1);
+    assert(items[0].lowest === 900, '重试后应拿到 900 分, 实际 ' + items[0].lowest);
+    assert(env.state.priceCalls === 2, '应请求 2 次, 实际 ' + env.state.priceCalls);
+  });
+
+  await test('429 健壮性：连续 429 不抛异常且完整退避（bug 探针）', async () => {
+    const env = makeEnv({
+      headers: { 'Retry-After': '0.001' },
+      priceHandler: () => ({ __httpStatus: 429, body: { __notJson: true } }),
+    });
+    const items = [{ appid: '730', contextid: '2', name: 'X', lowest: null }];
+    let threw = false;
+    try {
+      await env.api.fetchPrices(items, 1);
+    } catch (e) {
+      threw = true;
+    }
+    assert(!threw, '连续 429 不应向上传播异常');
+    // 最多重试 3 次 = 首请求 + 3 次退避 = 共 4 次（注释/实现一致）
+    assert(env.state.priceCalls === 4, '应退避重试 3 次共 4 次请求, 实际 ' + env.state.priceCalls);
+  });
+
+  await test('大数据量压力：1000 件 plan + sell 全部正确', async () => {
+    const env = makeEnv();
+    const items = mkItems(1000);
+    const plan = env.api.plan(items, { undercut: 1 });
+    assert(plan.filter((p) => p.ok).length === 1000, '1000 件都应可上架');
+    const rep = await env.api.sell(items, { delayMin: 0, delayMax: 0 });
+    assert(rep.success === 1000, '应全部成功, 实际 ' + rep.success);
+    assert(rep.success + rep.failed + rep.skipped === rep.total, '计数不守恒');
+    assert(env.state.sellCalls.length === 1000, '提交次数应为 1000');
+  });
+
+  /* ---------------------------------------------------------------- */
+  const failed = results.filter((r) => !r.ok);
+  console.log('\n=== 结果：' + (results.length - failed.length) + '/' + results.length + ' 通过 ===');
+  if (failed.length) {
+    console.log('\n未通过：');
+    failed.forEach((r) => console.log('  - ' + r.name + ' :: ' + r.err));
+    process.exit(1);
+  }
+  process.exit(0);
+}
+
+run().catch((e) => {
+  console.error('测试运行器异常：', e);
+  process.exit(2);
+});

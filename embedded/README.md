@@ -66,13 +66,29 @@ python build_exe.py
 
 ## 测试
 
-引擎用 Node 模拟浏览器环境做了端到端测试（不依赖真实 Steam 账号）：
+引擎用 Node 的 `vm` 模拟 Steam 页面环境（`window`/`document`/`fetch`/cookie）做端到端测试，不依赖真实账号：
+
+```bash
+node tests/engine_stress_test.js     # 13 项压力与边界测试
+PYTHONPATH=. python3.11 -m pytest tests/ -q -p no:cacheprovider  # 原项目 44 项单测
+```
+
+覆盖：
 
 - 价格解析：`$12.00` / `12,00 ₴` / `1 234,56 ₽` / `￥1,234` 四种本地化格式
-- 库存解析（过滤不可售物品）、底价抓取、plan 预览
+- 库存解析（过滤不可售物品）、底价抓取、plan 预览（无底价/最低到手边界）
 - UAH round 手续费、二分反算互逆
-- 可重试错误退避、致命错误中止、用户主动中止且计数无重复
-- priceoverview 429 退避重试
-- 全部通过
+- **计数恒等式**：`success + failed + skipped === total`（含致命错误中止路径）
+- **停止语义**：retry 退避中停止不再提交、物品间长延迟中停止 200ms 内响应
+- 可重试错误退避、致命错误中止
+- priceoverview 429 退避重试（最多 3 次，与注释一致）、连续 429 不抛异常
+- 1000 件大数据量 plan + sell 压力
+
+### 压力测试发现并修复的 bug
+
+1. **停止后仍继续提交**：retry 循环中 `sleepInterruptible()` 被 `stop()` 中断后仍 `continue`，用户点停后又多提交 3 次（风控风险）。修复：每轮重试前与可中断睡眠返回后都复查中止标志。
+2. **致命错误计数不守恒**：fatal 那件既不计 `failed` 也不计 `skipped`，导致 `success+failed+skipped < total`。修复：所有非成功项统一计 `failed`，剩余项计 `skipped`。
+3. **物品间延迟不可中断**：点停止后仍等满 1.2–1.8s 才响应，与"200ms 响应"承诺不符。修复：改用 `sleepInterruptible()`。
+4. **429 重试次数与注释不符**：原实现只重试 1 次。修复：改为计数式退避，最多 3 次。
 
 风险提示：批量自动化上架属 Steam 服务条款灰色地带，高频操作可能触发风控，请控制数量与频率。
