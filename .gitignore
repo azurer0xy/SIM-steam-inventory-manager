@@ -1,0 +1,11 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.env
+config.json
+inventory_snapshot.json
+demo_snapshot.json
+sell_report.json
+.pytest_cache/
