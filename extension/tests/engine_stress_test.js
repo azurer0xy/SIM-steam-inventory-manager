@@ -12,6 +12,7 @@
  *   - 停止语义：retry 退避中停止、物品间延迟中停止
  *   - 可重试错误 / 致命错误中止
  *   - priceoverview 429 退避（含连续 429 健壮性）
+ *   - 并发抓底价节流：相邻请求间隔不扎堆（bug 回归）
  *   - 1000 件大数据量压力
  *
  * 运行：node tests/engine_stress_test.js
@@ -449,6 +450,23 @@ async function run() {
       [{ name: 'A', assetid: 'a', appid: '730', contextid: '2', amount: 1, market_fee: null, lowest: 2000 }],
       { priceMode: 'fixed', fixedPrice: '1000', undercut: '-5', minReceived: '10' });
     assert(p[0].ok && p[0].received === 1000, 'fixedPrice 应数值化, 实际 ' + p[0].received);
+  });
+
+  await test('并发抓底价节流：相邻请求间隔 >= 560ms，不扎堆（bug 回归）', async () => {
+    // 曾因多个 worker 基于同一 lastPriceAt 各自算相同 wait、睡相同时间后同时醒来，
+    // 导致请求扎堆（间隔 0ms）绕过 PRICE_GAP_MS=800ms 的限流保护，反而更容易触发 429。
+    // 修复为原子占位后，相邻发起间隔应稳定在 ~800ms（容忍调度误差，阈值取 560ms）。
+    const stamps = [];
+    const env = makeEnv({ priceHandler: () => {
+      stamps.push(Date.now());
+      return { success: true, lowest_price: '$10.00' };
+    } });
+    await env.api.fetchPrices(mkItems(5), 3);
+    assert(stamps.length === 5, '应发出 5 次请求, 实际 ' + stamps.length);
+    const gaps = stamps.slice(1).map((t, i) => t - stamps[i]);
+    const minGap = Math.min.apply(null, gaps);
+    assert(minGap >= 560,
+      '相邻请求不应扎堆: 最小间隔 ' + minGap + 'ms, 间隔序列 ' + JSON.stringify(gaps));
   });
 
   /* ---------------------------------------------------------------- */

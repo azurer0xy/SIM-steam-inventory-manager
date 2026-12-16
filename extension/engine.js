@@ -232,11 +232,16 @@
       const total = items.length;
       async function worker() {
         while (idx < total && !abortRequested && !circuitOpen) {
-          // 请求之间留间隔，避免并发 worker 同时撞限流（SEE 的 market delay=1000ms）
-          const wait = lastPriceAt + PRICE_GAP_MS - Date.now();
+          // 原子占位：同步计算并推进「下次可发起时间」，避免多个 worker 基于同一个
+          // lastPriceAt 各自算出相同 wait、睡相同时间后同时醒来同时发请求（那样
+          // PRICE_GAP_MS 形同虚设、反而扎堆撞 Steam 限流）。与 SEE 的 market 请求
+          // 串行节流（complete 里 delay=1000ms）语义一致：相邻发起间隔 >= 800ms。
+          const now = Date.now();
+          const execAt = Math.max(now, lastPriceAt);
+          lastPriceAt = execAt + PRICE_GAP_MS;
+          const wait = execAt - now;
           if (wait > 0) await sleepInterruptible(wait);
           if (abortRequested || circuitOpen) break;
-          lastPriceAt = Date.now();
           const item = items[idx++];
           try {
             const url = `/market/priceoverview/?appid=${item.appid}&currency=${currencyCode}&market_hash_name=${encodeURIComponent(item.name)}`;
