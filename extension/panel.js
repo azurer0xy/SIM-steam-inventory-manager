@@ -120,6 +120,17 @@
         line-height:1.65; }
       .status.ok { border-left-color:#8ab017; }
       .status.bad { border-left-color:#a4362f; color:#f0a9a4; }
+      /* 已登录账号：头像 + 名称 */
+      .status .acct { display:flex; align-items:center; gap:10px; margin-bottom:6px; }
+      .status .acct .ava { width:36px; height:36px; flex:0 0 36px; border-radius:50%;
+        object-fit:cover; border:2px solid #66c0f4; background:#0e1621; }
+      .status .acct .ava-fb { width:36px; height:36px; flex:0 0 36px; border-radius:50%;
+        display:none; align-items:center; justify-content:center; background:#2a475e;
+        border:2px solid #66c0f4; color:#cfe7f7; font-size:16px; font-weight:700; }
+      .status .acct .who { min-width:0; flex:1; }
+      .status .acct .nm { color:#fff; font-weight:600; font-size:13px; line-height:1.3;
+        white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+      .status .acct .sub { font-size:11.5px; color:#8ab017; font-weight:600; margin-top:2px; }
 
       label { display:block; font-size:11px; color:#9fb0bd; margin:12px 0 5px;
         font-weight:600; letter-spacing:.2px; }
@@ -279,7 +290,7 @@
   let selling = false;
   let busy = false;
   let statusOk = false;
-  $('ver').textContent = 'v' + ((window.SteamSeller && window.SteamSeller.meta.version) || '1.5.0');
+  $('ver').textContent = 'v' + ((window.SteamSeller && window.SteamSeller.meta.version) || '1.6.0');
 
   function log(msg) {
     logEl.textContent += '\n' + String(msg);
@@ -369,7 +380,7 @@
 
 
   // ---- 检查更新（GitHub API；面板运行于 MAIN world，可跨域 GET，无需后端） ----
-  // "v1.5.0" / "1.5.0" -> [1,5,0]；无法解析返回 null
+  // "v1.6.0" / "1.6.0" -> [1,6,0]；无法解析返回 null
   function parseVer(v) {
     const m = String(v == null ? '' : v).match(/v?(\d+)\.(\d+)\.(\d+)/);
     return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
@@ -392,7 +403,7 @@
 
   async function checkUpdate() {
     const bar = $('updatebar');
-    const cur = parseVer((window.SteamSeller && window.SteamSeller.meta.version) || '1.5.0') || [0, 0, 0];
+    const cur = parseVer((window.SteamSeller && window.SteamSeller.meta.version) || '1.6.0') || [0, 0, 0];
     const ts = Date.now();
     // 先试 releases/latest（有 html_url 更好），失败回退 tags（仓库可能未发 release）
     let data;
@@ -455,10 +466,31 @@
       statusOk = !!(d.logged_in && d.sessionid && !d.circuit_open);
       if (statusOk) {
         st.className = 'status ok';
-        st.innerHTML = `已登录 · ${esc(d.currency || m.currency_name)}<br>` +
+        const acct = d.account || {};
+        const nm = acct.name || 'Steam 玩家';
+        const initial = esc(String(nm).charAt(0).toUpperCase() || 'S');
+        const avatar = acct.avatar;
+        st.innerHTML =
+          `<div class="acct">` +
+            (avatar
+              ? `<img class="ava" id="ava" src="${esc(avatar)}" alt="">` +
+                `<span class="ava-fb" id="avafb">${initial}</span>`
+              : `<span class="ava-fb" style="display:flex">${initial}</span>`) +
+            `<div class="who"><div class="nm" title="${esc(nm)}">${esc(nm)}</div>` +
+              `<div class="sub">已登录 · ${esc(d.currency || m.currency_name)}</div></div>` +
+          `</div>` +
           `steamid ${esc(d.steamid)} · 会话正常<br>` +
           `手续费 ${(m.fee_percent * 100).toFixed(0)}% + 发行商 ${(m.publisher_fee * 100).toFixed(0)}% · ` +
           `${m.use_round ? 'round' : 'floor'} 规则`;
+        // 头像加载失败 -> 显示首字母占位（用 JS 绑定，避免 inline 事件在 CSP 下失效）
+        if (avatar) {
+          const img = $('ava');
+          const fb = $('avafb');
+          if (img && fb) img.addEventListener('error', () => {
+            img.style.display = 'none';
+            fb.style.display = 'flex';
+          });
+        }
       } else {
         st.className = 'status bad';
         st.textContent = d.circuit_open ? '已熔断：连续错误过多，请刷新页面后重试'

@@ -32,13 +32,16 @@ INV = {
 }
 PRICE = {"success": True, "lowest_price": "$1.15", "median_sale_price": "$1.20"}
 SELL = {"success": True}
+# 真实可用的 1x1 PNG data URI（避免占位 URL）；用于验证头像字段透传
+AVATAR_DATA = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAM0lEQVR4nO3OMQEAMAjEwKdiq7Oi2IsMlouBXN3XP4udzTkAAAAAAAAAAAAAAAAAAECSDAGOA1nLQxGCAAAAAElFTkSuQmCC"
 PAGE = """<!DOCTYPE html><html><body>
 <script>
 window.g_steamID='76561198000000000'; window.g_sessionID='TESTSESSION';
+window.g_sbsAccountName='Azurer0xy'; window.g_sbsAccountAvatar='__AVATAR__';
 window.g_rgWalletInfo={wallet_currency_code:1,wallet_fee_percent:0.05,
   wallet_publisher_fee_percent_default:0.10,wallet_fee_minimum:1,wallet_fee_base:0};
 document.cookie='sessionid=TESTSESSION';
-</script><h1>Mock Steam Market</h1></body></html>"""
+</script><h1>Mock Steam Market</h1></body></html>""".replace("__AVATAR__", AVATAR_DATA)
 
 SELL_REQUESTS = []
 
@@ -73,7 +76,7 @@ def main():
         results.append(msg)
 
     manifest = json.loads((ROOT / "manifest.json").read_text(encoding="utf-8"))
-    check(manifest["manifest_version"] == 3 and manifest["version"] == "1.5.0", "manifest MV3 / v1.5.0")
+    check(manifest["manifest_version"] == 3 and manifest["version"] == "1.6.0", "manifest MV3 / v1.6.0")
     check("permissions" not in manifest, "manifest 最小权限（无未使用的 activeTab/scripting）")
     check(all((ROOT / v).exists() for v in manifest["icons"].values()), "工具栏图标 16/48/128 齐全")
     check(manifest["content_scripts"][0]["world"] == "MAIN", "content script 注入 MAIN world")
@@ -94,9 +97,12 @@ def main():
 
         host = page.locator("#__sbs_host__")
         check(host.count() == 1, "真实浏览器加载扩展并注入面板 DOM")
-        check(page.evaluate("window.SteamSeller && window.SteamSeller.meta.version") == "1.5.0",
-              "引擎暴露 window.SteamSeller v1.5.0")
+        check(page.evaluate("window.SteamSeller && window.SteamSeller.meta.version") == "1.6.0",
+              "引擎暴露 window.SteamSeller v1.6.0")
         check("已登录" in host.locator("css=#status").inner_text(), "登录态/钱包/手续费展示")
+        check(host.locator("css=#status .nm").inner_text() == "Azurer0xy", "状态卡显示已登录账号名称")
+        check("data:image/png" in (host.locator("css=#ava").get_attribute("src") or ""),
+              "状态卡显示已登录账号头像")
         host.locator("css=#fab").click()
         page.wait_for_timeout(300)
 

@@ -25,7 +25,8 @@
 ## 使用流程
 
 1. 在 Steam 页面登录你的账号
-2. 点右下角圆形 Steam 图标打开面板，确认顶部状态为「已登录」（含 steamid、钱包币种、手续费规则）
+2. 点右下角圆形 Steam 图标打开面板，确认顶部状态卡显示**已登录账号名称 + 头像**、已登录标识、
+   steamid、钱包币种与手续费规则（头像取自 Steam 顶部导航；加载失败自动降级为首字母占位）
    想确认是否为最新版，可点顶栏「检查更新」：会拉取 GitHub 最新版本并与当前版本比较，
    提示「已是最新」或「发现新版本 + 查看更新链接」（失败时给出手动查看入口）
 3. 选游戏 →「抓库存」（自动过滤不可上架物品）
@@ -53,6 +54,7 @@
 | `tests/test_e2e.py` | Playwright 加载真实扩展 + mock Steam 的端到端测试 + UI 风格断言 |
 | `tests/test_stacking_e2e.py` | 堆叠 + 批量出售端到端测试（同名合并 ×N / 计数 / 全部串行上架 / 售出移除） |
 | `tests/test_update_e2e.py` | 检查更新端到端测试（已是最新/发现新版本/失败降级 + 反转色图标校验） |
+| `tests/test_account_e2e.py` | 账号展示端到端测试（名称+头像/加载失败降级/DOM 兜底提取） |
 
 面板采用 Steam 官方视觉语言：深蓝黑渐变顶栏、蓝色/绿色渐变按钮（对应 Steam 的导航与购买按钮）、
 现代化系统字体栈（`-apple-system / Segoe UI / 微软雅黑`，比 Arial 更精致）、方正小圆角、
@@ -88,6 +90,9 @@ xvfb-run -a python3.11 extension/tests/test_stacking_e2e.py
 
 # 5) 检查更新端到端测试（已是最新/发现新版本/失败降级 + 反转色图标）
 xvfb-run -a python3.11 extension/tests/test_update_e2e.py
+
+# 6) 账号展示端到端测试（名称+头像/加载失败降级/DOM 提取兜底）
+xvfb-run -a python3.11 extension/tests/test_account_e2e.py
 ```
 
 - **压力测试**：价格解析（4 种本地化格式）、手续费与二分反算、钱包发行商费=0 回归、
@@ -100,6 +105,8 @@ xvfb-run -a python3.11 extension/tests/test_update_e2e.py
   售出后网格清空（含空列表 DOM 残留回归）、无 JS 异常。
 - **检查更新测试**（14 项）：mock GitHub API 覆盖已是最新/发现新版本（含更新链接）/请求失败降级，
   并静态校验图标为反转配色（浅底 + 深蓝 logo、四角透明）与悬浮球内联 SVG。
+- **账号展示测试**（9 项）：全局变量注入名称+头像、头像加载失败降级首字母占位、
+  无注入时从 Steam 顶部导航 DOM 兜底提取账号名。
 
 以 SEE（Steam Economy Enhancer）手续费算法为 oracle 的差分校验：数千组输入 0 不一致。
 

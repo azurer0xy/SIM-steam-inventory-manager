@@ -83,6 +83,39 @@
   // sessionid 优先 cookie（与 SEE 的 readCookie 一致），cookie 被 HttpOnly 屏蔽时
   // 回退页面全局变量 g_sessionID，避免以空 sessionid 批量提交触发风控。
   function getSessionId() { return getCookie('sessionid') || window.g_sessionID || ''; }
+
+  // 读取当前登录账号的名称与头像。优先用显式注入的全局变量（便于宿主/测试覆盖），
+  // 否则从 Steam 顶部导航 DOM 提取。所有 DOM 访问都做防御，mock 环境无 querySelector 时安全降级。
+  function getAccount() {
+    const sid = window.g_steamID || null;
+    let name = window.g_sbsAccountName || '';
+    let avatar = window.g_sbsAccountAvatar || '';
+    try {
+      const q = typeof document.querySelector === 'function' ? (s) => document.querySelector(s) : null;
+      if (q) {
+        if (!name) {
+          const n = q('.user_avatar .username') || q('#global_header .username') ||
+                    q('.user_avatar + .user_details .username') || q('a.username') ||
+                    q('.persona_name');
+          if (n && n.textContent) name = n.textContent.trim();
+        }
+        if (!avatar) {
+          const img = q('.user_avatar img') || q('#global_header .user_avatar img') ||
+                      q('.playerAvatar img');
+          if (img) {
+            const src = img.getAttribute && (img.getAttribute('src') || img.src) || '';
+            if (/^(https?:|data:image\/)/i.test(src)) avatar = src;
+          }
+        }
+      }
+    } catch (e) { /* DOM 不可用时忽略，返回空字段 */ }
+    return {
+      steamid: sid,
+      name: String(name).slice(0, 80) || null,
+      avatar: String(avatar).slice(0, 500) || null,
+    };
+  }
+
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   // 分段睡眠：每 200ms 检查一次中止标志，点停止后最多等 200ms 而非整段 30-45s
   async function sleepInterruptible(ms) {
@@ -152,7 +185,7 @@
 
   const api = {
     meta: {
-      version: '1.5.0',
+      version: '1.6.0',
       currency_code: currencyCode,
       currency_name: currencyName,
       price_unit: priceUnit,
@@ -171,6 +204,7 @@
         circuit_open: circuitOpen,
         currency: currencyName,
         wallet: wallet,
+        account: getAccount(),
       });
     },
 
