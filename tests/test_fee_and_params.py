@@ -179,6 +179,29 @@ class SellParamTests(unittest.TestCase):
         self.assertTrue(result["fatal"])
         self.assertEqual(result["error_kind"], "restriction")
 
+    def test_transient_error_is_retried(self) -> None:
+        from steam_inv.market import BatchSeller, SellPlan
+
+        bridge = FakeBridge([
+            sell_reply(False, "There was a problem listing your item. Refresh the page."),
+            sell_reply(True),
+        ])
+        client = client_with(bridge, sell_retries=2, retry_wait_seconds=0)
+        seller = BatchSeller(client, confirm_callback=lambda _: True)
+        report = seller.execute(
+            [SellPlan(make_item(), 1000, 1, ["100"])], dry_run=False, delay=0)
+        self.assertEqual(report.succeeded, 1)
+        self.assertEqual(len(bridge.requests), 2, "transient error must be retried")
+
+    def test_fatal_error_is_not_retried(self) -> None:
+        from steam_inv.market import BatchSeller, SellPlan
+
+        bridge = FakeBridge([sell_reply(False, "Session mismatch")])
+        client = client_with(bridge, sell_retries=2, retry_wait_seconds=0)
+        seller = BatchSeller(client, confirm_callback=lambda _: True)
+        seller.execute([SellPlan(make_item(), 1000, 1, ["100"])], dry_run=False, delay=0)
+        self.assertEqual(len(bridge.requests), 1, "fatal error must not be retried")
+
     def test_fee_config_no_extra_request(self) -> None:
         """Fee fields come from profile_info, no separate market fetch."""
         profile = {

@@ -171,6 +171,27 @@ class BatchSeller:
             listings.extend(entry.expand())
         report.planned = len(listings)
 
+        # Transient Steam errors ("previous action not complete", item server
+        # hiccup) are retried a few times with a cooldown before giving up —
+        # mirrors Steam Economy Enhancer's requeue-with-backoff behaviour.
+        max_retries = int(getattr(self.client.config, "sell_retries", 2))
+        retry_wait = float(getattr(self.client.config, "retry_wait_seconds", 30.0))
+
+        def submit(entry: SellPlan) -> Dict[str, Any]:
+            result: Dict[str, Any] = {}
+            for attempt in range(max_retries + 1):
+                result = self.client.submit_listing_asset(
+                    entry.item, entry.price_cents,
+                    entry.asset_ids or [entry.item.item_id],
+                    amount=entry.amount, dry_run=dry_run,
+                )
+                if result.get("ok") or result.get("fatal"):
+                    break
+                if not result.get("retryable") or attempt >= max_retries:
+                    break
+                time.sleep(retry_wait)
+            return result
+
         aborted = False
         for index, entry in enumerate(listings):
             if aborted:
@@ -178,14 +199,11 @@ class BatchSeller:
                 report.results.append({
                     "plan": entry.to_dict(), "assets": entry.asset_ids,
                     "ok": False, "skipped": True,
-                    "error": "前序请求发生会话错误，已中止剩余上架",
+                    "error": "前序请求发生会话/限制错误，已中止剩余上架",
                 })
                 continue
             try:
-                result = self.client.submit_listing_asset(
-                    entry.item, entry.price_cents, entry.asset_ids or [entry.item.item_id],
-                    amount=entry.amount, dry_run=dry_run,
-                )
+                result = submit(entry)
                 record = {"plan": entry.to_dict(), "assets": entry.asset_ids, **result}
                 if result.get("ok"):
                     report.succeeded += 1

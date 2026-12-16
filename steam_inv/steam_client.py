@@ -18,6 +18,16 @@ INVENTORY_URL = "https://steamcommunity.com/inventory/{steamid}/{appid}/{context
 PRICE_URL = "https://steamcommunity.com/market/priceoverview/"
 SELL_URL = "https://steamcommunity.com/market/sellitem/"
 
+# Transient Steam replies that succeed on retry after a cooldown (mirrors
+# Steam Economy Enhancer's isRetryMessage). They are NOT fatal: the listing
+# was not created, so requeueing is safe.
+RETRYABLE_MESSAGES = (
+    "you cannot sell any items until your previous action completes",
+    "there was a problem listing your item",
+    "we were unable to contact the game's item server",
+    "try again",
+)
+
 
 class SteamError(RuntimeError):
     """Raised for Steam API / HTTP failures."""
@@ -570,9 +580,11 @@ class SteamClient:
         ok = bool(data.get("success")) if isinstance(data, dict) else False
         message = str(data.get("message", "")) if isinstance(data, dict) else ""
         fatal = False
+        retryable = False
         error_kind = ""
         if not ok:
             lowered = f"{message} {data}".lower()
+            retryable = any(m in lowered for m in RETRYABLE_MESSAGES)
             # Session problems are fatal: every later request in the batch
             # would fail for the same reason, so stop immediately.
             session_markers = (
@@ -611,6 +623,7 @@ class SteamClient:
             "response": data,
             "message": message,
             "fatal": fatal,
+            "retryable": retryable,
             "error_kind": error_kind,
             "payload": payload,
             "currency": self.config.currency,

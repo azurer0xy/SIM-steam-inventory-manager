@@ -29,6 +29,9 @@ DEFAULTS: Dict[str, Any] = {
     "publisher_fee": 0.10,
     "minimum_fee": 1,
     "fee_base": 0,
+    # Transient-error retry policy (mirrors Steam Economy Enhancer).
+    "sell_retries": 2,
+    "retry_wait_seconds": 30.0,
 }
 
 
@@ -51,6 +54,8 @@ class Config:
     publisher_fee: float = 0.10
     minimum_fee: int = 1
     fee_base: int = 0
+    sell_retries: int = 2
+    retry_wait_seconds: float = 30.0
 
     def __post_init__(self) -> None:
         if self.appids is None:
