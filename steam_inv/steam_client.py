@@ -6,6 +6,7 @@ bridge, so no direct HTTP / SNI-bypass / WebAPI fallback paths remain.
 
 from __future__ import annotations
 
+import re
 import time
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlencode
@@ -28,15 +29,21 @@ class SteamClient:
     def __init__(self, config: Config, session: Any = None) -> None:
         self.config = config
         self._bridge: Any = None
+        self._wallet_checked = False
+        # A batch of listings shares one inventory-page session. Re-navigating
+        # for every assetid is slow and can invalidate the in-flight session.
+        self._listing_session = ""
+        self._listing_url = ""
+        self._listing_force = False
 
     # ---------- browser channel ----------
     def _get_bridge(self) -> Any:
         if self._bridge is None:
-            from .browser_bridge import BrowserBridge
+            from .browser_bridge import create_browser_bridge
 
-            self._bridge = BrowserBridge(
+            self._bridge = create_browser_bridge(
                 port=getattr(self.config, "browser_port", 9223),
-                headless=getattr(self.config, "browser_headless", False),
+                headless=getattr(self.config, "browser_headless", True),
             )
         return self._bridge
 
@@ -44,6 +51,46 @@ class SteamClient:
         if self._bridge is not None:
             self._bridge.close()
             self._bridge = None
+
+    def resolve_identity(self) -> str:
+        """Read SteamID64 / sessionid from the silent browser session."""
+        bridge = self._get_bridge()
+        steamid = bridge.current_steamid()
+        if not steamid:
+            raise SteamError(
+                "未检测到 Steam 登录状态。请先通过“扫码登录 Steam”入口登录，"
+                "再点击“登录完成”。"
+            )
+        self.config.steamid = steamid
+        self.config.sessionid = bridge.current_sessionid()
+        self.detect_wallet_currency()
+        return steamid
+
+    def detect_wallet_currency(self) -> int:
+        """Read the wallet currency code from the logged-in Steam market page.
+
+        Every price (lookup, display and listing) must be computed in the
+        wallet's own currency, so this overrides the configured default with
+        the real value from the account. Cached for the lifetime of the client.
+        """
+        if self._wallet_checked:
+            return self.config.currency
+        try:
+            profile = self.profile_info()
+            code = int(profile.get("currency_code") or 0)
+            if code > 0:
+                self.config.currency = code
+            country = profile.get("country") or ""
+            if country:
+                self.config.wallet_country = country
+        except Exception:
+            pass
+        self._wallet_checked = True
+        return self.config.currency
+
+    def profile_info(self) -> Dict[str, str]:
+        """Persona name, avatar URL and wallet region from the browser session."""
+        return self._get_bridge().profile_info()
 
     # ---------- inventory ----------
     def fetch_inventory(
@@ -121,8 +168,9 @@ class SteamClient:
 
     def fetch_all(self) -> InventorySnapshot:
         """Fetch and merge all configured game inventories."""
+        steamid = self.resolve_identity()
         snapshot = InventorySnapshot(
-            steamid=self.config.steamid, appids=list(self.config.appids)
+            steamid=steamid, appids=list(self.config.appids)
         )
         game_names = self._known_game_names()
         for index, appid in enumerate(self.config.appids):
@@ -138,39 +186,67 @@ class SteamClient:
         appid: int,
         game_names: Optional[Dict[int, str]] = None,
     ) -> List[InventoryItem]:
-        """Convert Steam's descriptions+assets payload into InventoryItem list."""
+        """Convert Steam's descriptions+assets payload into stacked items.
+
+        Steam returns one asset (and one assetid) per copy, so identical
+        stickers/cases/skins arrive as many near-duplicate entries. We merge
+        assets sharing classid:instanceid into a single InventoryItem with the
+        amounts summed and every assetid retained for listing.
+        """
         game_names = game_names or self._known_game_names()
         descriptions = {
             (str(d.get("classid")), str(d.get("instanceid"))): d
             for d in raw.get("descriptions", [])
         }
-        items: List[InventoryItem] = []
+        stacks: Dict[tuple, Dict[str, Any]] = {}
+        order: List[tuple] = []
         for asset in raw.get("assets", []):
             key = (str(asset.get("classid")), str(asset.get("instanceid")))
+            asset_id = str(asset.get("assetid") or asset.get("id") or "")
+            qty = int(asset.get("amount", 1) or 1)
+            if key not in stacks:
+                stacks[key] = {
+                    "asset_ids": [],
+                    "amount": 0,
+                    "appid": int(asset.get("appid", appid)),
+                    "contextid": str(asset.get("contextid", self.config.contextid)),
+                }
+                order.append(key)
+            stack = stacks[key]
+            if asset_id:
+                stack["asset_ids"].append(asset_id)
+            stack["amount"] += qty
+
+        items: List[InventoryItem] = []
+        for key in order:
+            stack = stacks[key]
             desc = descriptions.get(key, {})
             tags = {
                 str(t.get("category")): str(t.get("localized_tag_name") or t.get("tag"))
                 for t in desc.get("tags", [])
                 if isinstance(t, dict)
             }
+            asset_ids = stack["asset_ids"]
+            primary_id = asset_ids[0] if asset_ids else ""
             items.append(
                 InventoryItem(
-                    item_id=str(asset.get("id", "")),
-                    appid=int(asset.get("appid", appid)),
-                    contextid=str(asset.get("contextid", self.config.contextid)),
+                    item_id=primary_id,
+                    appid=stack["appid"],
+                    contextid=stack["contextid"],
                     classid=key[0],
                     instanceid=key[1],
                     market_hash_name=str(desc.get("market_hash_name") or desc.get("name", "")),
                     name=str(desc.get("name", "")),
-                    game=game_names.get(int(asset.get("appid", appid)), ""),
+                    game=game_names.get(stack["appid"], ""),
                     item_type=tags.get("Type", ""),
                     rarity=tags.get("Rarity", ""),
                     tradable=bool(desc.get("tradable", False)),
                     marketable=bool(desc.get("marketable", False)),
                     commodity=bool(desc.get("commodity", False)),
-                    amount=int(asset.get("amount", 1)),
+                    amount=max(stack["amount"], len(asset_ids), 1),
                     icon_url=str(desc.get("icon_url", "")),
                     tags=tags,
+                    asset_ids=asset_ids,
                 )
             )
         return items
@@ -186,81 +262,254 @@ class SteamClient:
 
     # ---------- market ----------
     def fetch_price(self, market_hash_name: str, appid: int) -> Optional[int]:
-        """Return lowest listing price in cents, or None if unavailable."""
-        try:
-            resp = self._get_bridge().request(
-                PRICE_URL,
-                params={
-                    "appid": appid,
-                    "currency": self.config.currency,
-                    "market_hash_name": market_hash_name,
-                },
-            )
-            resp.raise_for_status()
-            data = resp.json()
-            if not data.get("success"):
-                return None
-            return self.parse_price_to_cents(data.get("lowest_price") or "")
-        except Exception:
-            return None
+        """Return the real lowest listing price in wallet currency cents.
+
+        Uses the wallet's own currency code (auto-detected from the logged-in
+        session), never a hardcoded default, so prices are comparable to what
+        the user actually sees on the Steam market and to listing prices.
+        """
+        bridge = self._get_bridge()
+        # Ensure the wallet currency has been resolved from the account.
+        if not self._wallet_checked:
+            self.detect_wallet_currency()
+        last_error: Optional[Exception] = None
+        for retry in range(max(1, self.config.max_retries)):
+            try:
+                resp = bridge.request(
+                    PRICE_URL,
+                    params={
+                        "appid": appid,
+                        "currency": self.config.currency,
+                        "market_hash_name": market_hash_name,
+                    },
+                )
+                if resp.status_code == 429:
+                    wait = min(5 * (retry + 1), 30)
+                    time.sleep(wait)
+                    continue
+                resp.raise_for_status()
+                data = resp.json()
+                if not data.get("success"):
+                    return None
+                raw = data.get("lowest_price") or data.get("median_price") or ""
+                return self.parse_price_to_cents(raw)
+            except Exception as exc:
+                last_error = exc
+                time.sleep(1.0 + retry)
+        return None
 
     @staticmethod
     def parse_price_to_cents(text: str) -> Optional[int]:
-        """Parse strings like '$1.23', '¥12.34', '1,23€' into integer cents."""
+        """Parse a Steam market price into integer cents (minor units).
+
+        Steam formats prices differently per wallet locale:
+          '$28.21', '¥ 189.38', 'R 497.08', 'ARS$ 46.000,32',
+          '1 281₴', '3₴', '1,42₴'
+        The last separator in the string is the decimal mark; earlier ones
+        (and spaces) are thousands grouping. Result is always cents.
+        """
         if not text:
             return None
-        digits = ""
-        decimal_seen = False
-        decimal_places = 0
-        for ch in text:
-            if ch.isdigit():
-                digits += ch
-                if decimal_seen:
-                    decimal_places += 1
-            elif ch in (".", ","):
-                if decimal_seen:
-                    break
-                decimal_seen = True
-        if not digits:
+        s = str(text).strip()
+        # Keep only digits and the two candidate separators. Spaces/dots/
+        # commas all become one of "." (decimal candidate) or "," (grouping),
+        # decided below — we start by keeping them as markers.
+        cleaned = "".join(
+            ch for ch in s if ch.isdigit() or ch in ".," or ch.isspace()
+        ).strip()
+        if not cleaned or not any(ch.isdigit() for ch in cleaned):
             return None
-        if decimal_seen and decimal_places == 0:
-            return int(digits)
-        value = int(digits)
-        if not decimal_seen:
-            return value * 100
-        if decimal_places == 1:
-            return value * 10
-        return int(round(value / (10 ** min(decimal_places, 3)) * 100))
+
+        # Locate the decimal separator: the last "," or "." whose following
+        # digit run is 1-2 digits long. A run of exactly 3 digits is grouping
+        # (e.g. '1 281', '1.281', '46.000' before a comma decimal).
+        decimal_pos = -1
+        for idx in range(len(cleaned) - 1, -1, -1):
+            if cleaned[idx] in ".,":
+                trailing = re.sub(r"[^0-9]", "", cleaned[idx + 1:])
+                if 1 <= len(trailing) <= 2:
+                    decimal_pos = idx
+                break  # only the last separator can be the decimal mark
+
+        if decimal_pos >= 0:
+            int_raw = cleaned[:decimal_pos]
+            frac_raw = cleaned[decimal_pos + 1:]
+        else:
+            int_raw = cleaned
+            frac_raw = ""
+
+        int_part = re.sub(r"[^0-9]", "", int_raw)
+        frac_part = re.sub(r"[^0-9]", "", frac_raw)
+        if not int_part and not frac_part:
+            return None
+        if not int_part:
+            int_part = "0"
+
+        # Normalise fraction to exactly 2 digits (cents).
+        if not frac_part:
+            frac_part = "00"
+        elif len(frac_part) == 1:
+            frac_part += "0"
+        else:
+            frac_part = frac_part[:2]
+
+        return int(int_part) * 100 + int(frac_part)
+
+    def prepare_listing_session(self, force: bool = False) -> str:
+        """Navigate to the inventory page once and cache its sessionid.
+
+        Steam validates market sell requests against the inventory page origin.
+        Reusing one prepared session for the whole batch avoids a 2.5s
+        navigation per assetid and keeps every listing in the same context.
+        """
+        if self._listing_session and not force and not self._listing_force:
+            return self._listing_session
+        # A previous fatal session error forces a fresh navigation regardless
+        # of the cached URL, because the old page sessionid is no longer valid.
+        force = force or self._listing_force
+        if not self.config.steamid or not self.config.sessionid:
+            self.resolve_identity()
+        bridge = self._get_bridge()
+        bridge.ensure()
+        inv_url = (
+            f"https://steamcommunity.com/profiles/{self.config.steamid}/inventory"
+        )
+        current = bridge.current_url()
+        already_there = (
+            "steamcommunity.com" in current
+            and f"/profiles/{self.config.steamid}/inventory" in current
+        )
+        if force or not already_there:
+            bridge._command("Page.navigate", {"url": inv_url})
+            deadline = time.time() + 10.0
+            while time.time() < deadline:
+                if bridge._eval(
+                    "typeof g_sessionID !== 'undefined' ? g_sessionID : ''"
+                ):
+                    break
+                time.sleep(0.2)
+        page_sid = bridge._eval(
+            "typeof g_sessionID !== 'undefined' ? g_sessionID : ''"
+        )
+        session = page_sid or self.config.sessionid or bridge.current_sessionid()
+        self.config.sessionid = session
+        self._listing_session = session
+        self._listing_url = inv_url
+        self._listing_force = False
+        return session
 
     def submit_listing(
         self, item: InventoryItem, price_cents: int, amount: int = 1, dry_run: bool = True
     ) -> Dict[str, Any]:
-        """Submit a single market listing (dry-run by default)."""
+        """Backward-compatible wrapper: list the item's primary assetid."""
+        return self.submit_listing_asset(
+            item, price_cents, [item.item_id] if item.item_id else [],
+            amount=amount, dry_run=dry_run,
+        )
+
+    def submit_listing_asset(
+        self,
+        item: InventoryItem,
+        price_cents: int,
+        asset_ids: List[str],
+        *,
+        amount: Optional[int] = None,
+        dry_run: bool = True,
+    ) -> Dict[str, Any]:
+        """Submit one listing for the given assetid(s) (dry-run by default).
+
+        ``price_cents`` is in the WALLET currency's minor units (e.g. UAH
+        kopiykas). Commodity stacks pass several assetids with an amount;
+        non-commodity items pass exactly one assetid with amount 1. The request
+        must originate from the inventory page with the page's own sessionid
+        and a matching Referer, or Steam rejects it as Session mismatch.
+        """
+        ids = [a for a in asset_ids if a]
+        if not ids:
+            ids = [a for a in item.asset_ids if a]
+        primary = ids[0] if ids else item.item_id
+        list_amount = amount if amount is not None else (
+            len(ids) if item.commodity else 1
+        )
         payload = {
             "sessionid": self.config.sessionid,
             "appid": item.appid,
             "contextid": item.contextid,
-            "itemid": item.item_id,
-            "amount": amount,
+            "itemid": primary,
+            "amount": list_amount,
             "price": price_cents,
         }
         if dry_run:
-            return {"ok": True, "dry_run": True, "payload": payload}
-        if not self.config.sessionid:
-            return {"ok": False, "error": "sessionid not configured", "payload": payload}
+            return {"ok": True, "dry_run": True, "payload": payload,
+                    "currency": self.config.currency}
+        if not self.config.sessionid or not self.config.steamid:
+            self.resolve_identity()
+        if not self.config.sessionid or not self.config.steamid:
+            return {"ok": False, "error": "浏览器会话未登录 Steam", "payload": payload}
+        if not primary:
+            return {"ok": False, "error": "物品缺少 assetid，无法上架", "payload": payload}
+        if price_cents < 1:
+            return {"ok": False, "error": "价格必须大于 0", "payload": payload}
+
+        session = self.prepare_listing_session()
+        payload["sessionid"] = session
         bridge = self._get_bridge()
-        bridge.open_inventory(self.config.steamid, item.appid, item.contextid)
-        resp = bridge.request(
-            SELL_URL,
-            method="POST",
-            headers={"Content-Type": "application/x-www-form-urlencoded"},
-            body=urlencode(payload),
-        )
-        resp.raise_for_status()
-        data = resp.json()
+        inv_url = self._listing_url
+        attempts = max(1, int(getattr(self.config, "max_retries", 3)))
+        resp: Any = None
+        for attempt in range(attempts):
+            resp = bridge.request(
+                SELL_URL,
+                method="POST",
+                headers={
+                    "Content-Type": "application/x-www-form-urlencoded",
+                    "Referer": inv_url,
+                    "X-Requested-With": "XMLHttpRequest",
+                    "Origin": "https://steamcommunity.com",
+                },
+                body=urlencode(payload),
+            )
+            if resp.status_code != 429:
+                break
+            wait = 2 * (attempt + 1)
+            retry_after = str((resp.headers or {}).get("Retry-After", ""))
+            if retry_after.isdigit():
+                wait = min(int(retry_after), 30)
+            if attempt < attempts - 1 and wait > 0:
+                time.sleep(wait)
+        if resp.status_code == 429:
+            return {
+                "ok": False, "error": "Steam 限流(429)，请稍后重试",
+                "payload": payload, "currency": self.config.currency,
+                "response": {"status": 429}, "fatal": False,
+            }
+        data: Any
+        try:
+            data = resp.json()
+        except Exception:
+            data = {"raw": resp.text[:500]}
+        ok = bool(data.get("success")) if isinstance(data, dict) else False
+        message = str(data.get("message", "")) if isinstance(data, dict) else ""
+        fatal = False
+        if not ok:
+            lowered = f"{message} {data}".lower()
+            fatal = any(marker in lowered for marker in (
+                "session mismatch", "invalid session", "not logged in",
+                "no valid session", "please log in", "expired",
+                "会话", "未登录", "登录状态",
+            ))
+        if fatal:
+            # The cached page session is now known-bad. Drop it so the next
+            # listing re-navigates the inventory page and picks up the fresh
+            # sessionid (e.g. after the user re-scans the QR code).
+            self._listing_session = ""
+            self._listing_force = True
         return {
-            "ok": bool(data.get("success")),
+            "ok": ok,
             "dry_run": False,
             "response": data,
+            "message": message,
+            "fatal": fatal,
             "payload": payload,
+            "currency": self.config.currency,
         }

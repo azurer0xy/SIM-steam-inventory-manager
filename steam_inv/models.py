@@ -28,6 +28,19 @@ class InventoryItem:
     icon_url: str = ""
     price_cents: Optional[int] = None
     tags: Dict[str, str] = field(default_factory=dict)
+    # All assetids merged into this stack (Steam issues one assetid per copy).
+    # ``item_id`` stays as the first one for backwards compatibility; the
+    # listing layer expands ``asset_ids`` into individual listings when needed.
+    asset_ids: List[str] = field(default_factory=list)
+
+    def __post_init__(self) -> None:
+        if not self.asset_ids:
+            self.asset_ids = [self.item_id] if self.item_id else []
+
+    @property
+    def units(self) -> int:
+        """Total number of individual copies in this stack."""
+        return max(1, max(self.amount, len(self.asset_ids)))
 
     @property
     def is_sellable(self) -> bool:

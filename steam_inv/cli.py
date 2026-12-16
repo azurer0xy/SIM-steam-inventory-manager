@@ -54,13 +54,14 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def load_snapshot_or_fetch(args: argparse.Namespace, config: Config) -> InventorySnapshot:
+    """Offline snapshots stay supported in CLI; identity comes from the browser."""
     if args.snapshot:
         return load_snapshot(args.snapshot)
-    if not config.is_configured:
-        raise SystemExit(
-            "No steamid configured. Set STEAMID env var, config JSON, or pass --snapshot."
-        )
-    return SteamClient(config).fetch_all()
+    client = SteamClient(config)
+    try:
+        return client.fetch_all()
+    finally:
+        client.close()
 
 
 def confirm(plan: List[Any]) -> bool:

@@ -70,6 +70,24 @@ class MarketTests(unittest.TestCase):
         self.assertEqual(SteamClient.parse_price_to_cents("1,23€"), 123)
         self.assertIsNone(SteamClient.parse_price_to_cents("N/A"))
 
+    def test_price_parser_wallet_formats(self):
+        # Real formats observed from Steam priceoverview for various wallets.
+        cases = {
+            "$28.21": 2821,       # USD
+            "¥ 189.38": 18938,    # CNY
+            "R 497.08": 49708,    # ZAR
+            "ARS$ 46.000,32": 4600032,  # ARS: dot grouping, comma decimal
+            "NZ$ 52.78": 5278,    # NZD
+            "1 281₴": 128100,     # UAH: space grouping, no decimals
+            "3₴": 300,            # UAH: integer
+            "1,42₴": 142,         # UAH: comma decimal
+            "1 497,63₴": 149763,  # UAH: space grouping + comma decimal
+            "1.281₴": 128100,     # dot used as thousands grouping
+        }
+        for text, expected in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(SteamClient.parse_price_to_cents(text), expected)
+
     def test_dry_run_plan_and_execute(self):
         seller = BatchSeller(self.client)
         plan = seller.build_plan([make_item(amount=2)])
@@ -112,6 +130,51 @@ class ParseTests(unittest.TestCase):
         self.assertEqual(items[0].amount, 2)
         self.assertEqual(items[0].rarity, "Classified")
         self.assertTrue(items[0].is_sellable)
+
+    def test_duplicate_assets_are_stacked(self):
+        """Identical stickers/cases arrive as many assetids -> one stack card."""
+        raw = {
+            "assets": [
+                {"assetid": "11", "classid": "10", "instanceid": "20",
+                 "appid": 730, "contextid": "2", "amount": "1"},
+                {"assetid": "12", "classid": "10", "instanceid": "20",
+                 "appid": 730, "contextid": "2", "amount": "1"},
+                {"assetid": "13", "classid": "10", "instanceid": "20",
+                 "appid": 730, "contextid": "2", "amount": "1"},
+                {"assetid": "99", "classid": "77", "instanceid": "88",
+                 "appid": 730, "contextid": "2", "amount": "1"},
+            ],
+            "descriptions": [
+                {"classid": "10", "instanceid": "20", "name": "Sticker | X",
+                 "market_hash_name": "Sticker | X", "marketable": 1,
+                 "tradable": 1, "commodity": 1},
+                {"classid": "77", "instanceid": "88", "name": "AK-47 | A",
+                 "market_hash_name": "AK-47 | A", "marketable": 1,
+                 "tradable": 1, "commodity": 0},
+            ],
+        }
+        items = SteamClient(Config()).parse_inventory(raw, 730)
+        self.assertEqual(len(items), 2)  # 3 stickers collapsed into 1 card
+        sticker = [i for i in items if i.market_hash_name == "Sticker | X"][0]
+        self.assertEqual(sticker.amount, 3)
+        self.assertEqual(sticker.units, 3)
+        self.assertEqual(sticker.asset_ids, ["11", "12", "13"])
+        self.assertEqual(sticker.item_id, "11")
+
+    def test_expand_commodity_vs_skin(self):
+        sticker = make_item(item_id="11", amount=3, price_cents=100,
+                            commodity=True)
+        sticker.asset_ids = ["11", "12", "13"]
+        # commodity -> one listing with amount=3; skin -> three listings of 1
+        from steam_inv.market import SellPlan
+        commodity_plans = SellPlan(sticker, 100, 3).expand()
+        self.assertEqual(len(commodity_plans), 1)
+        self.assertEqual(commodity_plans[0].amount, 3)
+        skin = make_item(item_id="21", amount=3, price_cents=100, commodity=False)
+        skin.asset_ids = ["21", "22", "23"]
+        skin_plans = SellPlan(skin, 100, 3).expand()
+        self.assertEqual(len(skin_plans), 3)
+        self.assertTrue(all(p.amount == 1 for p in skin_plans))
 
     def test_icon_url_is_kept(self):
         raw = {

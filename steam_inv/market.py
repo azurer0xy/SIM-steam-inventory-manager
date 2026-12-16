@@ -22,6 +22,8 @@ class SellPlan:
     item: InventoryItem
     price_cents: int
     amount: int = 1
+    # Specific assetid(s) to list. Defaults to the item's own assetids.
+    asset_ids: Optional[List[str]] = None
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -31,6 +33,24 @@ class SellPlan:
             "price_cents": self.price_cents,
             "amount": self.amount,
         }
+
+    def expand(self) -> List["SellPlan"]:
+        """Split a stacked plan into one listing per sellable asset.
+
+        Commodity items (stickers, cases) may be listed in one batch via
+        ``amount``. Non-commodity items (skins) must be listed one assetid at
+        a time — Steam rejects an amount > 1 for them.
+        """
+        ids = list(self.asset_ids or self.item.asset_ids or [self.item.item_id])
+        ids = [a for a in ids if a]
+        if not ids:
+            return [self]
+        if self.item.commodity:
+            # Steam may return one assetid whose own amount is > 1. Keep the
+            # larger of the two so no copies are silently left behind.
+            amount = max(len(ids), self.amount, 1)
+            return [SellPlan(self.item, self.price_cents, amount, ids)]
+        return [SellPlan(self.item, self.price_cents, 1, [a]) for a in ids]
 
 
 @dataclass
@@ -86,7 +106,7 @@ class BatchSeller:
             )
             if price is None or price <= 0:
                 continue
-            plan.append(SellPlan(item=item, price_cents=price, amount=item.amount))
+            plan.append(SellPlan(item=item, price_cents=price, amount=item.units))
         return plan
 
     def _resolve_price(
@@ -135,22 +155,43 @@ class BatchSeller:
                 return report
 
         delay = self.client.config.sell_delay_seconds if delay is None else delay
-        for index, entry in enumerate(plan):
+        # Expand stacked plans into per-assetid listings (skins individually,
+        # commodities batched) so Steam accepts every request.
+        listings: List[SellPlan] = []
+        for entry in plan:
+            listings.extend(entry.expand())
+        report.planned = len(listings)
+
+        aborted = False
+        for index, entry in enumerate(listings):
+            if aborted:
+                report.skipped += 1
+                report.results.append({
+                    "plan": entry.to_dict(), "assets": entry.asset_ids,
+                    "ok": False, "skipped": True,
+                    "error": "前序请求发生会话错误，已中止剩余上架",
+                })
+                continue
             try:
-                result = self.client.submit_listing(
-                    entry.item, entry.price_cents, entry.amount, dry_run=dry_run
+                result = self.client.submit_listing_asset(
+                    entry.item, entry.price_cents, entry.asset_ids or [entry.item.item_id],
+                    amount=entry.amount, dry_run=dry_run,
                 )
-                record = {"plan": entry.to_dict(), **result}
+                record = {"plan": entry.to_dict(), "assets": entry.asset_ids, **result}
                 if result.get("ok"):
                     report.succeeded += 1
                 else:
                     report.failed += 1
                 report.results.append(record)
+                # A session mismatch means every later request would fail too.
+                # Stop the batch instead of burning through the whole list.
+                if result.get("fatal"):
+                    aborted = True
             except Exception as exc:
                 report.failed += 1
                 report.results.append(
                     {"plan": entry.to_dict(), "ok": False, "error": str(exc)}
                 )
-            if index < len(plan) - 1 and delay > 0:
+            if index < len(listings) - 1 and delay > 0 and not aborted:
                 time.sleep(delay)
         return report

@@ -1,4 +1,8 @@
-"""Configuration loading (env vars + optional JSON file)."""
+"""Configuration loading (env vars + optional JSON file).
+
+Steam identity is never stored here: it is read from the silent browser
+session at runtime.  Only non-sensitive UI/runtime preferences are persisted.
+"""
 
 from __future__ import annotations
 
@@ -10,16 +14,13 @@ from typing import Any, Dict, Optional
 
 
 DEFAULTS: Dict[str, Any] = {
-    "steamid": "",
-    "sessionid": "",
     "language": "english",
-    "currency": 1,  # 1 = USD, 23 = CNY
+    "currency": 23,  # 1 = USD, 23 = CNY
     "appids": [730, 440, 570, 753],
     "contextid": "2",
     "max_retries": 3,
     "sell_delay_seconds": 1.5,
-    "cache_ttl_seconds": 900,
-    "browser_headless": False,
+    "browser_headless": True,  # 静默运行，无窗口/弹窗
     "browser_port": 9223,
     "icon_size": 96,
 }
@@ -27,16 +28,17 @@ DEFAULTS: Dict[str, Any] = {
 
 @dataclass
 class Config:
+    # 运行时由浏览器会话填充，不写入配置文件
     steamid: str = ""
     sessionid: str = ""
     language: str = "english"
-    currency: int = 1
+    currency: int = 23  # auto-detected from the wallet at runtime (see SteamClient)
+    wallet_country: str = ""
     appids: Any = None
     contextid: str = "2"
     max_retries: int = 3
     sell_delay_seconds: float = 1.5
-    cache_ttl_seconds: int = 900
-    browser_headless: bool = False
+    browser_headless: bool = True
     browser_port: int = 9223
     icon_size: int = 96
 
@@ -50,13 +52,10 @@ class Config:
         if path and Path(path).exists():
             with open(path, "r", encoding="utf-8") as f:
                 saved = json.load(f)
-            # 已废弃字段（直连 / WebAPI / SNI 绕过）不再读取
             for key in DEFAULTS:
                 if key in saved:
                     raw[key] = saved[key]
         env_map = {
-            "STEAMID": "steamid",
-            "STEAM_SESSIONID": "sessionid",
             "STEAM_LANGUAGE": "language",
             "STEAM_CURRENCY": "currency",
             "STEAM_SELL_DELAY": "sell_delay_seconds",
@@ -70,9 +69,9 @@ class Config:
         allowed = {k: raw[k] for k in DEFAULTS if k in raw}
         return cls(**allowed)
 
-    @property
-    def is_configured(self) -> bool:
-        return bool(self.steamid)
-
     def to_dict(self) -> Dict[str, Any]:
-        return asdict(self)
+        data = asdict(self)
+        # 账号与凭据仅存在于当前进程，避免落盘
+        data.pop("steamid", None)
+        data.pop("sessionid", None)
+        return data

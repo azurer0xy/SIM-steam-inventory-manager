@@ -10,8 +10,8 @@ from PySide6.QtWidgets import QFrame, QLabel, QVBoxLayout, QWidget
 
 # Steam-like accent palette for chart series
 SERIES_COLORS = [
-    "#66c0f4", "#1a9fff", "#a4d007", "#e35d5d", "#c2a366",
-    "#8f7ee7", "#4aa3a2", "#d96c9a", "#7eb356", "#e0a458",
+    "#66C0F4", "#FFB454", "#76E2A5", "#A78BFA", "#F0728A",
+    "#4DD0E1", "#C2A366", "#8BC34A", "#5B8DEF", "#E0A458",
 ]
 
 
@@ -42,10 +42,14 @@ class BarChart(QFrame):
 
     def paintEvent(self, event) -> None:  # pragma: no cover - Qt paint
         super().paintEvent(event)
-        if not self.rows:
-            return
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
+        if not self.rows:
+            p.setPen(QColor("#6F8BA1"))
+            p.setFont(QFont("Segoe UI", 11))
+            p.drawText(self.rect(), Qt.AlignCenter, "抓取库存后显示高价值物品排行")
+            p.end()
+            return
         rect = self.rect().adjusted(16, 44, -16, -14)
         label_w = max(96, min(180, int(rect.width() * 0.34)))
         bar_x = rect.left() + label_w + 8
@@ -59,7 +63,7 @@ class BarChart(QFrame):
             y = rect.top() + i * row_h
             cy = y + row_h / 2
             # label
-            p.setPen(QColor("#c7d5e0"))
+            p.setPen(QColor("#B8CFE0"))
             p.drawText(
                 QRectF(rect.left(), y, label_w - 6, row_h),
                 Qt.AlignRight | Qt.AlignVCenter,
@@ -67,7 +71,7 @@ class BarChart(QFrame):
             )
             # bar track
             p.setPen(Qt.NoPen)
-            p.setBrush(QColor("#1a2c3d"))
+            p.setBrush(QColor("#223D54"))
             p.drawRoundedRect(QRectF(bar_x, cy - 6, bar_w, 12), 6, 6)
             # bar fill with gradient
             w = max(2, bar_w * (value / max_v))
@@ -78,7 +82,7 @@ class BarChart(QFrame):
             p.setBrush(QBrush(grad))
             p.drawRoundedRect(QRectF(bar_x, cy - 6, w, 12), 6, 6)
             # value
-            p.setPen(QColor("#e5f2fb"))
+            p.setPen(QColor("#E4F1FB"))
             p.drawText(
                 QRectF(bar_x + bar_w + 8, y, 68, row_h),
                 Qt.AlignLeft | Qt.AlignVCenter,
@@ -110,10 +114,14 @@ class DonutChart(QFrame):
 
     def paintEvent(self, event) -> None:  # pragma: no cover - Qt paint
         super().paintEvent(event)
-        if not self.rows:
-            return
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
+        if not self.rows:
+            p.setPen(QColor("#6F8BA1"))
+            p.setFont(QFont("Segoe UI", 11))
+            p.drawText(self.rect(), Qt.AlignCenter, "抓取库存后显示游戏分布")
+            p.end()
+            return
         rect = self.rect()
         cx = rect.center().x()
         cy = rect.top() + min(rect.height() - 40, 168)
@@ -136,10 +144,10 @@ class DonutChart(QFrame):
             p.drawPie(outer, -start, -span)
             start += span
         # hole
-        p.setBrush(QColor("#1b2838"))
+        p.setBrush(QColor("#101E2E"))
         p.drawEllipse(inner)
         # center label
-        p.setPen(QColor("#e5f2fb"))
+        p.setPen(QColor("#E4F1FB"))
         f = QFont("Segoe UI", 14, QFont.Bold)
         f.setPointSize(14)
         p.setFont(f)
@@ -153,7 +161,7 @@ class DonutChart(QFrame):
             y = ly + i * 22
             p.setBrush(QBrush(_series_color(i)))
             p.drawRoundedRect(QRectF(lx, y + 3, 12, 12), 3, 3)
-            p.setPen(QColor("#c7d5e0"))
+            p.setPen(QColor("#B8CFE0"))
             pct = value / total * 100
             p.drawText(
                 QRectF(lx + 18, y, 150, 18), Qt.AlignLeft | Qt.AlignVCenter,
