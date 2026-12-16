@@ -219,9 +219,9 @@
         <div class="hd2">定价策略</div>
         <div class="row">
           <div><label for="mode">定价模式</label>
-            <select id="mode"><option value="undercut">按底价压价</option><option value="fixed">固定到手价</option></select>
+            <select id="mode"><option value="undercut">跟随市场最低价</option><option value="fixed">固定到手价</option></select>
           </div>
-          <div><label for="under" id="lblUnd">压价（最小单位）</label><input id="under" type="number" value="1" min="0"></div>
+          <div><label for="under" id="lblUnd">压价（0=按最低价）</label><input id="under" type="number" value="0" min="0"></div>
         </div>
         <div class="row hidden" id="fixedrow">
           <div><label for="fixedp">固定到手价（最小单位）</label><input id="fixedp" type="number" value="100" min="1"></div>
@@ -246,7 +246,9 @@
         </div>
 
         <div class="log" id="log">就绪。请先确认上方登录态为「已登录」。</div>
-        <div class="warn">安全提示：出售逐件串行上架、每件间隔 1.2–1.8 秒，不会并发提交；
+        <div class="warn">定价说明：默认「跟随市场最低价」（压价 0），挂牌价 = 当前在售最低价；
+          压价 1 则低 1 个最小单位、排最前最快成交。<br>
+          安全提示：出售逐件串行上架、每件间隔 1.2–1.8 秒，不并发；
           底价请求节流 800ms、并发 2，连续 5 次 4xx/429 自动熔断。</div>
       </div>
     </div>
@@ -259,7 +261,7 @@
   let selling = false;
   let busy = false;
   let statusOk = false;
-  $('ver').textContent = 'v' + ((window.SteamSeller && window.SteamSeller.meta.version) || '1.4.0');
+  $('ver').textContent = 'v' + ((window.SteamSeller && window.SteamSeller.meta.version) || '1.4.1');
 
   function log(msg) {
     logEl.textContent += '\n' + String(msg);
@@ -338,7 +340,7 @@
     const fixed = $('mode').value === 'fixed';
     $('fixedrow').classList.toggle('hidden', !fixed);
     $('minrow').classList.toggle('hidden', fixed);
-    $('lblUnd').textContent = fixed ? '压价（不适用）' : '压价（最小单位）';
+    $('lblUnd').textContent = fixed ? '压价（不适用）' : '压价（0=按最低价）';
     $('under').disabled = fixed;
   });
 

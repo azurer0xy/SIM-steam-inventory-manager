@@ -8,6 +8,7 @@
  *   - UAH round 手续费 + 二分反算互逆
  *   - 钱包发行商费=0 时不得 falsy 回退成 10%（bug 回归）
  *   - 库存过滤 / plan 预览 / 定价边界
+ *   - 跟随市场最低价：undercut=0 挂牌价=lowest（默认定价语义）
  *   - 批量上架计数守恒（success+failed+skipped == total）
  *   - 停止语义：retry 退避中停止、物品间延迟中停止
  *   - 可重试错误 / 致命错误中止
@@ -242,6 +243,24 @@ async function run() {
     assert(!plan[0].ok && plan[0].error === '无市场底价', '无底价项应跳过');
     assert(!plan[1].ok, '低于最低到手项应跳过');
     assert(plan[2].ok, '正常项应可上架');
+  });
+
+  await test('跟随市场最低价：undercut=0 时挂牌价=lowest（默认模式语义）', async () => {
+    // 默认定价 = 跟随市场在售最低价：压价 0 时买家挂牌价应正好等于 lowest；
+    // 压价 1 时低 1 个最小单位（排最前最快成交）。两种取整币种都要成立。
+    for (const code of [1, 18]) { // 1=USD(floor), 18=UAH(round)
+      const env = makeEnv({ wallet: { wallet_currency_code: code } });
+      const item = { name: 'A', assetid: 'a', appid: '730', contextid: '2',
+                     amount: 1, market_fee: null, lowest: 5000 };
+      const p0 = env.api.plan([item], { priceMode: 'undercut', undercut: 0 })[0];
+      const p1 = env.api.plan([item], { priceMode: 'undercut', undercut: 1 })[0];
+      assert(p0.ok && p0.listing === 5000,
+        '币种 ' + code + ' 压价0 时挂牌价应=5000, 实际 ' + p0.listing);
+      assert(p1.ok && p1.listing === 4999,
+        '币种 ' + code + ' 压价1 时挂牌价应=4999, 实际 ' + p1.listing);
+      assert(p0.received === p1.received + 1,
+        '币种 ' + code + ' 压价1 应比压价0 少 1 个最小单位到手');
+    }
   });
 
   await test('正常批量出售：全成功且计数守恒', async () => {
