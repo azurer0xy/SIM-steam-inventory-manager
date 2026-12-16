@@ -152,7 +152,7 @@
 
   const api = {
     meta: {
-      version: '1.2.0',
+      version: '1.3.0',
       currency_code: currencyCode,
       currency_name: currencyName,
       price_unit: priceUnit,
@@ -217,6 +217,21 @@
           name: desc.market_hash_name || desc.name || '',
           amount: amount,
           market_fee: desc.market_fee != null ? Number(desc.market_fee) : null,
+          // 物品图标（CS 皮肤缩略图），供面板卡片网格展示；缺失时面板用占位符
+          icon_url: desc.icon_url_large || desc.icon_url || '',
+          // 磨损度「名称」（如 "略有磨损"/"崭新出厂"），从 tags 里取友好的中文/英文名
+          wear: (function () {
+            const tags = desc.tags || [];
+            for (let i = 0; i < tags.length; i++) {
+              const t = tags[i] || {};
+              const cat = String(t.category || '').toLowerCase();
+              if (cat === 'wearcategory' || cat.indexOf('exterior') !== -1 ||
+                  String(t.name || '').indexOf('磨损') !== -1) {
+                return t.name || t.localized_name || '';
+              }
+            }
+            return '';
+          })(),
           lowest: null,
           buy_price: null,
         });

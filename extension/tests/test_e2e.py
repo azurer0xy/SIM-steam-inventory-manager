@@ -73,7 +73,7 @@ def main():
         results.append(msg)
 
     manifest = json.loads((ROOT / "manifest.json").read_text(encoding="utf-8"))
-    check(manifest["manifest_version"] == 3 and manifest["version"] == "1.2.0", "manifest MV3 / v1.2.0")
+    check(manifest["manifest_version"] == 3 and manifest["version"] == "1.3.0", "manifest MV3 / v1.3.0")
     check("permissions" not in manifest, "manifest 最小权限（无未使用的 activeTab/scripting）")
     check(all((ROOT / v).exists() for v in manifest["icons"].values()), "工具栏图标 16/48/128 齐全")
     check(manifest["content_scripts"][0]["world"] == "MAIN", "content script 注入 MAIN world")
@@ -94,8 +94,8 @@ def main():
 
         host = page.locator("#__sbs_host__")
         check(host.count() == 1, "真实浏览器加载扩展并注入面板 DOM")
-        check(page.evaluate("window.SteamSeller && window.SteamSeller.meta.version") == "1.2.0",
-              "引擎暴露 window.SteamSeller v1.2.0")
+        check(page.evaluate("window.SteamSeller && window.SteamSeller.meta.version") == "1.3.0",
+              "引擎暴露 window.SteamSeller v1.3.0")
         check("✅ 已登录" in host.locator("css=#status").inner_text(), "登录态/钱包/手续费展示")
         host.locator("css=#fab").click()
         page.wait_for_timeout(300)
@@ -103,11 +103,15 @@ def main():
         host.locator("css=#inv").click()
         page.wait_for_timeout(700)
         check("抓到 1 件可售物品" in host.locator("css=#log").inner_text(), "抓库存（过滤不可售）")
-        check(host.locator("css=#sell").is_enabled(), "抓库存后启用出售按钮")
+        check(host.locator("css=#pickarea").is_visible(), "抓库存后显示物品卡片网格")
+        check(host.locator("css=.card").count() == 1, "卡片网格渲染 1 张物品卡")
+        check(not host.locator("css=#sell").is_enabled(), "无底价时出售按钮禁用")
 
         host.locator("css=#price").click()
         page.wait_for_timeout(1200)
         check("1/1 件有市场价" in host.locator("css=#log").inner_text(), "抓底价（$1.15→115 最小单位）")
+        check(host.locator("css=#selcount").inner_text() == "1", "抓底价后默认全选（已选 1 件）")
+        check(host.locator("css=#sell").is_enabled(), "有底价且选中后启用出售按钮")
 
         host.locator("css=#preview").click()
         page.wait_for_timeout(300)

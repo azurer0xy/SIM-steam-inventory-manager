@@ -132,6 +132,49 @@
       .warn { font-size:10.5px; color:#d8b25a; line-height:1.6; margin-top:10px;
         padding:8px 10px; background:rgba(216,178,90,.07);
         border-left:2px solid #d8b25a; border-radius:2px; }
+      /* 物品卡片网格（借鉴 CS2 库存 App 风格） */
+      .sellbar { display:flex; align-items:center; justify-content:space-between;
+        margin:8px 0 2px; }
+      .sellbar .selinfo { font-size:11px; color:#8f98a0; }
+      .sellbar .selinfo b { color:#66c0f4; }
+      .sellbar .tools { display:flex; gap:5px; }
+      .sellbar .tools button { padding:4px 8px; border:1px solid #3d6a8a;
+        border-radius:2px; background:#1b2838; color:#c7d5e0; font-size:10.5px;
+        cursor:pointer; font-family:inherit; }
+      .sellbar .tools button:hover { background:#2a475e; color:#fff; }
+      .grid { display:grid; grid-template-columns:repeat(2,1fr); gap:7px;
+        margin-top:7px; max-height:270px; overflow-y:auto; padding-right:2px; }
+      .card { position:relative; background:#1b2838; border:1px solid #2a475e;
+        border-radius:3px; overflow:hidden; cursor:pointer;
+        transition:border-color .12s, box-shadow .12s; }
+      .card:hover { border-color:#4d7a9e; }
+      .card.sel { border-color:#66c0f4;
+        box-shadow:0 0 0 1px #66c0f4, 0 0 12px rgba(102,192,244,.3); }
+      .card .wearbar { height:3px; background:linear-gradient(to right,#5cb85c,#d8b25a,#c0392b); }
+      .card .aid { position:absolute; top:5px; left:6px; font-size:8.5px;
+        color:#7d8b97; font-family:Consolas,monospace; z-index:2;
+        text-shadow:0 1px 2px #000; max-width:70%; overflow:hidden;
+        white-space:nowrap; text-overflow:ellipsis; }
+      .card .chk { position:absolute; top:4px; right:5px; width:15px; height:15px;
+        border-radius:2px; border:1px solid #6b7c89; background:rgba(13,22,32,.75);
+        z-index:2; font-size:11px; line-height:13px; text-align:center; color:transparent; }
+      .card.sel .chk { background:#66c0f4; border-color:#66c0f4; color:#0d1620; }
+      .card .img { height:74px; background:radial-gradient(circle at 50% 40%,#3a4450,#20262e);
+        display:flex; align-items:center; justify-content:center; overflow:hidden; }
+      .card .img img { max-width:92%; max-height:92%; object-fit:contain; }
+      .card .ph { color:#5a6875; font-size:22px; }
+      .card .wear { display:inline-block; margin:5px 5px 0; padding:1px 5px;
+        font-size:9px; border-radius:2px; background:#3a4b3f; color:#b6d7b8; }
+      .card .nm { font-size:10.5px; color:#c7d5e0; padding:4px 6px 1px;
+        line-height:1.3; height:30px; overflow:hidden; }
+      .card .pr { font-size:12.5px; color:#e59b3c; font-weight:700;
+        padding:1px 6px 6px; }
+      .card.disabled { opacity:.45; cursor:not-allowed; }
+      /* 出售按钮区常驻底部：滚动卡片列表时始终可一键出售 */
+      .sellzone { position:sticky; bottom:-14px; z-index:5; margin-top:4px;
+        padding:9px 0 14px; background:linear-gradient(to top,#16202d 82%,rgba(22,32,45,0));
+        border-top:1px solid #2a475e; }
+      .sellzone .hd2 { margin-top:0; border-bottom:none; padding-bottom:3px; }
       .hidden { display:none !important; }
     </style>
     <button class="fab" id="fab" title="批量出售面板" aria-label="打开批量出售面板">S</button>
@@ -170,10 +213,23 @@
         <div class="row" id="minrow"><div><label>最低到手(最小单位)</label><input id="minr2" type="number" value="0" min="0"></div><div></div></div>
         <div class="row"><button class="act" id="preview">预览定价</button></div>
         <div class="sum" id="sum" style="display:none"></div>
-        <div class="hd2">执行出售（不可逆，请核对预览后由本人操作）</div>
-        <div class="row">
-          <button class="act sell" id="sell" disabled>▶ 批量出售</button>
-          <button class="act stop" id="stop" disabled>■ 停止</button>
+        <div id="pickarea" class="hidden">
+          <div class="hd2">选择出售物品（点击卡片多选）</div>
+          <div class="sellbar">
+            <span class="selinfo">已选 <b id="selcount">0</b> 件</span>
+            <span class="tools">
+              <button id="selall" type="button">全选</button>
+              <button id="selnone" type="button">清空</button>
+            </span>
+          </div>
+          <div class="grid" id="grid"></div>
+        </div>
+        <div class="sellzone">
+          <div class="hd2">执行出售（已选 <span id="selsummary">0</span> 件 · 不可逆，请核对预览）</div>
+          <div class="row">
+            <button class="act sell" id="sell" disabled>▶ 一键出售选中</button>
+            <button class="act stop" id="stop" disabled>■ 停止</button>
+          </div>
         </div>
         <div class="log" id="log">就绪。请先确认上方登录态为「已登录」。</div>
         <div class="warn">风控提示（参考 Steam Economy Enhancer）：底价请求全局节流 800ms、并发 2，
@@ -185,18 +241,71 @@
   const $ = (id) => shadow.getElementById(id);
   const logEl = $('log');
   let items = [];
+  let selected = new Set();          // 被选中的物品索引（一键出售只处理这些）
   let selling = false;
   let busy = false;
   let statusOk = false;
-  $('ver').textContent = 'v' + ((window.SteamSeller && window.SteamSeller.meta.version) || '1.2.0');
+  $('ver').textContent = 'v' + ((window.SteamSeller && window.SteamSeller.meta.version) || '1.3.0');
 
   function log(msg) {
     logEl.textContent += '\n' + String(msg);
     logEl.scrollTop = logEl.scrollHeight;
   }
   function clearLog() { logEl.textContent = ''; }
+
+  // 当前选中的物品数组
+  function selectedItems() { return items.filter((_, i) => selected.has(i)); }
+
+  // 同步两处选中计数显示
+  function updateSelCount() {
+    $('selcount').textContent = String(selected.size);
+    if ($('selsummary')) $('selsummary').textContent = String(selected.size);
+  }
+
+  // 渲染物品卡片网格（借鉴 CS2 库存 App：磨损条 + 图标 + 磨损标签 + 名称 + 橙色价格）
+  function renderGrid() {
+    const area = $('pickarea');
+    const grid = $('grid');
+    if (!items.length) { area.classList.add('hidden'); return; }
+    area.classList.remove('hidden');
+    const cur = (window.SteamSeller && window.SteamSeller.meta || {}).currency_code || 18;
+    grid.innerHTML = items.map((it, i) => {
+      const sel = selected.has(i);
+      const noPrice = !it.lowest;
+      const img = it.icon_url
+        ? `<img src="${esc(it.icon_url)}" alt="" loading="lazy">`
+        : `<span class="ph">▦</span>`;
+      const wear = it.wear ? `<span class="wear">${esc(it.wear)}</span>` : '';
+      const price = noPrice ? '<span style="color:#8f98a0;font-size:10px">无市场价</span>'
+                            : esc(fmt(it.lowest, cur));
+      return `<div class="card${sel ? ' sel' : ''}${noPrice ? ' disabled' : ''}" data-i="${i}" role="checkbox" aria-checked="${sel}">
+        <div class="wearbar"></div>
+        <span class="aid">${esc(String(it.assetid).slice(0, 16))}</span>
+        <span class="chk">✓</span>
+        <div class="img">${img}</div>
+        ${wear}
+        <div class="nm" title="${esc(it.name)}">${esc(it.name)}</div>
+        <div class="pr">${price}</div>
+      </div>`;
+    }).join('');
+    updateSelCount();
+    grid.querySelectorAll('.card').forEach((card) => {
+      card.addEventListener('click', () => {
+        const i = Number(card.getAttribute('data-i'));
+        const it = items[i];
+        if (!it || !it.lowest) { log('「' + (it ? it.name : '') + '」无市场价，无法定价出售'); return; }
+        if (selected.has(i)) selected.delete(i); else selected.add(i);
+        card.classList.toggle('sel', selected.has(i));
+        card.setAttribute('aria-checked', selected.has(i) ? 'true' : 'false');
+        updateSelCount();
+        refreshSell();
+      });
+    });
+  }
+
   function refreshSell() {
-    $('sell').disabled = !(statusOk && items.length > 0 && !busy && !selling);
+    const chosen = selectedItems().filter((i) => i.lowest).length;
+    $('sell').disabled = !(statusOk && chosen > 0 && !busy && !selling);
     $('stop').disabled = !(busy || selling);
     $('inv').disabled = busy || selling;
     $('price').disabled = busy || selling;
@@ -206,6 +315,14 @@
   $('fab').addEventListener('click', () => $('panel').classList.toggle('open'));
   $('x').addEventListener('click', () => $('panel').classList.remove('open'));
   $('game').addEventListener('change', () => $('customrow').classList.toggle('hidden', $('game').value !== 'custom'));
+  // 全选 / 清空（只针对有底价的物品）
+  $('selall').addEventListener('click', () => {
+    items.forEach((it, i) => { if (it.lowest) selected.add(i); });
+    renderGrid(); refreshSell();
+  });
+  $('selnone').addEventListener('click', () => {
+    selected.clear(); renderGrid(); refreshSell();
+  });
   $('mode').addEventListener('change', () => {
     const fixed = $('mode').value === 'fixed';
     $('fixedrow').classList.toggle('hidden', !fixed);
@@ -256,6 +373,7 @@
     busy = true; refreshSell();
     window.SteamSeller.reset();
     items = [];
+    selected.clear();
     log(`抓取库存 ${appid}/${ctx}…（自动翻页）`);
     try {
       items = await window.SteamSeller.loadInventory(appid, ctx, (n) => {
@@ -263,7 +381,7 @@
       });
       log(`抓到 ${items.length} 件可售物品`);
     } catch (e) { log('库存失败：' + e); }
-    busy = false; refreshSell();
+    busy = false; renderGrid(); refreshSell();
   });
 
   // 抓底价
@@ -280,8 +398,11 @@
       });
       const priced = items.filter((i) => i.lowest).length;
       log(`底价完成：${priced}/${items.length} 件有市场价`);
+      // 抓完底价默认全选所有有价物品（用户可在卡片网格里点选/取消）
+      selected.clear();
+      items.forEach((it, i) => { if (it.lowest) selected.add(i); });
     } catch (e) { log('底价失败：' + e); }
-    busy = false; refreshSell();
+    busy = false; renderGrid(); refreshSell();
   });
 
   function opts() {
@@ -298,7 +419,9 @@
   $('preview').addEventListener('click', () => {
     if (!apiReady()) return;
     if (!items.length) { log('请先抓库存和底价'); return; }
-    const plans = window.SteamSeller.plan(items, opts());
+    const chosen = selectedItems().filter((i) => i.lowest);
+    if (!chosen.length) { log('请先在卡片网格里选中至少一件有市场价的物品'); return; }
+    const plans = window.SteamSeller.plan(chosen, opts());
     const cur = (window.SteamSeller.meta || {}).currency_code || 18;
     const ok = plans.filter((p) => p.ok);
     const bad = plans.filter((p) => !p.ok);
@@ -316,18 +439,33 @@
   $('sell').addEventListener('click', async () => {
     if (!apiReady() || selling || !statusOk) return;
     if (!items.length) { log('请先抓库存和底价'); return; }
-    if (!confirm('即将真实上架 ' + items.length + ' 件物品，不可逆。确认继续？')) return;
+    const chosen = selectedItems().filter((i) => i.lowest);
+    if (!chosen.length) { log('请先在卡片网格里选中至少一件有市场价的物品'); return; }
+    if (!confirm('即将真实上架选中的 ' + chosen.length + ' 件物品，不可逆。确认继续？')) return;
     window.SteamSeller.reset();
     selling = true; refreshSell();
     clearLog();
-    log('开始批量出售…');
+    log(`开始批量出售 ${chosen.length} 件…`);
     try {
       const o = opts();
       o.onProgress = (d, t, rec) => log(`${d}/${t} ${rec.name || ''} ` +
         (rec.ok ? '✅成功' : '❌ ' + (rec.error || '')));
-      const rep = await window.SteamSeller.sell(items, o);
+      const rep = await window.SteamSeller.sell(chosen, o);
       log(`完成：成功 ${rep.success} / 失败 ${rep.failed} / 跳过 ${rep.skipped}` +
         (rep.aborted ? '（已中止）' : ''));
+      // 出售成功的物品从列表移除，避免重复上架；失败/跳过的保留选中状态
+      const okIds = new Set(rep.results.filter((r) => r.ok).map((r) => String(r.assetid)));
+      if (okIds.size) {
+        const nextItems = items.filter((it) => !okIds.has(String(it.assetid)));
+        const nextSelected = new Set();
+        nextItems.forEach((it, i) => {
+          const oldIdx = items.indexOf(it);
+          if (selected.has(oldIdx)) nextSelected.add(i);
+        });
+        items = nextItems;
+        selected = nextSelected;
+        renderGrid();
+      }
     } catch (e) { log('出售异常：' + e); }
     selling = false; refreshSell();
   });
