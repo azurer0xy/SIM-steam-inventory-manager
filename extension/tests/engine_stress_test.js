@@ -283,6 +283,34 @@ async function run() {
     assert(calls2 === 1 && item2.lowest === 222, '旧版无时间戳缓存应重抓最新价');
   });
 
+  await test('缓存 TTL 分层：无市场价条目 30min 内不重抓，有价条目 5min 即过期（v1.0.3）', async () => {
+    const now = Date.now();
+    // 6 分钟前的「明确无价」缓存（ttl=30min）：仍在有效期内 → 零请求
+    let nmCalls = 0;
+    const envNM = makeEnv({
+      sessionData: { '__sbs_price_cache__': JSON.stringify({
+        '730|NOMARKET': { value: null, ts: now - 6 * 60 * 1000, ttl: 30 * 60 * 1000 },
+      }) },
+      orderbookHandler: () => { nmCalls++; return { success: true, data: { amtMinSellOrder: '999' } }; },
+    });
+    const itNM = { appid: '730', contextid: '2', name: 'NOMARKET', lowest: null };
+    await envNM.api.fetchPrices([itNM], 1);
+    assert(nmCalls === 0, '无市场价缓存 30min 内不应重抓, 实际 ' + nmCalls + ' 次');
+    assert(itNM.no_market === true, '应命中无市场价结论');
+
+    // 6 分钟前的「有价」缓存（ttl=5min）：已过期 → 重抓（新鲜价语义不变）
+    let vCalls = 0;
+    const envV = makeEnv({
+      sessionData: { '__sbs_price_cache__': JSON.stringify({
+        '730|PRICED': { value: { lowest: 100, buy_price: 0 }, ts: now - 6 * 60 * 1000, ttl: 5 * 60 * 1000 },
+      }) },
+      orderbookHandler: () => { vCalls++; return { success: true, data: { amtMinSellOrder: '777' } }; },
+    });
+    const itV = { appid: '730', contextid: '2', name: 'PRICED', lowest: null };
+    await envV.api.fetchPrices([itV], 1);
+    assert(vCalls === 1 && itV.lowest === 777, '有价缓存 5min 过期应重抓最新价');
+  });
+
   await test('orderbook 失败回退 priceoverview', async () => {
     const env = makeEnv({
       orderbookHandler: () => ({ success: false }),
@@ -888,6 +916,36 @@ async function run() {
     assert(/\/96fx96f$/.test(it.icon_thumb), '缩略图应为 96px, 实际 ' + it.icon_thumb);
     assert(it.icon_url.indexOf('360fx360f') === -1 || it.icon_thumb !== it.icon_url,
       '大图应被替换为缩略图');
+  });
+
+  await test('分级节流：orderbook 主路径 ~250ms、priceoverview 回退保持 >=560ms（v1.0.2 提速）', async () => {
+    // 主路径 orderbook 限流宽松，间隔放宽到 250ms 提速；回退端点限流严格，
+    // 仍须 >=560ms 防扎堆。两端点各自独立占位，互不干扰。
+    const obStamps = [];
+    const env = makeEnv({
+      orderbookHandler: () => {
+        obStamps.push(Date.now());
+        return { success: true, data: { amtMinSellOrder: '1234' } };
+      },
+    });
+    await env.api.fetchPrices(mkItems(6), 3);
+    assert(obStamps.length === 6, '应发出 6 次 orderbook 请求, 实际 ' + obStamps.length);
+    const obGaps = obStamps.slice(1).map((t, i) => t - obStamps[i]);
+    const obMin = Math.min.apply(null, obGaps);
+    assert(obMin >= 200 && obMin < 560,
+      'orderbook 间隔应在 ~250ms 档(提速), 实际最小 ' + obMin + 'ms: ' + JSON.stringify(obGaps));
+
+    // 回退路径：orderbook 全部软失败 → priceoverview，间隔仍须 >=560ms
+    const pvStamps = [];
+    const env2 = makeEnv({
+      orderbookHandler: () => ({ success: false }),
+      priceHandler: () => { pvStamps.push(Date.now()); return { success: true, lowest_price: '$10.00' }; },
+    });
+    await env2.api.fetchPrices(mkItems(6), 3);
+    const pvGaps = pvStamps.slice(1).map((t, i) => t - pvStamps[i]);
+    const pvMin = Math.min.apply(null, pvGaps);
+    assert(pvMin >= 560,
+      'priceoverview 回退间隔仍须 >=560ms 防风控, 实际最小 ' + pvMin + 'ms: ' + JSON.stringify(pvGaps));
   });
 
   /* ---------------------------------------------------------------- */

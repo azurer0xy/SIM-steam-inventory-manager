@@ -187,18 +187,28 @@
   // 风控参数参考 Nuklon/Steam-Economy-Enhancer：
   //   全局错误计数连续 5 次 4xx/429 即熔断（SEE request.errors），
   //   市场请求之间留节流间隔（SEE complete 里的 delay=1000ms）。
-  let errorStreak = 0, circuitOpen = false, lastPriceAt = 0;
-  // 常规节流间隔 600ms：配合同名去重与缓存直读后，实际请求量已大幅下降，
-  // 再叠加 429 自适应退避（见 fetchPrices），比固定 800ms 平均更快且不易撞限流。
-  const PRICE_GAP_MS = 600;
+  let errorStreak = 0, circuitOpen = false;
+  // 分端点节流（v1.0.2 提速）：Steam 两个市场端点的限流强度不同——
+  //   /market/orderbook  主路径，返回整数最小单位，限流宽松（SEE 同款），间隔 250ms；
+  //   /market/priceoverview 回退路径，本地化字符串、限流严格，保留 600ms。
+  // 旧实现用单一 600ms 全局节流器串行化所有请求，即使主路径是极快的 orderbook、
+  // 即使并发 3，也被压成固定 600ms/请求（诊断：60 件=36.6s）。分端点后主路径
+  // 提速约 2.4×，同时回退路径维持原节流强度与风控保护。
+  // 429 自适应退避（penalty，见 fetchPrices）在两者之上统一叠加。
+  const PRICE_GAP_MS = { orderbook: 250, priceoverview: 600 };
+  // 每端点独立的"下次可执行时间"，保证同一端点相邻请求间隔稳定、不扎堆。
+  const lastFetchAt = { orderbook: 0, priceoverview: 0 };
   // 404/405 表示物品没有市场价（正常业务结果），不能计入风控熔断，
   // 否则库存里几个冷门物品就熔断，后面全部抓不到价——正是「底价很没用」的主因。
   const CIRCUIT_STATUSES = [400, 401, 403, 429];
   // 同一 appid+market_hash_name 的价格短期内只抓一次（堆叠物品共享）。
-  // 市场价格是实时浮动的：缓存条目一律带时间戳，超过 PRICE_TTL_MS 即视为过期，
-  // 下一次抓底价会重新请求 —— 宁要新鲜价，不要过期价（用户明确要求）。
-  const PRICE_TTL_MS = 5 * 60 * 1000; // 5 分钟
-  const priceMemo = new Map();        // key -> { value: {lowest,...}|null, ts }
+  // 缓存 TTL 分层（v1.0.3 策略优化）：
+  //   - 有市场价的物品：5 分钟，价格实时浮动，过期即重抓 —— 宁要新鲜价（用户明确要求）；
+  //   - 明确无市场价的物品（value=null，如徽章/纪念品）：30 分钟。这类物品几乎不会
+  //     突然出现挂单，5 分钟重抓纯属浪费请求配额与节流时间，延长可显著减少无效抓取。
+  const PRICE_TTL_MS = 5 * 60 * 1000;      // 5 分钟（有价）
+  const NO_MARKET_TTL_MS = 30 * 60 * 1000; // 30 分钟（明确无市场价）
+  const priceMemo = new Map();        // key -> { value: {lowest,...}|null, ts, ttl }
   // 参考 SEE 的滚动 session 缓存：价格写入 sessionStorage，刷新页面后仍命中，
   // 避免反复抓同一批物品。异常（隐私模式/配额）时静默降级为纯内存缓存。
   const PRICE_CACHE_KEY = '__sbs_price_cache__';
@@ -218,8 +228,9 @@
       const now = Date.now();
       priceMemo.forEach((v, k) => {
         // 只持久化未过期条目（含 value:null 的「明确无市场数据」）；
-        // 过期条目就地清除，避免缓存文件无限膨胀。
-        if (v && v.ts && (now - v.ts) <= PRICE_TTL_MS) obj[k] = v;
+        // 过期条目就地清除，避免缓存文件无限膨胀。按条目 ttl 判定（分层 TTL）。
+        const ttl = (v && v.ttl) || PRICE_TTL_MS;
+        if (v && v.ts && (now - v.ts) <= ttl) obj[k] = v;
         else priceMemo.delete(k);
       });
       sessionStorage.setItem(PRICE_CACHE_KEY, JSON.stringify(obj));
@@ -233,7 +244,9 @@
     const v = priceMemo.get(key);
     if (v === undefined) return { found: false, value: null };
     if (v && typeof v === 'object' && typeof v.ts === 'number') {
-      if (Date.now() - v.ts > PRICE_TTL_MS) {
+      // 按条目 ttl 判定；旧条目无 ttl 字段时回退到 5 分钟（向后兼容）。
+      const ttl = v.ttl || PRICE_TTL_MS;
+      if (Date.now() - v.ts > ttl) {
         priceMemo.delete(key);
         return { found: false, value: null };
       }
@@ -243,7 +256,12 @@
     return { found: false, value: null };
   }
   function writeMemo(key, value) {
-    priceMemo.set(key, { value: value || null, ts: Date.now() });
+    // 有价 → 5min 新鲜价；明确无价 → 30min（减少冷门物品重复抓取）。
+    priceMemo.set(key, {
+      value: value || null,
+      ts: Date.now(),
+      ttl: value ? PRICE_TTL_MS : NO_MARKET_TTL_MS,
+    });
   }
   loadPriceCache();
 
@@ -306,7 +324,7 @@
 
   const api = {
     meta: {
-      version: '1.0.1',
+      version: '1.0.3',
       currency_code: currencyCode,
       currency_name: currencyName,
       price_unit: priceUnit,
@@ -334,7 +352,8 @@
 
     /** 清理中止/熔断状态；面板开始新一轮操作时调用 */
     reset() {
-      abortRequested = false; circuitOpen = false; errorStreak = 0; lastPriceAt = 0;
+      abortRequested = false; circuitOpen = false; errorStreak = 0;
+      lastFetchAt.orderbook = 0; lastFetchAt.priceoverview = 0;
       // 清掉本轮可变状态，但恢复 SEE 风格 session 缓存：
       // 面板每次「抓库存」都会 reset，若直接清空 memo，刷新页面后的缓存就永远命中不到。
       priceMemo.clear();
@@ -446,6 +465,9 @@
       // 每轮抓价都是用户主动发起的新一轮：重置风控计数与熔断，否则上一轮
       // 熔断后本函数的 worker 循环会立即退出，表现为「点了没反应/全无市场价」。
       errorStreak = 0; circuitOpen = false; abortRequested = false;
+      // 新一轮重置各端点节流锚点（时间戳机制下即便不重置也会自然过期；
+      // 显式归零让"用户重新点抓底价"总是从即时首发开始）。续抓轮在同一调用内不重置。
+      lastFetchAt.orderbook = 0; lastFetchAt.priceoverview = 0;
       // 运行统计供面板如实播报：最终按组状态汇总（跨续抓轮去重，不重复计数）
       const run = { total, done: 0, priced: 0, no_market: 0, failed: 0,
                     circuit_open: false, aborted: false, rounds: 0 };
@@ -487,6 +509,21 @@
 
       // 自适应节流：429 后加大间隔（上限 5s），成功请求逐步回落 200ms
       let penalty = 0;
+      // 缓存脏标记：一个 lookup 写入价格后只标记，批量在每轮结束时落盘。
+      // 旧实现每件物品都 savePriceCache()（全量 JSON.stringify + sessionStorage 写入），
+      // N 件物品就是 N 次全量序列化 = O(n²)，大库存时主线程明显卡顿（诊断：400 件=400 次）。
+      let cacheDirty = false;
+
+      // 按端点原子占位节流：同步推进该端点的"下次可执行时间"，
+      // 多 worker 各自拿到递增时间点，醒来后不扎堆。间隔按端点取值，
+      // 并叠加当前 penalty（429 自适应退避）。返回可 await 的等待。
+      function throttleSlot(endpoint) {
+        const now = Date.now();
+        const execAt = Math.max(now, lastFetchAt[endpoint]);
+        lastFetchAt[endpoint] = execAt + PRICE_GAP_MS[endpoint] + penalty;
+        const wait = execAt - now;
+        return wait > 0 ? sleepInterruptible(wait) : Promise.resolve();
+      }
 
       // 取单个物品价格：优先 orderbook，回退 priceoverview。
       // 返回 { value: {lowest,buy}|null, definitive: bool }：
@@ -500,6 +537,8 @@
         try {
           // 与 SEE getCurrentOrderBook 完全一致：qp = JSON.stringify([item.appid, market_name])
           // 内部 item.appid 统一存字符串，这里转回数字（SEE 直接用库存 JSON 的数字 appid）
+          await throttleSlot('orderbook');
+          if (abortRequested || circuitOpen) return { value: null, definitive: false };
           const appidForQp = Number(item.appid);
           const qp = JSON.stringify([isNaN(appidForQp) ? item.appid : appidForQp, item.name]);
           const d = await jsonFetch('/market/orderbook/?q=Load&qp=' + encodeURIComponent(qp));
@@ -528,6 +567,8 @@
         // 但只要 priceoverview 本身失败（429/4xx/网络错误），就不能下「无市场价」结论。
         if (!result) {
           try {
+            await throttleSlot('priceoverview');
+            if (abortRequested || circuitOpen) return { value: null, definitive: false };
             const url = `/market/priceoverview/?appid=${item.appid}&currency=${currencyCode}&market_hash_name=${encodeURIComponent(item.name)}`;
             const d = await jsonFetch(url);
             if (d && d.__httpStatus === 429) throttled = true;
@@ -561,14 +602,8 @@
         let idx = 0;
         async function worker() {
           while (idx < list.length && !abortRequested && !circuitOpen) {
-            // 原子占位：同步推进「下次可发起时间」，避免多 worker 扎堆撞限流。
-            const now = Date.now();
-            const execAt = Math.max(now, lastPriceAt);
-            lastPriceAt = execAt + PRICE_GAP_MS + penalty;
-            const wait = execAt - now;
-            if (wait > 0) await sleepInterruptible(wait);
-            // 睡眠期间其他 worker 可能取走剩余物品，醒来后必须重新检查边界
-            if (abortRequested || circuitOpen || idx >= list.length) break;
+            // 节流已下沉到 lookup() 内按端点分别占位（见 throttleSlot）。
+            // 缓存命中的组在下方命中后直接跳过 lookup，不再占用任何节流槽。
             const g = list[idx++];
             // 双保险：其他 worker 可能已抓到同名组；readMemo 带 TTL 判定
             const hit = readMemo(g.key);
@@ -582,11 +617,13 @@
               definitive = r.definitive;
               if (value) {
                 writeMemo(g.key, value);          // 真实价格入缓存（带时间戳）
+                cacheDirty = true;
               } else if (definitive && !abortRequested && !circuitOpen) {
                 writeMemo(g.key, null);           // 市场明确无数据才缓存 null
+                cacheDirty = true;
               }
-              // 请求失败（限流/网络错误）绝不缓存：下一轮续抓自动重试这些物品
-              savePriceCache();
+              // 请求失败（限流/网络错误）绝不缓存：下一轮续抓自动重试这些物品。
+              // 落盘改为脏标记 + 每轮结束批量写入（见 runRound 末尾），不再逐件全量序列化。
             }
             if (value) {
               applyGroup(g, value);
@@ -603,12 +640,18 @@
           }
         }
         await Promise.all(Array.from({ length: Math.min(concurrent, list.length) }, worker));
+        // 每轮结束统一落盘一次：无论本轮抓了 1 件还是 200 件都只序列化一次，
+        // 把缓存写入从 O(n²) 降到 O(轮数)。中止时也保存已抓到的价格供下次续抓命中。
+        if (cacheDirty) { savePriceCache(); cacheDirty = false; }
       }
 
-      // 主循环：首轮 + 自动续抓轮。失败/熔断后冷却（默认 15s→25s→40s→60s）
-      // 再续抓剩余未取到的物品；点「停止」立即退出，不再续抓。
+      // 主循环：首轮 + 自动续抓轮。失败/熔断后冷却再续抓剩余未取到的物品；
+      // 点「停止」立即退出，不再续抓。
+      // 冷却序列从 15/25/40/60s（累计 140s）收紧为 8/12/16/24s（累计 60s）：
+      // 仍在 429 退避与熔断自保的保护下给 Steam 恢复窗口，但用户等到补齐的
+      // 最坏时间缩短一半以上。限流本身由 penalty（最高 5s）+ 逐端点间隔兜底。
       const resumeDelays = (Array.isArray(opts.resumeDelays) && opts.resumeDelays.length)
-        ? opts.resumeDelays.map(Number) : [15000, 25000, 40000, 60000];
+        ? opts.resumeDelays.map(Number) : [8000, 12000, 16000, 24000];
       let pending = todo;
       while (pending.length && !abortRequested) {
         if (run.rounds >= 1) {

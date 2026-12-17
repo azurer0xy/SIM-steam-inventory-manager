@@ -41,13 +41,19 @@
   // 首屏图片明显更快出现（幂等：重复注入只加一次）。
   (function preconnectCdn() {
     try {
-      if (!document.querySelector('link[data-sbs-preconnect]')) {
+      // 主用 cloudflare，回退用 akamai —— 两者都预热，回退切换时不再额外付 DNS/TLS 握手。
+      const hosts = [
+        'https://community.cloudflare.steamstatic.com',
+        'https://community.akamai.steamstatic.com',
+      ];
+      hosts.forEach((href, i) => {
+        if (document.querySelector('link[data-sbs-preconnect="' + i + '"]')) return;
         const l = document.createElement('link');
         l.rel = 'preconnect';
-        l.href = 'https://community.cloudflare.steamstatic.com';
-        l.setAttribute('data-sbs-preconnect', '1');
+        l.href = href;
+        l.setAttribute('data-sbs-preconnect', String(i));
         (document.head || document.documentElement).appendChild(l);
-      }
+      });
     } catch (e) { /* 忽略 */ }
   })();
   const host = document.createElement('div');
@@ -449,7 +455,23 @@
           if (im.dataset.src) {
             im.src = im.dataset.src;
             delete im.dataset.src;
+            // 图片抓取策略：主 CDN 失败时切备用 CDN 重试一次，再失败才用占位符。
+            // Steam 图标在 cloudflare / akamai 两套 host 上都有镜像，单点 404/超时
+            // 不至于让卡片变破图，提升大库存下的图片加载成功率。
             im.addEventListener('error', () => {
+              const orig = im.getAttribute('src') || '';
+              const m = /^(https?:)\/\/community\.cloudflare\.steamstatic\.com\/(.*)$/.exec(orig);
+              if (m && !im.dataset.cdnRetry) {
+                im.dataset.src = 'https://community.akamai.steamstatic.com/' + m[2];
+                im.dataset.cdnRetry = '1';
+                im.addEventListener('error', () => {
+                  const ph = document.createElement('span');
+                  ph.className = 'ph';
+                  ph.textContent = '▦';
+                  im.replaceWith(ph);
+                }, { once: true });
+                return;
+              }
               const ph = document.createElement('span');
               ph.className = 'ph';
               ph.textContent = '▦';
