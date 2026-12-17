@@ -35,6 +35,19 @@
   }
 
   // ---- 创建宿主与 Shadow DOM ----
+  // CDN 预热：在首次显示物品卡片前就完成到 Steam 图片 CDN 的 DNS + TLS 握手，
+  // 首屏图片明显更快出现（幂等：重复注入只加一次）。
+  (function preconnectCdn() {
+    try {
+      if (!document.querySelector('link[data-sbs-preconnect]')) {
+        const l = document.createElement('link');
+        l.rel = 'preconnect';
+        l.href = 'https://community.cloudflare.steamstatic.com';
+        l.setAttribute('data-sbs-preconnect', '1');
+        (document.head || document.documentElement).appendChild(l);
+      }
+    } catch (e) { /* 忽略 */ }
+  })();
   const host = document.createElement('div');
   host.id = '__sbs_host__';
   document.documentElement.appendChild(host);
@@ -250,6 +263,12 @@
           <div><label for="appid">appid</label><input id="appid" type="number" value="730" min="1"></div>
           <div><label for="ctx">contextid</label><input id="ctx" type="number" value="2" min="1"></div>
         </div>
+        <label for="catfilter">物品分类</label>
+        <select id="catfilter" title="按类型筛选展示，不影响实际出售集合">
+          <option value="all">全部物品</option>
+          <option value="case">仅武器箱（Case / 容器）</option>
+          <option value="notcase">排除武器箱</option>
+        </select>
         <label class="chk" for="hideunsellable" title="仅影响展示，不影响实际出售集合">
           <input type="checkbox" id="hideunsellable" checked>
           <span>自动隐藏不可售物品（不可市场出售 / 不可交易）</span>
@@ -296,7 +315,7 @@
         <div class="warn">定价说明：默认「跟随市场最低价」（压价 0），挂牌价 = 当前在售最低价；
           压价 1 则低 1 个最小单位、排最前最快成交。<br>
           安全提示：出售逐件串行上架、每件间隔 1.2–1.8 秒，不并发；
-          底价请求节流 800ms、并发 2，连续 5 次 4xx/429 自动熔断。<br>
+          底价请求同名去重、节流 600ms（429 自适应退避）、并发 3，连续 5 次 4xx/429 自动熔断。<br>
           隐藏开关只影响展示；无论开关如何，出售只提交「可售且有底价」的物品。</div>
       </div>
     </div>
@@ -313,7 +332,7 @@
   let selling = false;
   let busy = false;
   let statusOk = false;
-  $('ver').textContent = 'v' + ((window.SteamSeller && window.SteamSeller.meta.version) || '1.8.3');
+  $('ver').textContent = 'v' + ((window.SteamSeller && window.SteamSeller.meta.version) || '1.0.0');
 
   function log(msg) {
     logEl.textContent += '\n' + String(msg);
@@ -343,9 +362,13 @@
   // 隐藏开关只管「看」，不管「卖」：不可售物品即使被显示也绝不进入出售集合。
   function sellableItems() { return items.filter((i) => i.sellable !== false && i.lowest); }
 
-  // 面板展示用物品：两个独立开关分别控制「不可售」「无底价」的隐藏。
+  // 面板展示用物品：分类筛选 + 两个独立开关分别控制「不可售」「无底价」的隐藏。
+  // 老数据可能没有 category 字段，按 other 处理。
   function shownItems() {
     let out = items;
+    const cat = $('catfilter') ? $('catfilter').value : 'all';
+    if (cat === 'case') out = out.filter((i) => i.category === 'case');
+    else if (cat === 'notcase') out = out.filter((i) => (i.category || 'other') !== 'case');
     if ($('hideunsellable') && $('hideunsellable').checked) {
       out = out.filter((i) => i.sellable !== false);
     }
@@ -355,8 +378,9 @@
     return out;
   }
 
-  // 图片懒加载：只在卡片滚入可视区域（含 120px 预取）时才设置真实 src。
+  // 图片懒加载：只在卡片滚入可视区域（含 200px 预取）时才设置真实 src。
   // 大库存场景下避免一次性发起几十个 CDN 图片请求造成卡顿。
+  // 加载失败的图替换为占位符，不留破图。
   let imgObserver = null;
   function observeImages() {
     const gridEl = $('grid');
@@ -370,10 +394,19 @@
         entries.forEach((en) => {
           if (!en.isIntersecting) return;
           const im = en.target;
-          if (im.dataset.src) { im.src = im.dataset.src; delete im.dataset.src; }
+          if (im.dataset.src) {
+            im.src = im.dataset.src;
+            delete im.dataset.src;
+            im.addEventListener('error', () => {
+              const ph = document.createElement('span');
+              ph.className = 'ph';
+              ph.textContent = '▦';
+              im.replaceWith(ph);
+            }, { once: true });
+          }
           imgObserver.unobserve(im);
         });
-      }, { root: gridEl, rootMargin: '120px 0px' });
+      }, { root: gridEl, rootMargin: '200px 0px' });
     }
     lazy.forEach((im) => imgObserver.observe(im));
   }
@@ -446,6 +479,11 @@
   $('fab').addEventListener('click', () => $('panel').classList.toggle('open'));
   $('x').addEventListener('click', () => $('panel').classList.remove('open'));
   $('game').addEventListener('change', () => $('customrow').classList.toggle('hidden', $('game').value !== 'custom'));
+  $('catfilter').addEventListener('change', () => {
+    renderGrid();
+    const v = $('catfilter').value;
+    log(v === 'case' ? '分类筛选：仅显示武器箱' : v === 'notcase' ? '分类筛选：已排除武器箱' : '分类筛选：全部物品');
+  });
   $('hideunsellable').addEventListener('change', () => {
     renderGrid();
     log($('hideunsellable').checked ? '已开启隐藏不可售物品' : '已关闭隐藏（显示不可售物品）');
@@ -455,22 +493,99 @@
     log($('hidepriceless').checked ? '已开启隐藏无底价物品' : '已关闭隐藏（显示无底价物品）');
   });
 
-  // 登录入口：未登录/会话失效跳 Steam 登录页（登录后带回库存 URL）；
-  // 已登录直接跳所选游戏的库存页。面板运行在 steamcommunity.com，用同源相对路径跳转。
+  // ---- 登录流程（v1.0.0 优化：浏览器已登录时免二次点击）----
+  // 本页 window.g_steamID 缺失 ≠ 浏览器没登录（可能只是本页全局变量没渲染全）。
+  // 用同源 /profiles/me/?xml=true 探测：已登录 302 到本人资料页返回 XML（含
+  // steamID64），未登录 302 到 /login/ 返回 HTML。按 content-type 区分即可，
+  // 开销极小；在其他标签登录后本页也能感知。
+  let browserLoggedIn = false;
+  let loginWatchTimer = null;
+  function stopLoginWatch() {
+    if (loginWatchTimer) { clearInterval(loginWatchTimer); loginWatchTimer = null; }
+  }
+  async function probeLogin() {
+    try {
+      const r = await fetch('https://steamcommunity.com/profiles/me/?xml=true', { credentials: 'same-origin' });
+      const ct = ((r.headers && r.headers.get && r.headers.get('content-type')) || '').toLowerCase();
+      if (ct.indexOf('xml') !== -1) return true;
+      if (ct.indexOf('html') !== -1) return false;
+      const txt = await r.text();
+      return /<steamID64>/i.test(txt);
+    } catch (e) { return false; }
+  }
+
+  function invUrlFor(appid, ctx) {
+    return 'https://steamcommunity.com/my/inventory/#' + appid + '_' + ctx;
+  }
+  // 尽量新标签打开。注意 window.open 带 'noopener' 时按规范恒返回 null，
+  // 不能用返回值判断成败 —— 只有抛异常才回退当前标签导航。
+  function openUrl(url) {
+    try { window.open(url, '_blank', 'noopener'); return true; } catch (e) { /* 拦截 */ }
+    try { location.assign(url); return true; } catch (e) { /* 忽略 */ }
+    return false;
+  }
+  // 非用户手势（定时器里）的 window.open 可能被弹窗拦截且不抛异常，
+  // 这里不带 noopener 以便用返回值区分成败，成功后立刻断开 opener。
+  function openUrlDetect(url) {
+    try {
+      const w = window.open(url, '_blank');
+      if (w) { try { w.opener = null; } catch (e) { /* 忽略 */ } return true; }
+      return false;
+    } catch (e) { return false; }
+  }
+
+  // 登录后轮询探测：一旦发现会话就绪，自动打开库存页 —— 免去用户回来再点一次
+  function startLoginWatch(appid, ctx) {
+    stopLoginWatch();
+    const started = Date.now();
+    loginWatchTimer = setInterval(async () => {
+      if (Date.now() - started > 180000) {
+        stopLoginWatch();
+        log('等待登录超时（3 分钟）。登录完成后点「打开库存页」按钮即可。');
+        return;
+      }
+      if (await probeLogin()) {
+        stopLoginWatch();
+        browserLoggedIn = true;
+        log('检测到 Steam 会话已就绪，自动打开库存页…');
+        if (!openUrlDetect(invUrlFor(appid, ctx))) {
+          log('浏览器拦截了自动开标签：点上方按钮即可打开库存页');
+          $('loginbtn').textContent = '✓ 已登录：打开库存页';
+        }
+      }
+    }, 2500);
+  }
+
   $('loginbtn').addEventListener('click', async () => {
-    // 始终用新标签打开绝对 URL —— 与用户自己打开 Steam 的路径完全一致。
+    // 始终优先新标签打开绝对 URL —— 与用户自己打开 Steam 的路径完全一致。
     // 之前在当前标签用 location.assign 整页导航，会让沉重的 Steam 应用在同一
     // 页面上下文里重新初始化（登录页/库存页本身很重），表现就是「很卡」。
     const [appid, ctx] = gamePair();
-    const invUrl = 'https://steamcommunity.com/my/inventory/#' + appid + '_' + ctx;
+    const invUrl = invUrlFor(appid, ctx);
     let st = null;
     try { st = await window.SteamSeller.status(); } catch (e) { /* 未就绪按未登录处理 */ }
-    const ok = !!(st && st.logged_in && st.sessionid && !st.circuit_open);
-    const url = ok ? invUrl
-      : ('https://steamcommunity.com/login/home/?goto=' + encodeURIComponent(invUrl));
-    log(ok ? `新标签打开库存 ${appid}/${ctx}…` : '新标签打开 Steam 登录页（登录后自动回库存）…');
-    try { window.open(url, '_blank', 'noopener'); }
-    catch (e) { location.assign(url); }
+    // 本页全局变量齐备（含熔断恢复）→ 直接开库存
+    if (st && st.logged_in && st.sessionid && !st.circuit_open) {
+      log(`新标签打开库存 ${appid}/${ctx}…`);
+      openUrl(invUrl);
+      return;
+    }
+    stopLoginWatch();
+    log('本页登录态读取不全，正在探测浏览器登录态…');
+    $('loginbtn').textContent = '探测登录态…';
+    if (await probeLogin()) {
+      // 浏览器早已登录（此前多被误判成未登录）：一次点击直达库存，不再绕登录页
+      browserLoggedIn = true;
+      log('浏览器已有 Steam 登录态，直接打开库存页（无需再登录）');
+      $('loginbtn').textContent = '打开所选游戏的库存页';
+      openUrl(invUrl);
+      return;
+    }
+    const loginUrl = 'https://steamcommunity.com/login/home/?goto=' + encodeURIComponent(invUrl);
+    log('新标签打开 Steam 登录页（登录后自动回库存并自动开库存页，无需再点第二次）…');
+    openUrl(loginUrl);
+    $('loginbtn').textContent = '等待登录中…';
+    startLoginWatch(appid, ctx);
   });
   $('mode').addEventListener('change', () => {
     const fixed = $('mode').value === 'fixed';
@@ -487,7 +602,7 @@
 
 
   // ---- 检查更新（GitHub API；面板运行于 MAIN world，可跨域 GET，无需后端） ----
-  // "v1.8.3" / "1.8.3" -> [1,8,3]；无法解析返回 null
+  // "v1.0.0" / "1.0.0" -> [1,0,0]；无法解析返回 null
   function parseVer(v) {
     const m = String(v == null ? '' : v).match(/v?(\d+)\.(\d+)\.(\d+)/);
     return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
@@ -510,7 +625,7 @@
 
   async function checkUpdate() {
     const bar = $('updatebar');
-    const cur = parseVer((window.SteamSeller && window.SteamSeller.meta.version) || '1.8.3') || [0, 0, 0];
+    const cur = parseVer((window.SteamSeller && window.SteamSeller.meta.version) || '1.0.0') || [0, 0, 0];
     const ts = Date.now();
     // 先试 releases/latest（有 html_url 更好），失败回退 tags（仓库可能未发 release）
     let data;
@@ -577,6 +692,8 @@
         const nm = acct.name || 'Steam 玩家';
         const initial = esc(String(nm).charAt(0).toUpperCase() || 'S');
         const avatar = acct.avatar;
+        // 钱包余额（engine.status().balance，最小单位）。null=读不到，不显示。
+        const balText = d.balance != null ? ` · 余额 ${esc(fmt(d.balance, m.currency_code))}` : '';
         st.innerHTML =
           `<div class="acct">` +
             (avatar
@@ -584,7 +701,7 @@
                 `<span class="ava-fb" id="avafb">${initial}</span>`
               : `<span class="ava-fb" style="display:flex">${initial}</span>`) +
             `<div class="who"><div class="nm" title="${esc(nm)}">${esc(nm)}</div>` +
-              `<div class="sub">已登录 · ${esc(d.currency || m.currency_name)}</div></div>` +
+              `<div class="sub">已登录 · ${esc(d.currency || m.currency_name)}${balText}</div></div>` +
           `</div>` +
           `steamid ${esc(d.steamid)} · 会话正常<br>` +
           `手续费 ${(m.fee_percent * 100).toFixed(0)}% + 发行商 ${(m.publisher_fee * 100).toFixed(0)}% · ` +
@@ -603,9 +720,20 @@
         st.textContent = d.circuit_open ? '已熔断：连续错误过多，请刷新页面后重试'
           : (!d.logged_in ? '未登录：请先在当前页面登录 Steam'
             : '缺少 sessionid：刷新 Steam 页面后重试（禁止空 sessionid 提交）');
+        // 本页状态不全时探测一次浏览器登录态：浏览器早已登录就直接引导开库存，
+        // 不再让用户去走一遍登录页
+        probeLogin().then((ok) => {
+          if (!ok || selling || busy) return;
+          browserLoggedIn = true;
+          st.className = 'status';
+          st.innerHTML = `浏览器已有 Steam 登录态（本页全局变量缺失），<br>点下方按钮可直接打开库存页。`;
+          $('loginbtn').textContent = '打开所选游戏的库存页';
+          refreshSell();
+        });
       }
     } catch (e) { statusOk = false; st.className = 'status bad'; st.textContent = '状态读取失败：' + e; }
-    $('loginbtn').textContent = statusOk ? '打开所选游戏的库存页' : '去 Steam 登录';
+    $('loginbtn').textContent = statusOk ? '打开所选游戏的库存页'
+      : (browserLoggedIn ? '打开所选游戏的库存页' : '去 Steam 登录');
     refreshSell();
   }
 
@@ -650,12 +778,12 @@
     if (!items.length) { log('请先抓库存'); return; }
     busy = true; refreshSell();
     const targets = items.filter((i) => i.sellable !== false);
-    log(`抓取 ${targets.length} 件底价…（节流 800ms / 并发 2，可点停止中止）`);
+    log(`抓取 ${targets.length} 件底价…（同名去重 / 节流 600ms / 并发 3，可点停止中止）`);
     let last = 0;
     try {
       // 仅对可售物品请求底价；不可售物品保留在 items 中供面板按开关显示，但绝不提交。
       // fetchPrices 原地修改对象，targets 与 items 共享同一引用，无需重新赋值。
-      await window.SteamSeller.fetchPrices(targets, 2, (done, total) => {
+      await window.SteamSeller.fetchPrices(targets, 3, (done, total) => {
         const now = Date.now();
         if (done === total || now - last > 1500) { last = now; log(`底价进度 ${done}/${total}`); }
       });

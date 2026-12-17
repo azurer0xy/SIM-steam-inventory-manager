@@ -105,7 +105,7 @@ def main():
         check(host.locator("css=.card").count() == 3, "未抓底价前显示 3 件可售卡（避免误导）")
 
         host.locator("css=#price").click()
-        page.wait_for_timeout(3200)  # 3 件 * 800ms 节流
+        page.wait_for_timeout(3200)  # 3 件 * 600ms 节流
         log = host.locator("css=#log").inner_text()
         check("2/3 件有市场价" in log, "抓底价：2 件有价（含 restriction 物品）/ 1 件无价")
         check("已自动隐藏 1 件无市场价物品" in log, "抓底价后自动隐藏无市场价项")

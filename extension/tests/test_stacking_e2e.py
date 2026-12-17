@@ -55,7 +55,10 @@ def handler(route):
         SELL_REQUESTS.append(route.request.post_data or "")
         return route.fulfill(status=200, content_type="application/json", body=json.dumps({"success": True}))
     if "example.invalid" in u:
-        return route.fulfill(status=404, content_type="image/png", body=b"")
+        # 返回一张真实可加载的 SVG，验证缩略图成功渲染
+        # （v1.0.0 起加载失败的图会被替换成占位符，不再保留破图 img）
+        return route.fulfill(status=200, content_type="image/svg+xml",
+                             body='<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96"></svg>')
     return route.fulfill(status=200, content_type="text/html", body=PAGE)
 
 
@@ -98,7 +101,7 @@ def main():
         check(not host.locator("css=.card .sellone").first.is_enabled(), "无底价时单种出售按钮禁用")
 
         host.locator("css=#price").click()
-        page.wait_for_timeout(2800)  # 2 种 * 800ms 节流
+        page.wait_for_timeout(2200)  # 2 种 * 600ms 节流 + 缓冲
         check(host.locator("css=.card .sellone").first.is_enabled(), "抓底价后启用单种出售按钮")
         check("出售本种 ×2" in host.locator("css=.card .sellone").first.inner_text(), "按钮标明出售本种及数量")
 

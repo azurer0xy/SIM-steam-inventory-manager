@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Steam Batch Seller (页面内引擎)",
-  "version": "1.8.3",
+  "version": "1.0.0",
   "description": "在 steamcommunity.com 页面内运行的批量出售引擎：同源请求自带登录态，直接读取 g_sessionID/g_rgWalletInfo，无需后端桥接。",
   "minimum_chrome_version": "111",
   "icons": {

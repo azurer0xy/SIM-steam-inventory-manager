@@ -84,11 +84,45 @@
   // 回退页面全局变量 g_sessionID，避免以空 sessionid 批量提交触发风控。
   function getSessionId() { return getCookie('sessionid') || window.g_sessionID || ''; }
 
-  // Steam CDN 图标常见 360fx360f 大图；面板卡片只需 96px，直接请求缩略图，
-  // 避免几十张大图同时下载造成页面卡顿。无尺寸段的 URL 原样返回。
-  function thumbUrl(u) {
+  // Steam CDN 图标：库存接口的 icon_url 只是相对 token（如 "-9a81dlWL..."），
+  // 不带域名，直接塞进 <img src> 会 404。统一补全为完整 URL。
+  const IMG_BASE = 'https://community.cloudflare.steamstatic.com/economy/image/';
+  function fullIconUrl(u) {
     if (!u) return '';
-    return String(u).replace(/\/(\d+)fx(\d+)f(?=\/?($|\?))/, '/96fx96f');
+    const s = String(u);
+    if (/^https?:\/\//i.test(s)) return s;
+    if (/^\/\//.test(s)) return 'https:' + s;
+    return IMG_BASE + s.replace(/^\/+/, '');
+  }
+  // 面板卡片只需 96px 缩略图：已有尺寸段且 ≤128px 的原样保留（再缩无收益），
+  // 更大的替换为 96px。只有 Steam economy image 的无扩展名 token 才在末尾补
+  // /96fx96f 尺寸段 —— 外部 URL / 带文件扩展名的图片一律原样返回，避免拼出
+  // 不存在的路径（如 mock 或第三方图标 URL）导致 404。
+  function thumbUrl(u) {
+    const s = fullIconUrl(u);
+    if (!s) return '';
+    if (/\/(\d+)fx(\d+)f(?=\/?($|\?))/.test(s)) {
+      return s.replace(/\/(\d+)fx(\d+)f(?=\/?($|\?))/,
+        (m, w) => (Number(w) > 128 ? '/96fx96f' : m));
+    }
+    const last = s.split('/').pop() || '';
+    if (last.indexOf('.') !== -1 || s.indexOf('/economy/image/') === -1) return s;
+    return s + '/96fx96f';
+  }
+
+  // 物品分类：武器箱判定。优先用 tags（CS2 里武器箱/胶囊的 Type 标签 internal_name
+  // 都是 "container"），tags 缺失（mock/老接口）时回退名称特征：
+  // 中文以"武器箱"结尾，或英文以 Case 结尾（Kilowatt Case / Fracture Case…）。
+  function itemCategory(desc, name) {
+    const tags = (desc && desc.tags) || [];
+    for (let i = 0; i < tags.length; i++) {
+      const t = tags[i] || {};
+      if (String(t.category || '').toLowerCase() === 'type' &&
+          String(t.internal_name || '') === 'container') return 'case';
+    }
+    const n = String(name || '').trim();
+    if (/武器箱$/.test(n) || /case$/i.test(n)) return 'case';
+    return 'other';
   }
 
   /** 判定 Steam description 当前是否可上架市场。
@@ -154,7 +188,9 @@
   //   全局错误计数连续 5 次 4xx/429 即熔断（SEE request.errors），
   //   市场请求之间留节流间隔（SEE complete 里的 delay=1000ms）。
   let errorStreak = 0, circuitOpen = false, lastPriceAt = 0;
-  const PRICE_GAP_MS = 800;
+  // 常规节流间隔 600ms：配合同名去重与缓存直读后，实际请求量已大幅下降，
+  // 再叠加 429 自适应退避（见 fetchPrices），比固定 800ms 平均更快且不易撞限流。
+  const PRICE_GAP_MS = 600;
   // 404/405 表示物品没有市场价（正常业务结果），不能计入风控熔断，
   // 否则库存里几个冷门物品就熔断，后面全部抓不到价——正是「底价很没用」的主因。
   const CIRCUIT_STATUSES = [400, 401, 403, 429];
@@ -238,7 +274,7 @@
 
   const api = {
     meta: {
-      version: '1.8.3',
+      version: '1.0.0',
       currency_code: currencyCode,
       currency_name: currencyName,
       price_unit: priceUnit,
@@ -257,6 +293,9 @@
         circuit_open: circuitOpen,
         currency: currencyName,
         wallet: wallet,
+        // 钱包余额（最小单位，已与 currency 一致）。字段缺失返回 null 而非 0，
+        // 面板据此区分「余额 0」和「读不到余额」。
+        balance: wallet.wallet_balance != null ? Number(wallet.wallet_balance) : null,
         account: getAccount(),
       });
     },
@@ -317,6 +356,8 @@
           if (!includeUnsellable) return;
         }
         const amount = parseInt(a.amount || 1);
+        // 完整图标 URL（补 CDN 域名）+ 96px 缩略图（避免大图卡顿）
+        const rawIcon = desc.icon_url || desc.icon_url_large || '';
         items.push({
           assetid: a.assetid,
           classid: a.classid,
@@ -326,10 +367,11 @@
           name: desc.market_hash_name || desc.name || '',
           amount: amount,
           market_fee: desc.market_fee != null ? Number(desc.market_fee) : null,
-          // 物品图标：优先小图 icon_url；icon_thumb 把 CDN 尺寸段降到 96px，
-          // 避免卡片网格一次性拉取几十张 360px 大图导致卡顿。
-          icon_url: desc.icon_url || desc.icon_url_large || '',
-          icon_thumb: thumbUrl(desc.icon_url || desc.icon_url_large || ''),
+          // icon_url 已补全 CDN 域名（库存接口返回的是相对 token，直接用会 404）
+          icon_url: fullIconUrl(rawIcon),
+          icon_thumb: thumbUrl(rawIcon),
+          // 物品分类：'case' = 武器箱/容器（面板可单独筛选），'other' = 其余
+          category: itemCategory(desc, desc.market_hash_name || desc.name),
           // 磨损度「名称」（如 "略有磨损"/"崭新出厂"），从 tags 里取友好的中文/英文名
           wear: (function () {
             const tags = desc.tags || [];
@@ -354,16 +396,53 @@
     },
 
     /** 抓取市场底价（最小单位，挂牌价），附加到 item.lowest。
-     *  主端点用 /market/orderbook（SEE 同款）：返回整数最小单位，无需解析本地化价格
-     *  字符串，且不是 429 高发端点；失败时回退 priceoverview。同名物品在页面会话内
-     *  只抓一次（memo），大幅减少请求量与耗时。全局节流 + 熔断防风控。 */
+     *  提速三板斧（v1.0.0）：
+     *  1. 同名去重：堆叠库存里同种物品共享一次请求，结果写回整组；
+     *  2. 会话缓存先行命中（含 null=无市场价）：零请求、不占节流槽 —— 旧实现
+     *     每件物品都先睡满间隔才查缓存，堆叠越多越慢；
+     *  3. 自适应节流：常规间隔 600ms，遇 429 自动加大间隔（上限 5s），成功后
+     *     逐级回落 —— 平均比固定大间隔更快，又不容易触发限流。
+     *  主端点 /market/orderbook（SEE 同款，整数最小单位），失败回退
+     *  priceoverview。全局节流 + 熔断防风控。 */
     async fetchPrices(items, concurrent, onProgress) {
       concurrent = concurrent || 3;
-      let idx = 0, done = 0;
+      let done = 0;
       const total = items.length;
+
+      // 按 appid|名称 去重分组：members 共享同一次查询结果
+      const groups = [];
+      const byKey = new Map();
+      items.forEach((it) => {
+        const key = String(it.appid) + '|' + it.name;
+        let g = byKey.get(key);
+        if (!g) { g = { key, ref: it, members: [] }; byKey.set(key, g); groups.push(g); }
+        g.members.push(it);
+      });
+
+      // 把查询结果写回整组（result 为 null 表示无市场价，保持字段为空）
+      function applyGroup(g, result) {
+        if (!result) return;
+        g.members.forEach((it) => {
+          it.lowest = result.lowest;
+          it.buy_price = result.buy_price || null;
+        });
+      }
+
+      // 缓存命中的组先同步落值，不进入待抓队列
+      const todo = [];
+      groups.forEach((g) => {
+        const cached = priceMemo.get(g.key);
+        if (cached) { applyGroup(g, cached); done += g.members.length; }
+        else todo.push(g);
+      });
+      if (onProgress && done) onProgress(done, total, null);
+
+      // 自适应节流：429 后加大间隔（上限 5s），成功请求逐步回落 200ms
+      let penalty = 0;
 
       // 取单个物品价格：优先 orderbook，回退 priceoverview。返回 {lowest, buy} 或 null。
       async function lookup(item) {
+        let throttled = false, result = null;
         // orderbook：/market/orderbook?q=Load&qp=["appid","name"] → 整数最小单位
         try {
           // 与 SEE getCurrentOrderBook 完全一致：qp = JSON.stringify([item.appid, market_name])
@@ -371,6 +450,7 @@
           const appidForQp = Number(item.appid);
           const qp = JSON.stringify([isNaN(appidForQp) ? item.appid : appidForQp, item.name]);
           const d = await jsonFetch('/market/orderbook/?q=Load&qp=' + encodeURIComponent(qp));
+          if (d && d.__httpStatus === 429) throttled = true;
           // SEE buildOrderBook 读的是 response.data.data（jQuery /ajax 对 orderbook
           // 会再包一层），但不同 Steam 端点版本也可能只有一层 data —— 两种都支持，
           // 之前的 bug 就是只读了一层导致主路径永远失败、静默回退 priceoverview。
@@ -382,55 +462,54 @@
             if (!isNaN(low) && low > 0) {
               const buy = parseInt(node.amtMaxBuyOrder != null ? node.amtMaxBuyOrder
                 : node.highest_buy_order, 10);
-              return { lowest: low, buy_price: !isNaN(buy) && buy > 0 ? buy : 0 };
+              result = { lowest: low, buy_price: !isNaN(buy) && buy > 0 ? buy : 0 };
             }
           }
         } catch (e) { /* 回退 priceoverview */ }
 
         // priceoverview 兜底：本地化字符串解析
-        try {
-          const url = `/market/priceoverview/?appid=${item.appid}&currency=${currencyCode}&market_hash_name=${encodeURIComponent(item.name)}`;
-          const d = await jsonFetch(url);
-          if (d && d.success) {
-            return {
-              lowest: parsePrice(d.lowest_price),
-              buy_price: parsePrice(d.median_sale_price || d.highest_buy_order),
-            };
-          }
-        } catch (e) { /* 单项失败保留 null */ }
-        return null;
+        if (!result) {
+          try {
+            const url = `/market/priceoverview/?appid=${item.appid}&currency=${currencyCode}&market_hash_name=${encodeURIComponent(item.name)}`;
+            const d = await jsonFetch(url);
+            if (d && d.__httpStatus === 429) throttled = true;
+            if (d && d.success) {
+              result = {
+                lowest: parsePrice(d.lowest_price),
+                buy_price: parsePrice(d.median_sale_price || d.highest_buy_order),
+              };
+            }
+          } catch (e) { /* 单项失败保留 null */ }
+        }
+        penalty = throttled ? Math.min(penalty + 1500, 5000) : Math.max(0, penalty - 200);
+        return result;
       }
 
+      let idx = 0;
       async function worker() {
-        while (idx < total && !abortRequested && !circuitOpen) {
+        while (idx < todo.length && !abortRequested && !circuitOpen) {
           // 原子占位：同步推进「下次可发起时间」，避免多 worker 扎堆撞限流。
           const now = Date.now();
           const execAt = Math.max(now, lastPriceAt);
-          lastPriceAt = execAt + PRICE_GAP_MS;
+          lastPriceAt = execAt + PRICE_GAP_MS + penalty;
           const wait = execAt - now;
           if (wait > 0) await sleepInterruptible(wait);
           // 睡眠期间其他 worker 可能取走剩余物品，醒来后必须重新检查边界
-          if (abortRequested || circuitOpen || idx >= total) break;
-          const item = items[idx++];
-
-          const key = String(item.appid) + '|' + item.name;
-          try {
-            let cached = priceMemo.get(key);
-            if (!cached) {
-              cached = await lookup(item);
-              priceMemo.set(key, cached); // 含 null，避免无市场价物品反复重试
-              savePriceCache();
-            }
-            if (cached) {
-              item.lowest = cached.lowest;
-              item.buy_price = cached.buy_price || null;
-            }
-          } catch (e) { /* 单项失败保留 null */ }
-          done++;
-          if (onProgress) onProgress(done, total, item);
+          if (abortRequested || circuitOpen || idx >= todo.length) break;
+          const g = todo[idx++];
+          // 双保险：其他 worker 可能已抓到同名组（不同 item 同名但未去重的场景）
+          let result = priceMemo.get(g.key);
+          if (result === undefined) {
+            result = await lookup(g.ref);
+            priceMemo.set(g.key, result); // 含 null，避免无市场价物品反复重试
+            savePriceCache();
+          }
+          applyGroup(g, result);
+          done += g.members.length;
+          if (onProgress) onProgress(done, total, g.ref);
         }
       }
-      await Promise.all(Array.from({ length: Math.min(concurrent, total) }, worker));
+      await Promise.all(Array.from({ length: Math.min(concurrent, todo.length) }, worker));
       return items;
     },
 

@@ -630,8 +630,8 @@ async function run() {
 
   await test('并发抓底价节流：相邻请求间隔 >= 560ms，不扎堆（bug 回归）', async () => {
     // 曾因多个 worker 基于同一 lastPriceAt 各自算相同 wait、睡相同时间后同时醒来，
-    // 导致请求扎堆（间隔 0ms）绕过 PRICE_GAP_MS=800ms 的限流保护，反而更容易触发 429。
-    // 修复为原子占位后，相邻发起间隔应稳定在 ~800ms（容忍调度误差，阈值取 560ms）。
+    // 导致请求扎堆（间隔 0ms）绕过 PRICE_GAP_MS=600ms 的限流保护，反而更容易触发 429。
+    // 修复为原子占位后，相邻发起间隔应稳定在 ~600ms（容忍调度误差，阈值取 560ms）。
     const stamps = [];
     const env = makeEnv({ priceHandler: () => {
       stamps.push(Date.now());
@@ -643,6 +643,89 @@ async function run() {
     const minGap = Math.min.apply(null, gaps);
     assert(minGap >= 560,
       '相邻请求不应扎堆: 最小间隔 ' + minGap + 'ms, 间隔序列 ' + JSON.stringify(gaps));
+  });
+
+  await test('同名去重：堆叠物品共享一次请求，结果写回整组（v1.0.0 提速）', async () => {
+    const env = makeEnv({ priceHandler: () => ({ success: true, lowest_price: '$10.00' }) });
+    // 6 件物品只有 2 个不同的 名称|appid 组合 → 应只发 2 次请求
+    const items = [
+      { appid: '730', contextid: '2', name: 'Kilowatt Case', lowest: null },
+      { appid: '730', contextid: '2', name: 'Kilowatt Case', lowest: null },
+      { appid: '730', contextid: '2', name: 'Kilowatt Case', lowest: null },
+      { appid: '730', contextid: '2', name: 'Fracture Case', lowest: null },
+      { appid: '730', contextid: '2', name: 'Fracture Case', lowest: null },
+      { appid: '730', contextid: '2', name: 'Kilowatt Case', lowest: null },
+    ];
+    await env.api.fetchPrices(items, 3);
+    assert(env.state.priceCalls === 2, '同组只应发 2 次请求, 实际 ' + env.state.priceCalls);
+    assert(items.every((i) => i.lowest === 1000), '结果应写回每一件（含堆叠重复项）');
+  });
+
+  await test('缓存命中不占节流槽：重复 fetchPrices 时零请求直读（v1.0.0 提速）', async () => {
+    const env = makeEnv({ priceHandler: () => ({ success: true, lowest_price: '$10.00' }) });
+    const items = mkItems(3);
+    await env.api.fetchPrices(items, 1);
+    assert(env.state.priceCalls === 3, '首轮应发 3 次请求');
+    // null 结果（无市场价）也应被缓存：第二轮不再重复请求（旧实现 null 未缓存会重抓）
+    const again = mkItems(3);
+    await env.api.fetchPrices(again, 1);
+    assert(env.state.priceCalls === 3, '第二轮应全部命中缓存, 请求次数 ' + env.state.priceCalls);
+    assert(again.every((i) => i.lowest === 1000), '缓存结果应写回新一批物品');
+  });
+
+  await test('武器箱分类：tags(Type=container) 与名称特征（v1.0.0）', async () => {
+    const env = makeEnv({
+      inventoryResponse: {
+        success: true,
+        assets: [
+          { assetid: '1', classid: '10', instanceid: '0', appid: 730, contextid: 2, amount: 1 },
+          { assetid: '2', classid: '20', instanceid: '0', appid: 730, contextid: 2, amount: 1 },
+          { assetid: '3', classid: '30', instanceid: '0', appid: 730, contextid: 2, amount: 1 },
+          { assetid: '4', classid: '40', instanceid: '0', appid: 730, contextid: 2, amount: 1 },
+        ],
+        descriptions: [
+          { classid: '10', instanceid: '0', marketable: 1, tradable: 1,
+            market_hash_name: 'Kilowatt Case',
+            tags: [{ category: 'Type', internal_name: 'container', name: '武器箱' }] },
+          { classid: '20', instanceid: '0', marketable: 1, tradable: 1,
+            market_hash_name: '古代武器箱', tags: [] },
+          { classid: '30', instanceid: '0', marketable: 1, tradable: 1,
+            market_hash_name: 'AK-47 | 红线 (略有磨损)',
+            tags: [{ category: 'wearcategory', name: '略有磨损' }] },
+          { classid: '40', instanceid: '0', marketable: 0, market_hash_name: '非卖品', tags: [] },
+        ],
+      },
+    });
+    const inv = await env.api.loadInventory('730', '2');
+    const cat = {};
+    inv.forEach((i) => { cat[i.name] = i.category; });
+    assert(cat['Kilowatt Case'] === 'case', 'tags Type=container 应判 case');
+    assert(cat['古代武器箱'] === 'case', '名称以"武器箱"结尾应判 case');
+    assert(cat['AK-47 | 红线 (略有磨损)'] === 'other', '普通皮肤应为 other');
+    assert(inv.length === 3, '不可售物品应默认隐藏, 实际 ' + inv.length);
+  });
+
+  await test('图标 URL 补全：相对 token 补 CDN 域名 + 96px 缩略图（v1.0.0）', async () => {
+    const env = makeEnv({
+      inventoryResponse: {
+        success: true,
+        assets: [
+          { assetid: '1', classid: '10', instanceid: '0', appid: 730, contextid: 2, amount: 1 },
+        ],
+        descriptions: [{
+          classid: '10', instanceid: '0', marketable: 1, tradable: 1,
+          market_hash_name: 'Icon Test',
+          icon_url: '-9a81dlWLtoken/360fx360f',
+        }],
+      },
+    });
+    const inv = await env.api.loadInventory('730', '2');
+    const it = inv[0];
+    assert(it.icon_url.indexOf('https://community.cloudflare.steamstatic.com/economy/image/') === 0,
+      'icon_url 应补全 CDN 域名, 实际 ' + it.icon_url);
+    assert(/\/96fx96f$/.test(it.icon_thumb), '缩略图应为 96px, 实际 ' + it.icon_thumb);
+    assert(it.icon_url.indexOf('360fx360f') === -1 || it.icon_thumb !== it.icon_url,
+      '大图应被替换为缩略图');
   });
 
   /* ---------------------------------------------------------------- */
