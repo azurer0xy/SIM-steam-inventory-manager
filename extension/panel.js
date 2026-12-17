@@ -362,7 +362,9 @@
         <div class="warn">定价说明：默认「跟随市场最低价」（压价 0），挂牌价 = 当前在售最低价；
           压价 1 则低 1 个最小单位、排最前最快成交。<br>
           安全提示：出售逐件串行上架、每件间隔 1.2–1.8 秒，不并发；
-          底价请求同名去重、节流 600ms（429 自适应退避）、并发 3，连续 5 次 4xx/429 自动熔断。<br>
+          底价请求同名去重、节流 600ms（429 自适应退避）、并发 3，连续 5 次 4xx/429 自动熔断；
+          抓取失败会自动冷却续抓剩余物品（可点停止随时中止）；已抓价格即时保存，
+          缓存 5 分钟过期（价格实时浮动），过期重抓即为最新价。<br>
           隐藏开关只影响展示；无论开关如何，出售只提交「可售且有底价」的物品。</div>
       </div>
     </div>
@@ -381,7 +383,7 @@
   let selling = false;
   let busy = false;
   let statusOk = false;
-  $('ver').textContent = 'v' + ((window.SteamSeller && window.SteamSeller.meta.version) || '1.0.0');
+  $('ver').textContent = 'v' + ((window.SteamSeller && window.SteamSeller.meta.version) || '1.0.1');
 
   function log(msg) {
     logEl.textContent += '\n' + String(msg);
@@ -900,15 +902,18 @@
       const run = window.SteamSeller.lastPriceRun || {};
       const priced = targets.filter((i) => i.lowest).length;
       const failed = run.failed || 0;
-      if (run.circuit_open) {
-        log(`底价中断：触发限流熔断，已完成 ${priced}/${targets.length} 件（有市场价 ${run.priced || priced} / 无市场数据 ${run.no_market || 0} / 失败 ${failed}）。` +
-            `失败件未缓存——稍等几秒再点「抓底价」会只重试剩余物品。`);
-      } else if (run.aborted) {
-        log(`底价已中止：${priced}/${targets.length} 件完成，再点「抓底价」继续抓剩余。`);
+      // 引擎已自动续抓（失败件冷却后重试），rounds>1 说明经历了多轮
+      const roundsTag = run.rounds > 1 ? `（自动续抓 ${run.rounds - 1} 轮）` : '';
+      if (run.aborted) {
+        log(`底价已中止：${priced}/${targets.length} 件完成（价格已保存），再点「抓底价」只补抓剩余物品。`);
+      } else if (failed) {
+        log(`底价结束${roundsTag}：有市场价 ${run.priced || priced} 件 / 无市场数据 ${run.no_market || 0} 件 / ` +
+            `仍未取到 ${failed} 件${run.circuit_open ? '（持续限流熔断）' : ''}。` +
+            `已取到的价格已保存；稍等几秒再点「抓底价」只补抓未取到的物品。`);
       } else {
-        log(`底价完成：${priced}/${targets.length} 件有市场价` +
+        log(`底价完成${roundsTag}：${priced}/${targets.length} 件有市场价` +
             (run.no_market ? `（其中 ${run.no_market} 件市场明确无挂单）` : '') +
-            (failed ? `，${failed} 件请求失败未缓存，再点「抓底价」重试` : ''));
+            `。价格缓存 5 分钟有效，过期后重抓即为最新价。`);
       }
       if ($('hidepriceless').checked && priced < targets.length) {
         log(`已自动隐藏 ${targets.length - priced} 件无市场价物品（关闭「隐藏无底价」可查看）`);

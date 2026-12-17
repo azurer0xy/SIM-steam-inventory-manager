@@ -243,7 +243,8 @@ async function run() {
   });
 
   await test('reset 后仍保留 session 缓存（面板每次抓库存都会 reset）', async () => {
-    const saved = JSON.stringify({ '730|RESET_CACHE': { lowest: 456, buy_price: 450 } });
+    // v1.0.1 缓存格式：{ value, ts }（带时间戳，5 分钟 TTL）
+    const saved = JSON.stringify({ '730|RESET_CACHE': { value: { lowest: 456, buy_price: 450 }, ts: Date.now() } });
     let calls = 0;
     const env = makeEnv({
       sessionData: { '__sbs_price_cache__': saved },
@@ -254,6 +255,32 @@ async function run() {
     await env.api.fetchPrices([fresh], 1);
     assert(calls === 0, 'reset 不应丢掉 session 缓存, 实际请求 ' + calls + ' 次');
     assert(fresh.lowest === 456, 'reset 后仍应命中缓存价 456, 实际 ' + fresh.lowest);
+  });
+
+  await test('缓存 TTL：过期条目自动重抓（价格实时浮动，不能保存太久）', async () => {
+    // 6 分钟前写入的缓存 → 超过 5 分钟 TTL → 必须重新请求拿最新价
+    const stale = Date.now() - 6 * 60 * 1000;
+    let calls = 0;
+    const env = makeEnv({
+      sessionData: { '__sbs_price_cache__': JSON.stringify({
+        '730|STALE': { value: { lowest: 100, buy_price: 0 }, ts: stale },
+      }) },
+      orderbookHandler: () => { calls++; return { success: true, data: { amtMinSellOrder: '2500' } }; },
+    });
+    const item = { appid: '730', contextid: '2', name: 'STALE', lowest: null };
+    await env.api.fetchPrices([item], 1);
+    assert(calls === 1, '过期缓存应重新请求, 实际 ' + calls + ' 次');
+    assert(item.lowest === 2500, '应取到最新价 2500, 实际 ' + item.lowest);
+    // 旧版无时间戳条目（上一版本写入）也无法判断新旧 → 一律视为过期重抓
+    const legacy = JSON.stringify({ '730|LEGACY': { lowest: 111, buy_price: 0 } });
+    let calls2 = 0;
+    const env2 = makeEnv({
+      sessionData: { '__sbs_price_cache__': legacy },
+      orderbookHandler: () => { calls2++; return { success: true, data: { amtMinSellOrder: '222' } }; },
+    });
+    const item2 = { appid: '730', contextid: '2', name: 'LEGACY', lowest: null };
+    await env2.api.fetchPrices([item2], 1);
+    assert(calls2 === 1 && item2.lowest === 222, '旧版无时间戳缓存应重抓最新价');
   });
 
   await test('orderbook 失败回退 priceoverview', async () => {
@@ -296,8 +323,10 @@ async function run() {
     assert(items[6].lowest === 1500, '熔断未误触发时第 7 件应拿到价格, 实际 ' + items[6].lowest);
   });
 
-  await test('抓价失败绝不缓存为 null：第二轮自动重试（真实 bug 回归：27/139 全变无市场价）', async () => {
-    // orderbook 与 priceoverview 都 403（计入风控但不明确无数据）→ 失败不缓存
+  await test('抓价失败绝不缓存为 null：自动续抓补齐 + 未毒化缓存（真实 bug 回归）', async () => {
+    // orderbook 与 priceoverview 都 403（计入风控但不明确无数据）→ 失败不缓存。
+    // v1.0.1：引擎在单次 fetchPrices 内自动续抓 —— 403 持续时 5 轮全部失败后停止，
+    // 已抓价格已保存，未取到的等待用户/下一轮补抓。
     const env = makeEnv({
       orderbookHandler: () => ({ __httpStatus: 403, body: {} }),
       priceHandler: () => ({ __httpStatus: 403, body: {} }),
@@ -306,16 +335,57 @@ async function run() {
       { appid: '730', contextid: '2', name: 'FAIL_A', lowest: null },
       { appid: '730', contextid: '2', name: 'FAIL_B', lowest: null },
     ];
-    await env.api.fetchPrices(items, 1);
-    assert(items.every((i) => i.lowest == null), '失败轮不应拿到价格');
+    await env.api.fetchPrices(items, 1, null, { resumeDelays: [30] });
+    assert(items.every((i) => i.lowest == null), '持续失败时不应拿到价格');
     assert(items.every((i) => i.no_market !== true), '失败件不应标记 no_market');
     const run1 = env.api.lastPriceRun;
-    assert(run1 && run1.failed === 2, '运行统计 failed=2, 实际 ' + (run1 && run1.failed));
-    // 第二轮：市场恢复 → 失败件自动重试并成功（若被错误缓存 null 则会零请求直跳）
+    assert(run1.rounds === 2, '应有 1 次初始轮 + 1 次续抓轮, 实际 ' + run1.rounds);
+    assert(run1.failed === 2, '运行统计 failed=2, 实际 ' + run1.failed);
+    // 市场恢复 → 再点「抓底价」只补抓失败件并成功（若失败曾被缓存 null 则会零请求直跳）
     env.state.orderbookHandler = () => ({ success: true, data: { amtMinSellOrder: '700' } });
     await env.api.fetchPrices(items, 1);
-    assert(items.every((i) => i.lowest === 700), '第二轮应重试失败件并拿到 700');
+    assert(items.every((i) => i.lowest === 700), '补抓后应拿到 700');
     assert(items.every((i) => i.no_market === false), '成功后 no_market 应清除');
+  });
+
+  await test('自动续抓：首轮限流失败后冷却补抓，单次调用内全部取到（v1.0.1）', async () => {
+    // 首轮错误窗口：ob1/pv1(R0)、ob2/pv2(R1)、ob3(R2, 第 5 错熔断) → 全部未取到；
+    // 续抓轮市场恢复（ob4 起、pv3 起成功）→ 8 件全部补齐。
+    let obCalls = 0, pvCalls = 0;
+    const env = makeEnv({
+      orderbookHandler: () => (++obCalls <= 3 ? { __httpStatus: 403, body: {} }
+                                              : { success: true, data: { amtMinSellOrder: '1200' } }),
+      priceHandler: () => (++pvCalls <= 2 ? { __httpStatus: 403, body: {} }
+                                          : { success: true, lowest_price: '$12.00' }),
+    });
+    const items = Array.from({ length: 8 }, (_, i) =>
+      ({ appid: '730', contextid: '2', name: 'R' + i, lowest: null }));
+    await env.api.fetchPrices(items, 1, null, { resumeDelays: [40] });
+    const run = env.api.lastPriceRun;
+    assert(run.rounds === 2, '应自动续抓 1 轮, 实际 ' + run.rounds);
+    assert(items.every((i) => i.lowest === 1200), '自动续抓后 8 件应全部拿到价格');
+    assert(run.failed === 0 && run.priced === 8, '最终统计应 8 件有价 / 0 失败, 实际 ' +
+      JSON.stringify({ p: run.priced, f: run.failed }));
+  });
+
+  await test('熔断短路不误判「无市场价」：熔断后剩余物品必须留待续抓（真实 bug 回归）', async () => {
+    // 熔断时 jsonFetch 短路返回 {success:false,__httpStatus:0}；旧代码把
+    // `!__httpStatus` 当成「HTTP 200 业务应答」→ 剩余物品被缓存成 null=no_market。
+    // 修复后：短路绝不下「无市场价」结论，物品保持未取到并参与续抓。
+    const env = makeEnv({
+      orderbookHandler: () => ({ __httpStatus: 403, body: {} }),
+      priceHandler: () => ({ __httpStatus: 403, body: {} }),
+    });
+    const items = Array.from({ length: 8 }, (_, i) =>
+      ({ appid: '730', contextid: '2', name: 'X' + i, lowest: null }));
+    await env.api.fetchPrices(items, 1, null, { resumeDelays: [30, 30, 30, 30] });
+    assert(items.every((i) => i.no_market !== true), '熔断短路件绝不能标记 no_market');
+    assert(env.api.lastPriceRun.failed === 8, '8 件应全部计为未取到, 实际 ' + env.api.lastPriceRun.failed);
+    // 恢复后补抓全部成功
+    env.state.orderbookHandler = () => ({ success: true, data: { amtMinSellOrder: '900' } });
+    env.state.priceHandler = () => ({ success: true, lowest_price: '$9.00' });
+    await env.api.fetchPrices(items, 1);
+    assert(items.every((i) => i.lowest === 900), '恢复后应全部取到 900');
   });
 
   await test('市场明确无挂单才缓存 null + no_market 标记（除徽章外都有价，判定必须权威）', async () => {
@@ -332,29 +402,33 @@ async function run() {
     assert(pvCalls === before, '明确无市场数据应缓存 null，第二轮零请求');
   });
 
-  await test('priceoverview 失败时不下「无市场价」结论（软失败/限流不毒化缓存）', async () => {
+  await test('priceoverview 失败时不下「无市场价」结论（软失败/限流不毒化缓存 + 自动续抓有界）', async () => {
     let pvCalls = 0;
     const env = makeEnv({
+      headers: { 'Retry-After': '0.001' },
       orderbookHandler: () => ({ success: false }), // 200 顶层失败：软信号，不算权威
       priceHandler: () => {
         pvCalls++;
         // 首轮耗尽全部重试（1 次初始 + 3 次重试）都 429，才是真正的失败轮
-        return pvCalls <= 4 ? { __httpStatus: 429, body: {}, __notJson: true }
-                            : { success: true, lowest_price: '$5.00' };
+        return { __httpStatus: 429, body: {}, __notJson: true };
       },
     });
     const items = [{ appid: '730', contextid: '2', name: 'SOFT_FAIL', lowest: null }];
-    await env.api.fetchPrices(items, 1);
-    assert(pvCalls === 4, '首轮应耗尽 4 次 priceoverview 调用, 实际 ' + pvCalls);
-    assert(items[0].lowest == null && items[0].no_market !== true,
-      '限流轮不应标记 no_market');
+    await env.api.fetchPrices(items, 1, null, { resumeDelays: [30, 30, 30, 30] });
+    // 每轮 lookup 消耗 4 次 priceoverview 调用；自动续抓共 5 轮（1 初始 + 4 续抓）→ 20 次
     const run = env.api.lastPriceRun;
+    assert(run.rounds === 5, '续抓轮次用尽应为 5 轮, 实际 ' + run.rounds);
+    assert(pvCalls === 20, '5 轮 × 4 次 = 20 次 priceoverview 调用, 实际 ' + pvCalls);
+    assert(items[0].lowest == null && items[0].no_market !== true,
+      '限流轮不应标记 no_market（失败结论绝不缓存）');
     assert(run.failed === 1, '失败件应计入 run.failed, 实际 ' + (run && run.failed));
-    await env.api.fetchPrices(items, 1); // 第二轮：未被毒化 → 重试拿到价格
+    // 市场恢复 → 再点「抓底价」补抓（若限流结果曾被毒化成缓存则不会发请求）
+    env.state.priceHandler = () => ({ success: true, lowest_price: '$5.00' });
+    await env.api.fetchPrices(items, 1);
     assert(items[0].lowest === 500, '恢复后应取到 500, 实际 ' + items[0].lowest);
   });
 
-  await test('熔断后新一轮抓价自动重置风控状态（上轮熔断不殃及下轮）', async () => {
+  await test('熔断后新一轮抓价自动重置风控状态（上轮熔断不殃及下轮 + 续抓轮次有界）', async () => {
     let bad = true;
     const env = makeEnv({
       orderbookHandler: () => (bad ? { __httpStatus: 403, body: {} }
@@ -364,9 +438,11 @@ async function run() {
     });
     const items = Array.from({ length: 6 }, (_, i) =>
       ({ appid: '730', contextid: '2', name: 'C' + i, lowest: null }));
-    await env.api.fetchPrices(items, 1);
-    assert((await env.api.status()).circuit_open === true, '连续 403 应触发熔断');
+    await env.api.fetchPrices(items, 1, null, { resumeDelays: [30, 30, 30, 30] });
+    assert((await env.api.status()).circuit_open === true, '持续 403 应触发熔断');
     assert(env.api.lastPriceRun.circuit_open === true, '运行统计应记录熔断');
+    assert(env.api.lastPriceRun.rounds === 5, '自动续抓轮次用尽应为 5 轮, 实际 ' + env.api.lastPriceRun.rounds);
+    assert(env.api.lastPriceRun.failed === 6, '全部失败件应计入 failed, 实际 ' + env.api.lastPriceRun.failed);
     bad = false; // 市场恢复
     await env.api.fetchPrices(items, 1);
     assert((await env.api.status()).circuit_open === false, '新一轮应重置熔断');
@@ -596,7 +672,7 @@ async function run() {
     assert(env.state.priceCalls === 2, '应请求 2 次, 实际 ' + env.state.priceCalls);
   });
 
-  await test('429 健壮性：连续 429 不抛异常且完整退避（bug 探针）', async () => {
+  await test('429 健壮性：连续 429 不抛异常且完整退避 + 自动续抓有界（bug 探针）', async () => {
     const env = makeEnv({
       headers: { 'Retry-After': '0.001' },
       priceHandler: () => ({ __httpStatus: 429, body: { __notJson: true } }),
@@ -604,13 +680,16 @@ async function run() {
     const items = [{ appid: '730', contextid: '2', name: 'X', lowest: null }];
     let threw = false;
     try {
-      await env.api.fetchPrices(items, 1);
+      await env.api.fetchPrices(items, 1, null, { resumeDelays: [30, 30, 30, 30] });
     } catch (e) {
       threw = true;
     }
     assert(!threw, '连续 429 不应向上传播异常');
-    // 最多重试 3 次 = 首请求 + 3 次退避 = 共 4 次（注释/实现一致）
-    assert(env.state.priceCalls === 4, '应退避重试 3 次共 4 次请求, 实际 ' + env.state.priceCalls);
+    // 5 轮（1 初始 + 4 续抓）× 每轮 lookup 最多 4 次 priceoverview = 20 次
+    assert(env.state.priceCalls === 20, '自动续抓后应共 20 次请求, 实际 ' + env.state.priceCalls);
+    const run = env.api.lastPriceRun;
+    assert(run.rounds === 5 && run.failed === 1, '5 轮 / 1 失败, 实际 ' +
+      JSON.stringify({ r: run.rounds, f: run.failed }));
   });
 
   await test('大数据量压力：1000 件 plan + sell 全部正确', async () => {
@@ -670,27 +749,30 @@ async function run() {
       priceHandler: () => ({ __httpStatus: 429, body: { __notJson: true } }) });
     const many = Array.from({ length: 8 }, (_, i) =>
       ({ appid: '730', contextid: '2', name: 'I' + i, lowest: null }));
-    await env.api.fetchPrices(many, 1);
+    await env.api.fetchPrices(many, 1, null, { resumeDelays: [30, 30, 30, 30] });
     assert((await env.api.status()).circuit_open === true, '应触发熔断');
+    assert(env.api.lastPriceRun.rounds === 5, '自动续抓轮次用尽应为 5 轮');
     const before = env.state.priceCalls;
     // 旧版：熔断后下轮零请求、表现为「点了没反应」；v1.0.0 修复：每轮用户主动
     // 发起时重置风控并重试（失败件未缓存），持续 429 时会再次熔断自保。
-    await env.api.fetchPrices(many, 1);
+    await env.api.fetchPrices(many, 1, null, { resumeDelays: [30, 30, 30, 30] });
     assert(env.state.priceCalls > before, '新一轮应重置熔断并重试');
     assert((await env.api.status()).circuit_open === true, '持续 429 应再次熔断自保');
     env.api.reset();
     assert((await env.api.status()).circuit_open === false, 'reset 应清熔断');
   });
 
-  await test('抓底价可中止：stop() 后不再发请求', async () => {
+  await test('抓底价可中止：stop() 后不再发请求，也不自动续抓', async () => {
     let apiRef = null;
     const env = makeEnv({ priceHandler: () => {
       if (apiRef) apiRef.stop();
       return { success: true, lowest_price: '$10.00' };
     } });
     apiRef = env.api;
-    await env.api.fetchPrices(mkItems(10), 1);
+    await env.api.fetchPrices(mkItems(10), 1, null, { resumeDelays: [30, 30, 30, 30] });
     assert(env.state.priceCalls === 1, 'stop 后应只有 1 次请求, 实际 ' + env.state.priceCalls);
+    assert(env.api.lastPriceRun.aborted === true, '应记录中止且不进入续抓轮');
+    assert(env.api.lastPriceRun.rounds === 1, '中止后不应续抓, 实际 ' + env.api.lastPriceRun.rounds + ' 轮');
   });
 
   await test('4xx 非 JSON 响应：给出明确错误而非解析异常', async () => {

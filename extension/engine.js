@@ -194,8 +194,11 @@
   // 404/405 表示物品没有市场价（正常业务结果），不能计入风控熔断，
   // 否则库存里几个冷门物品就熔断，后面全部抓不到价——正是「底价很没用」的主因。
   const CIRCUIT_STATUSES = [400, 401, 403, 429];
-  // 同一 appid+market_hash_name 的价格在一次页面会话内只抓一次（堆叠物品共享）。
-  const priceMemo = new Map();
+  // 同一 appid+market_hash_name 的价格短期内只抓一次（堆叠物品共享）。
+  // 市场价格是实时浮动的：缓存条目一律带时间戳，超过 PRICE_TTL_MS 即视为过期，
+  // 下一次抓底价会重新请求 —— 宁要新鲜价，不要过期价（用户明确要求）。
+  const PRICE_TTL_MS = 5 * 60 * 1000; // 5 分钟
+  const priceMemo = new Map();        // key -> { value: {lowest,...}|null, ts }
   // 参考 SEE 的滚动 session 缓存：价格写入 sessionStorage，刷新页面后仍命中，
   // 避免反复抓同一批物品。异常（隐私模式/配额）时静默降级为纯内存缓存。
   const PRICE_CACHE_KEY = '__sbs_price_cache__';
@@ -212,15 +215,44 @@
   function savePriceCache() {
     try {
       const obj = {};
-      priceMemo.forEach((v, k) => { if (v) obj[k] = v; });
+      const now = Date.now();
+      priceMemo.forEach((v, k) => {
+        // 只持久化未过期条目（含 value:null 的「明确无市场数据」）；
+        // 过期条目就地清除，避免缓存文件无限膨胀。
+        if (v && v.ts && (now - v.ts) <= PRICE_TTL_MS) obj[k] = v;
+        else priceMemo.delete(k);
+      });
       sessionStorage.setItem(PRICE_CACHE_KEY, JSON.stringify(obj));
     } catch (e) { /* 忽略配额/隐私模式异常 */ }
+  }
+  /** 读缓存（带 TTL 判定）。返回 {found, value}：
+   *  - 新格式 {value, ts}：未过期 → found:true；过期 → 就地删除、视为未命中；
+   *  - 旧版无时间戳条目：无法判断抓取时间，一律视为过期重抓（价格实时浮动）。
+   *  value 为 null 表示「市场明确无数据」的缓存结论（同样受 TTL 约束）。 */
+  function readMemo(key) {
+    const v = priceMemo.get(key);
+    if (v === undefined) return { found: false, value: null };
+    if (v && typeof v === 'object' && typeof v.ts === 'number') {
+      if (Date.now() - v.ts > PRICE_TTL_MS) {
+        priceMemo.delete(key);
+        return { found: false, value: null };
+      }
+      return { found: true, value: v.value || null };
+    }
+    priceMemo.delete(key);
+    return { found: false, value: null };
+  }
+  function writeMemo(key, value) {
+    priceMemo.set(key, { value: value || null, ts: Date.now() });
   }
   loadPriceCache();
 
   async function jsonFetch(url, options, attemptsLeft) {
     if (circuitOpen) {
-      return { success: false, __httpStatus: 0, message: '连续错误过多，已熔断；刷新页面或稍后重试' };
+      // __circuit 标记：熔断短路 ≠ Steam 的业务应答。lookup 据此不下「无市场价」
+      // 结论（否则熔断后剩余物品会被误判并缓存成无市场价 —— 真实 bug）。
+      return { success: false, __httpStatus: 0, __circuit: true,
+               message: '连续错误过多，已熔断；刷新页面或稍后重试' };
     }
     const res = await fetch(url, Object.assign({ credentials: 'same-origin' }, options || {}));
     const status = Number(res.status) || 0;
@@ -274,7 +306,7 @@
 
   const api = {
     meta: {
-      version: '1.0.0',
+      version: '1.0.1',
       currency_code: currencyCode,
       currency_name: currencyName,
       price_unit: priceUnit,
@@ -398,22 +430,25 @@
     /** 抓取市场底价（最小单位，挂牌价），附加到 item.lowest。
      *  提速三板斧（v1.0.0）：
      *  1. 同名去重：堆叠库存里同种物品共享一次请求，结果写回整组；
-     *  2. 会话缓存先行命中（含 null=无市场价）：零请求、不占节流槽 —— 旧实现
-     *     每件物品都先睡满间隔才查缓存，堆叠越多越慢；
+     *  2. 会话缓存先行命中（带 5 分钟 TTL，过期自动重抓）：零请求、不占节流槽；
      *  3. 自适应节流：常规间隔 600ms，遇 429 自动加大间隔（上限 5s），成功后
      *     逐级回落 —— 平均比固定大间隔更快，又不容易触发限流。
      *  主端点 /market/orderbook（SEE 同款，整数最小单位），失败回退
-     *  priceoverview。全局节流 + 熔断防风控。 */
-    async fetchPrices(items, concurrent, onProgress) {
+     *  priceoverview。全局节流 + 熔断防风控。
+     *  自动续抓（v1.0.1）：一轮没抓完（限流失败/熔断/剩余未取到）时，
+     *  已抓价格已即时保存（sessionStorage），引擎自动冷却后续抓剩余物品，
+     *  直到全部取到或续抓轮次用尽 —— 用户无需反复手动点「抓底价」。
+     *  点「停止」随时中止续抓；opts.resumeDelays 可覆盖冷却间隔（测试用）。 */
+    async fetchPrices(items, concurrent, onProgress, opts) {
       concurrent = concurrent || 3;
-      let done = 0;
+      opts = opts || {};
       const total = items.length;
       // 每轮抓价都是用户主动发起的新一轮：重置风控计数与熔断，否则上一轮
       // 熔断后本函数的 worker 循环会立即退出，表现为「点了没反应/全无市场价」。
       errorStreak = 0; circuitOpen = false; abortRequested = false;
-      // 本轮运行统计，供面板如实播报（完成/熔断/中止 + 有价/无市场/失败）
+      // 运行统计供面板如实播报：最终按组状态汇总（跨续抓轮去重，不重复计数）
       const run = { total, done: 0, priced: 0, no_market: 0, failed: 0,
-                    circuit_open: false, aborted: false };
+                    circuit_open: false, aborted: false, rounds: 0 };
 
       // 按 appid|名称 去重分组：members 共享同一次查询结果
       const groups = [];
@@ -421,9 +456,10 @@
       items.forEach((it) => {
         const key = String(it.appid) + '|' + it.name;
         let g = byKey.get(key);
-        if (!g) { g = { key, ref: it, members: [] }; byKey.set(key, g); groups.push(g); }
+        if (!g) { g = { key, ref: it, members: [], resolved: false, state: '' }; byKey.set(key, g); groups.push(g); }
         g.members.push(it);
       });
+      let done = 0;
 
       // 把查询结果写回整组（result 为 null 表示无市场价，保持字段为空）
       function applyGroup(g, result) {
@@ -431,16 +467,21 @@
         g.members.forEach((it) => {
           it.lowest = result.lowest;
           it.buy_price = result.buy_price || null;
+          it.no_market = false;
         });
       }
 
-      // 缓存命中的组先同步落值，不进入待抓队列
+      // 缓存命中（未过期）的组先同步落值，不进入待抓队列
       const todo = [];
       groups.forEach((g) => {
-        const cached = priceMemo.get(g.key);
-        if (cached) { applyGroup(g, cached); done += g.members.length; run.priced += g.members.length;
-          g.members.forEach((it) => { it.no_market = false; }); }
-        else todo.push(g);
+        const hit = readMemo(g.key);
+        if (hit.found) {
+          g.resolved = true;
+          g.state = hit.value ? 'priced' : 'no_market';
+          if (hit.value) applyGroup(g, hit.value);
+          else g.members.forEach((it) => { it.no_market = true; });
+          done += g.members.length;
+        } else todo.push(g);
       });
       if (onProgress && done) onProgress(done, total, null);
 
@@ -500,10 +541,10 @@
               } else {
                 definitive = true; // success:true 但无最低价：明确无在售数据
               }
-            } else if (d && d.success === false && !d.__httpStatus) {
+            } else if (d && d.success === false && !d.__httpStatus && !d.__circuit) {
               definitive = true; // HTTP 200 + success:false：Steam 明确说该物品无市场记录
             } else {
-              definitive = false; // priceoverview 自身失败（429/4xx）：不下结论
+              definitive = false; // priceoverview 自身失败（429/4xx/熔断短路）：不下结论
             }
           } catch (e) {
             definitive = false; // 网络错误：不下结论，绝不缓存
@@ -513,50 +554,86 @@
         return { value: result, definitive: definitive && !result };
       }
 
-      let idx = 0;
-      async function worker() {
-        while (idx < todo.length && !abortRequested && !circuitOpen) {
-          // 原子占位：同步推进「下次可发起时间」，避免多 worker 扎堆撞限流。
-          const now = Date.now();
-          const execAt = Math.max(now, lastPriceAt);
-          lastPriceAt = execAt + PRICE_GAP_MS + penalty;
-          const wait = execAt - now;
-          if (wait > 0) await sleepInterruptible(wait);
-          // 睡眠期间其他 worker 可能取走剩余物品，醒来后必须重新检查边界
-          if (abortRequested || circuitOpen || idx >= todo.length) break;
-          const g = todo[idx++];
-          // 双保险：其他 worker 可能已抓到同名组（不同 item 同名但未去重的场景）
-          // priceMemo 存终态：{lowest,…} 或 null（明确无市场数据）；归一化成 wrapper
-          let r = priceMemo.get(g.key);
-          if (r === undefined) {
-            r = await lookup(g.ref);
-            if (r.value) {
-              priceMemo.set(g.key, r.value); // 真实价格入缓存
-            } else if (r.definitive && !abortRequested && !circuitOpen) {
-              priceMemo.set(g.key, null);   // 市场明确无数据才缓存 null，避免重试
+      // 跑一轮待抓队列。每件物品解析为三种终态之一：
+      //   priced（有价）/ no_market（市场明确无数据）→ resolved；
+      //   请求失败 → 保持未解析，等下一轮续抓（绝不缓存失败结果）。
+      async function runRound(list) {
+        let idx = 0;
+        async function worker() {
+          while (idx < list.length && !abortRequested && !circuitOpen) {
+            // 原子占位：同步推进「下次可发起时间」，避免多 worker 扎堆撞限流。
+            const now = Date.now();
+            const execAt = Math.max(now, lastPriceAt);
+            lastPriceAt = execAt + PRICE_GAP_MS + penalty;
+            const wait = execAt - now;
+            if (wait > 0) await sleepInterruptible(wait);
+            // 睡眠期间其他 worker 可能取走剩余物品，醒来后必须重新检查边界
+            if (abortRequested || circuitOpen || idx >= list.length) break;
+            const g = list[idx++];
+            // 双保险：其他 worker 可能已抓到同名组；readMemo 带 TTL 判定
+            const hit = readMemo(g.key);
+            let value, definitive;
+            if (hit.found) {
+              value = hit.value;
+              definitive = value ? false : true; // 缓存的 null=明确无数据
+            } else {
+              const r = await lookup(g.ref);
+              value = r.value;
+              definitive = r.definitive;
+              if (value) {
+                writeMemo(g.key, value);          // 真实价格入缓存（带时间戳）
+              } else if (definitive && !abortRequested && !circuitOpen) {
+                writeMemo(g.key, null);           // 市场明确无数据才缓存 null
+              }
+              // 请求失败（限流/网络错误）绝不缓存：下一轮续抓自动重试这些物品
+              savePriceCache();
             }
-            // 请求失败（限流/网络错误）绝不缓存：下一轮抓底价自动重试这些物品
-            savePriceCache();
-          } else if (r === null) {
-            r = { value: null, definitive: true };
-          } else {
-            r = { value: r, definitive: false };
+            if (value) {
+              applyGroup(g, value);
+              g.resolved = true; g.state = 'priced';
+            } else if (definitive) {
+              // 标记「市场明确无挂单」：面板据此区分真无价与抓取失败
+              g.members.forEach((it) => { it.no_market = true; });
+              g.resolved = true; g.state = 'no_market';
+            }
+            if (g.resolved) {
+              done += g.members.length;
+              if (onProgress) onProgress(done, total, g.ref);
+            }
           }
-          applyGroup(g, r.value);
-          // 标记「市场明确无挂单」：面板据此区分真无价与抓取失败（失败件保持可见可重试）
-          const isNoMarket = !r.value && r.definitive;
-          g.members.forEach((it) => { it.no_market = isNoMarket; });
-          done += g.members.length;
-          run.done = done;
-          if (r.value) run.priced += g.members.length;
-          else if (r.definitive) run.no_market += g.members.length;
-          else run.failed += g.members.length;
-          if (onProgress) onProgress(done, total, g.ref);
         }
+        await Promise.all(Array.from({ length: Math.min(concurrent, list.length) }, worker));
       }
-      await Promise.all(Array.from({ length: Math.min(concurrent, todo.length) }, worker));
+
+      // 主循环：首轮 + 自动续抓轮。失败/熔断后冷却（默认 15s→25s→40s→60s）
+      // 再续抓剩余未取到的物品；点「停止」立即退出，不再续抓。
+      const resumeDelays = (Array.isArray(opts.resumeDelays) && opts.resumeDelays.length)
+        ? opts.resumeDelays.map(Number) : [15000, 25000, 40000, 60000];
+      let pending = todo;
+      while (pending.length && !abortRequested) {
+        if (run.rounds >= 1) {
+          const delay = resumeDelays[run.rounds - 1];
+          if (delay == null) break; // 续抓轮次用尽：剩余件保持未取到，等待用户再点
+          errorStreak = 0; circuitOpen = false; // 续抓轮重置风控与熔断
+          if (onProgress) onProgress(done, total, null);
+          await sleepInterruptible(delay);
+          if (abortRequested) break;
+        }
+        run.rounds++;
+        await runRound(pending);
+        pending = todo.filter((g) => !g.resolved);
+      }
+
       run.circuit_open = circuitOpen;
       run.aborted = abortRequested;
+      // 最终统计按组状态汇总：续抓轮里先失败后成功的组只计成功，不重复计数
+      groups.forEach((g) => {
+        const n = g.members.length;
+        if (g.state === 'priced') run.priced += n;
+        else if (g.state === 'no_market') run.no_market += n;
+        else run.failed += n;
+      });
+      run.done = run.priced + run.no_market + run.failed;
       api.lastPriceRun = run;
       return items;
     },
