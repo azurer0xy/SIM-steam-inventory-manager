@@ -379,6 +379,8 @@ async function run() {
            items.hidden.reasons['不可交易'] === 1 &&
            items.hidden.reasons['交易/市场冷却中'] === 1,
       '隐藏原因分类计数应正确: ' + JSON.stringify(items.hidden.reasons));
+    assert(items.hidden.coolDownDays === 3,
+      '应统计出市场冷却最长天数 3 天, 实际 ' + items.hidden.coolDownDays);
   });
 
   await test('plan 预览：无底价 / 最低到手 / 正常', async () => {

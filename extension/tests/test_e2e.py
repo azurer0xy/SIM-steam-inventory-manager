@@ -78,7 +78,7 @@ def main():
         results.append(msg)
 
     manifest = json.loads((ROOT / "manifest.json").read_text(encoding="utf-8"))
-    check(manifest["manifest_version"] == 3 and manifest["version"] == "1.8.1", "manifest MV3 / v1.8.1")
+    check(manifest["manifest_version"] == 3 and manifest["version"] == "1.8.2", "manifest MV3 / v1.8.2")
     check("permissions" not in manifest, "manifest 最小权限（无未使用的 activeTab/scripting）")
     check(all((ROOT / v).exists() for v in manifest["icons"].values()), "工具栏图标 16/48/128 齐全")
     check(manifest["content_scripts"][0]["world"] == "MAIN", "content script 注入 MAIN world")
@@ -99,8 +99,8 @@ def main():
 
         host = page.locator("#__sbs_host__")
         check(host.count() == 1, "真实浏览器加载扩展并注入面板 DOM")
-        check(page.evaluate("window.SteamSeller && window.SteamSeller.meta.version") == "1.8.1",
-              "引擎暴露 window.SteamSeller v1.8.1")
+        check(page.evaluate("window.SteamSeller && window.SteamSeller.meta.version") == "1.8.2",
+              "引擎暴露 window.SteamSeller v1.8.2")
         check("已登录" in host.locator("css=#status").inner_text(), "登录态/钱包/手续费展示")
         check(host.locator("css=#status .nm").inner_text() == "Azurer0xy", "状态卡显示已登录账号名称")
         check("data:image/png" in (host.locator("css=#ava").get_attribute("src") or ""),
