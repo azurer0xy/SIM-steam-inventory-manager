@@ -160,6 +160,27 @@
   const CIRCUIT_STATUSES = [400, 401, 403, 429];
   // 同一 appid+market_hash_name 的价格在一次页面会话内只抓一次（堆叠物品共享）。
   const priceMemo = new Map();
+  // 参考 SEE 的滚动 session 缓存：价格写入 sessionStorage，刷新页面后仍命中，
+  // 避免反复抓同一批物品。异常（隐私模式/配额）时静默降级为纯内存缓存。
+  const PRICE_CACHE_KEY = '__sbs_price_cache__';
+  function loadPriceCache() {
+    try {
+      const raw = sessionStorage.getItem(PRICE_CACHE_KEY);
+      if (!raw) return;
+      const obj = JSON.parse(raw);
+      if (obj && typeof obj === 'object') {
+        Object.keys(obj).forEach((k) => { if (!priceMemo.has(k)) priceMemo.set(k, obj[k]); });
+      }
+    } catch (e) { /* 降级为内存缓存 */ }
+  }
+  function savePriceCache() {
+    try {
+      const obj = {};
+      priceMemo.forEach((v, k) => { if (v) obj[k] = v; });
+      sessionStorage.setItem(PRICE_CACHE_KEY, JSON.stringify(obj));
+    } catch (e) { /* 忽略配额/隐私模式异常 */ }
+  }
+  loadPriceCache();
 
   async function jsonFetch(url, options, attemptsLeft) {
     if (circuitOpen) {
@@ -217,7 +238,7 @@
 
   const api = {
     meta: {
-      version: '1.8.0',
+      version: '1.8.1',
       currency_code: currencyCode,
       currency_name: currencyName,
       price_unit: priceUnit,
@@ -241,7 +262,13 @@
     },
 
     /** 清理中止/熔断状态；面板开始新一轮操作时调用 */
-    reset() { abortRequested = false; circuitOpen = false; errorStreak = 0; lastPriceAt = 0; priceMemo.clear(); },
+    reset() {
+      abortRequested = false; circuitOpen = false; errorStreak = 0; lastPriceAt = 0;
+      // 清掉本轮可变状态，但恢复 SEE 风格 session 缓存：
+      // 面板每次「抓库存」都会 reset，若直接清空 memo，刷新页面后的缓存就永远命中不到。
+      priceMemo.clear();
+      loadPriceCache();
+    },
 
     /** 抓取库存中可售物品。Steam 大库存按 start_assetid 分页，此处自动翻页合并。 */
     async loadInventory(appid, contextid, onProgress, opts) {
@@ -334,14 +361,22 @@
       async function lookup(item) {
         // orderbook：/market/orderbook?q=Load&qp=["appid","name"] → 整数最小单位
         try {
-          const qp = JSON.stringify([String(item.appid), String(item.name)]);
+          // 与 SEE getCurrentOrderBook 完全一致：qp = JSON.stringify([item.appid, market_name])
+          // 内部 item.appid 统一存字符串，这里转回数字（SEE 直接用库存 JSON 的数字 appid）
+          const appidForQp = Number(item.appid);
+          const qp = JSON.stringify([isNaN(appidForQp) ? item.appid : appidForQp, item.name]);
           const d = await jsonFetch('/market/orderbook/?q=Load&qp=' + encodeURIComponent(qp));
-          if (d && d.success && d.data) {
-            const low = parseInt(d.data.amtMinSellOrder != null ? d.data.amtMinSellOrder
-              : d.data.lowest_sell_order, 10);
+          // SEE buildOrderBook 读的是 response.data.data（jQuery /ajax 对 orderbook
+          // 会再包一层），但不同 Steam 端点版本也可能只有一层 data —— 两种都支持，
+          // 之前的 bug 就是只读了一层导致主路径永远失败、静默回退 priceoverview。
+          const node = d && d.data && d.data.data ? d.data.data : (d && d.data);
+          // SEE buildOrderBook 同时校验内层 success；内层明示失败时不当作有效底价。
+          if (d && d.success && node && node.success !== false) {
+            const low = parseInt(node.amtMinSellOrder != null ? node.amtMinSellOrder
+              : node.lowest_sell_order, 10);
             if (!isNaN(low) && low > 0) {
-              const buy = parseInt(d.data.amtMaxBuyOrder != null ? d.data.amtMaxBuyOrder
-                : d.data.highest_buy_order, 10);
+              const buy = parseInt(node.amtMaxBuyOrder != null ? node.amtMaxBuyOrder
+                : node.highest_buy_order, 10);
               return { lowest: low, buy_price: !isNaN(buy) && buy > 0 ? buy : 0 };
             }
           }
@@ -379,6 +414,7 @@
             if (!cached) {
               cached = await lookup(item);
               priceMemo.set(key, cached); // 含 null，避免无市场价物品反复重试
+              savePriceCache();
             }
             if (cached) {
               item.lowest = cached.lowest;

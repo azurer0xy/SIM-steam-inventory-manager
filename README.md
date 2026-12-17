@@ -9,7 +9,7 @@
 1. Chrome / Edge 打开 `chrome://extensions` → 开启「开发者模式」
 2. 点「加载已解压的扩展程序」，选择本仓库的 `extension/` 目录
 3. 打开 [Steam 市场](https://steamcommunity.com/market/) 并登录，点页面右下角圆形 **S** 按钮
-4. 选游戏 → 抓库存 → 抓底价 → 预览定价 →（核对后由本人）批量出售
+4. 选游戏 → 抓库存 → 抓底价 → 预览定价 →（核对后由本人）点卡片「出售本种」逐种出售
 
 ## 结构
 
@@ -24,8 +24,9 @@
 ## 测试
 
 ```bash
-node extension/tests/engine_stress_test.js            # 13 项引擎压力/边界测试
-xvfb-run -a python3.11 extension/tests/test_e2e.py    # 浏览器扩展端到端测试
+node extension/tests/engine_stress_test.js             # 32 项引擎压力/边界测试
+xvfb-run -a python3.11 extension/tests/test_e2e.py     # 浏览器扩展端到端测试
+xvfb-run -a python3.11 extension/tests/test_orderbook_e2e.py  # SEE 同款双层 orderbook 底价测试
 ```
 
 ## 声明

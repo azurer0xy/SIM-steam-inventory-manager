@@ -23,7 +23,7 @@ window.g_rgWalletInfo={wallet_currency_code:1,wallet_fee_percent:0.05,
 document.cookie='sessionid=TESTSESSION';
 </script><h1>Mock Steam</h1></body></html>"""
 
-CUR_VERSION = "1.8.0"
+CUR_VERSION = "1.8.1"
 
 
 def make_handler(rel_payload, rel_status=200, tags_payload=None, tags_status=200,

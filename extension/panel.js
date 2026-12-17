@@ -313,7 +313,7 @@
   let selling = false;
   let busy = false;
   let statusOk = false;
-  $('ver').textContent = 'v' + ((window.SteamSeller && window.SteamSeller.meta.version) || '1.8.0');
+  $('ver').textContent = 'v' + ((window.SteamSeller && window.SteamSeller.meta.version) || '1.8.1');
 
   function log(msg) {
     logEl.textContent += '\n' + String(msg);
@@ -487,7 +487,7 @@
 
 
   // ---- 检查更新（GitHub API；面板运行于 MAIN world，可跨域 GET，无需后端） ----
-  // "v1.8.0" / "1.8.0" -> [1,8,0]；无法解析返回 null
+  // "v1.8.1" / "1.8.1" -> [1,8,1]；无法解析返回 null
   function parseVer(v) {
     const m = String(v == null ? '' : v).match(/v?(\d+)\.(\d+)\.(\d+)/);
     return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
@@ -510,7 +510,7 @@
 
   async function checkUpdate() {
     const bar = $('updatebar');
-    const cur = parseVer((window.SteamSeller && window.SteamSeller.meta.version) || '1.8.0') || [0, 0, 0];
+    const cur = parseVer((window.SteamSeller && window.SteamSeller.meta.version) || '1.8.1') || [0, 0, 0];
     const ts = Date.now();
     // 先试 releases/latest（有 html_url 更好），失败回退 tags（仓库可能未发 release）
     let data;

@@ -108,11 +108,23 @@ function makeEnv(opts = {}) {
   };
   const documentObj = { cookie: opts.cookie !== undefined ? opts.cookie : 'sessionid=TESTSESSION' };
 
+  // 内存版 sessionStorage，隔离每个测试环境，验证价格缓存持久化逻辑
+  const store = Object.create(null);
+  if (opts.sessionData) {
+    Object.keys(opts.sessionData).forEach((k) => { store[k] = opts.sessionData[k]; });
+  }
+  const sessionStorageMock = {
+    getItem: (k) => (Object.prototype.hasOwnProperty.call(store, k) ? store[k] : null),
+    setItem: (k, v) => { store[k] = String(v); },
+    removeItem: (k) => { delete store[k]; },
+    clear: () => { Object.keys(store).forEach((k) => delete store[k]); },
+  };
   const sandbox = {
     window: windowObj,
     document: documentObj,
     fetch: fetchMock,
     URLSearchParams,
+    sessionStorage: sessionStorageMock,
     setTimeout,
     clearTimeout,
     console,
@@ -191,6 +203,57 @@ async function run() {
     assert(items[0].lowest === 12345, '应直接用 orderbook 整数价 12345, 实际 ' + items[0].lowest);
     assert(items[0].buy_price === 12000, 'buy_price 应为 12000, 实际 ' + items[0].buy_price);
     assert(obCalls === 1 && pvCalls === 0, 'orderbook 成功时不应请求 priceoverview');
+  });
+
+  await test('orderbook 双层 data 响应（SEE/Steam 真实结构）正确解析', async () => {
+    // Steam /market/orderbook 真实返回 {success, data:{success, data:{amtMinSellOrder...}}}
+    // 之前只读一层导致主路径永远失败 → 静默回退 priceoverview（bug 回归）
+    let pvCalls = 0;
+    const env = makeEnv({
+      orderbookHandler: () => ({
+        success: true,
+        data: { success: true, data: { amtMinSellOrder: '777', amtMaxBuyOrder: '770' } },
+      }),
+      priceHandler: () => { pvCalls++; return { success: true, lowest_price: '$1.15' }; },
+    });
+    const items = [{ appid: '730', contextid: '2', name: 'NESTED', lowest: null }];
+    await env.api.fetchPrices(items, 1);
+    assert(items[0].lowest === 777, '双层 data 应拿到 777 最小单位, 实际 ' + items[0].lowest);
+    assert(items[0].buy_price === 770, 'buy_price 应为 770, 实际 ' + items[0].buy_price);
+    assert(pvCalls === 0, 'orderbook 成功时不应回退 priceoverview');
+  });
+
+  await test('价格缓存持久化：写入 sessionStorage，重载环境后命中', async () => {
+    const e1 = makeEnv({ orderbookHandler: () => ({ success: true, data: { amtMinSellOrder: '888' } }) });
+    assert(e1.sandbox.sessionStorage.getItem('__sbs_price_cache__') == null, '初始无缓存');
+    await e1.api.fetchPrices([{ appid: '730', contextid: '2', name: 'CACHED', lowest: null }], 1);
+    const saved = e1.sandbox.sessionStorage.getItem('__sbs_price_cache__');
+    assert(saved && saved.indexOf('888') !== -1, '抓价后应写入 sessionStorage 缓存: ' + saved);
+    assert(saved.indexOf('730|CACHED') !== -1, '缓存 key 应为 appid|name');
+    // 模拟刷新页面：新引擎实例，预置上次的缓存数据，不应再发请求
+    let calls = 0;
+    const e2 = makeEnv({
+      sessionData: { '__sbs_price_cache__': saved },
+      orderbookHandler: () => { calls++; return { success: true, data: { amtMinSellOrder: '999' } }; },
+    });
+    const fresh = { appid: '730', contextid: '2', name: 'CACHED', lowest: null };
+    await e2.api.fetchPrices([fresh], 1);
+    assert(calls === 0, '重载后命中缓存不应发 orderbook 请求, 实际 ' + calls);
+    assert(fresh.lowest === 888, '重载后应命中缓存价 888, 实际 ' + fresh.lowest);
+  });
+
+  await test('reset 后仍保留 session 缓存（面板每次抓库存都会 reset）', async () => {
+    const saved = JSON.stringify({ '730|RESET_CACHE': { lowest: 456, buy_price: 450 } });
+    let calls = 0;
+    const env = makeEnv({
+      sessionData: { '__sbs_price_cache__': saved },
+      orderbookHandler: () => { calls++; return { success: true, data: { amtMinSellOrder: '999' } }; },
+    });
+    env.api.reset(); // 模拟面板「抓库存」点击
+    const fresh = { appid: '730', contextid: '2', name: 'RESET_CACHE', lowest: null };
+    await env.api.fetchPrices([fresh], 1);
+    assert(calls === 0, 'reset 不应丢掉 session 缓存, 实际请求 ' + calls + ' 次');
+    assert(fresh.lowest === 456, 'reset 后仍应命中缓存价 456, 实际 ' + fresh.lowest);
   });
 
   await test('orderbook 失败回退 priceoverview', async () => {

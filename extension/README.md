@@ -1,5 +1,7 @@
 # Steam Batch Seller —— 浏览器扩展版（页面内引擎）
 
+当前版本 **v1.8.1**：修复 SEE 同款 `/market/orderbook` 双层 `data` 解析，底价主路径不再静默回退。
+
 从零重做的浏览器插件形态：把批量出售引擎直接注入到 `steamcommunity.com` 页面内运行，
 所有请求都是页面同源 `fetch`，自动携带你的 Steam 登录 Cookie。没有后端、没有代理、
 没有数据中心 IP——就用你自己浏览器的家庭网络，风控最低，与 SEE 插件的运行环境等价。
@@ -33,8 +35,13 @@
    未跳登录时打开 Steam 登录页，`goto` 带上库存绝对 URL，登录后自动回跳；已登录直接打开
    `/my/inventory/#<appid>_<contextid>`
 3. 选游戏 →「抓库存」：**自动隐藏不可市场出售 / 不可交易 / 交易或市场冷却中的物品**，日志按原因统计隐藏数量
-4.「抓底价」：主端点用 `/market/orderbook`（返回整数最小单位，SEE 同款，不易限流），失败回退 `priceoverview`；
-   同名堆叠物品在一次会话内只抓一次（缓存共享），大幅减少请求量与耗时。`404 无市场价`不再误触发风控熔断。
+4.「抓底价」：主端点用 `/market/orderbook`（返回整数最小单位，SEE 同款，不易限流），失败才回退 `priceoverview`；
+   请求参数与 SEE 完全一致：`qp = JSON.stringify([appid, market_hash_name])`（appid 为数字）。
+   **v1.8.1 关键修复**：Steam 真实结构是 `response.data.data.amtMinSellOrder`（两层 `data`），
+   旧版只读一层导致主路径永远解析失败、静默走 429 高发的 `priceoverview`——这正是「底价抓不到」的根因；
+   现在两层/一层结构都支持，并校验内层 `success`。
+   同名堆叠物品在一次会话内只抓一次，价格还写入 `sessionStorage`，刷新页面后继续命中；
+   `404 无市场价`不再误触发风控熔断，只有真正成功的响应才清零错误计数。
    抓完后自动隐藏**无市场价**的物品。两个「自动隐藏」开关都**只影响展示**——出售集合始终是「有底价 + 可上架」的物品。
 5. 定价模式默认「跟随市场最低价」（压价 0，即按市场在售最低价挂牌）；
    如需更快成交可设压价 1（低 1 个最小单位、排最前）；再设最低到手 →「预览定价」核对汇总
@@ -53,10 +60,10 @@
 | 文件 | 作用 |
 |---|---|
 | `manifest.json` | MV3 清单；content script 以 `world: "MAIN"` 注入社区域 |
-| `engine.js` | 页面内引擎（已过 29 项压力测试）：库存/底价（orderbook 主+priceoverview 兜底+同名缓存）/定价/上架/退避/中止/不可售过滤。暴露 `window.SteamSeller` |
+| `engine.js` | 页面内引擎（已过 32 项压力测试）：库存/底价（双层 orderbook 主+priceoverview 兜底+同名缓存+sessionStorage 持久化）/定价/上架/退避/中止/不可售过滤。暴露 `window.SteamSeller` |
 | `panel.js` | 页面内浮动面板（Shadow DOM 隔离），Steam 风格 UI，默认跟随市场最低价出售 |
 | `popup.html` | 工具栏弹窗，引导打开 Steam 市场页（Steam 风格） |
-| `tests/engine_stress_test.js` | 引擎压力/边界测试（29 项）：价格解析、orderbook 主路径/回退/同名缓存、404 不熔断、手续费、中止语义、节流回归等 |
+| `tests/engine_stress_test.js` | 引擎压力/边界测试（32 项）：价格解析、orderbook 双层/单层主路径/回退、同名缓存与 reset 保留、404 不熔断、手续费、中止语义、节流回归等 |
 | `tests/simulation_test.js` | 真实场景模拟（11 场景）：多钱包配置矩阵、完整流程、混合结果、限流恢复 |
 | `tests/test_e2e.py` | Playwright 加载真实扩展 + mock Steam 的端到端测试 + UI 风格断言 |
 | `tests/test_stacking_e2e.py` | 堆叠 + 单种出售端到端测试（同名合并 ×N / 计数 / 逐种串行上架 / 售出移除） |
@@ -65,6 +72,7 @@
 | `tests/test_hidden_e2e.py` | 双开关自动隐藏端到端测试（不可售 / 无底价各自可选，出售集合不受影响） |
 | `tests/test_card_actions_e2e.py` | 单种出售 + 图片优化端到端测试（卡片级出售 / 96px 缩略图 / 视口懒加载） |
 | `tests/test_login_nav_e2e.py` | 登录/库存跳转端到端测试（未登录跳登录页且 goto 回跳 / 已登录直跳库存 / 自定义 appid） |
+| `tests/test_orderbook_e2e.py` | SEE 同款双层 orderbook 端到端测试（真实响应解析 / 零 priceoverview 回退 / 数字 appid / 刷新后缓存命中） |
 
 面板采用 Steam 官方视觉语言：深蓝黑渐变顶栏、蓝色/绿色渐变按钮（对应 Steam 的导航与购买按钮）、
 现代化系统字体栈（`-apple-system / Segoe UI / 微软雅黑`，比 Arial 更精致）、方正小圆角、
@@ -86,7 +94,7 @@
 ## 测试
 
 ```bash
-# 1) 引擎压力/边界测试（25 项，直接读 extension/engine.js）
+# 1) 引擎压力/边界测试（32 项，直接读 extension/engine.js）
 node extension/tests/engine_stress_test.js
 
 # 2) 真实场景模拟测试（11 场景：多钱包配置/完整流程/混合结果/限流恢复）
@@ -95,7 +103,7 @@ node extension/tests/simulation_test.js
 # 3) 端到端隔离测试：加载真实扩展 + mock Steam（需 xvfb 提供显示）
 xvfb-run -a python3.11 extension/tests/test_e2e.py
 
-# 4) 堆叠 + 批量出售端到端测试（同名合并 ×N / 全部串行上架 / 售出移除）
+# 4) 堆叠 + 单种出售端到端测试（同名合并 ×N / 逐种串行上架 / 售出移除）
 xvfb-run -a python3.11 extension/tests/test_stacking_e2e.py
 
 # 5) 检查更新端到端测试（已是最新/发现新版本/失败降级 + 反转色图标）
@@ -112,11 +120,14 @@ xvfb-run -a python3.11 extension/tests/test_login_nav_e2e.py
 
 # 9) 单种出售 + 图片优化端到端测试（卡片级出售 / 96px 缩略图 / 视口懒加载）
 xvfb-run -a python3.11 extension/tests/test_card_actions_e2e.py
+
+# 10) SEE 同款 orderbook 端到端测试（双层 data / 零回退 / 数字 appid / 刷新缓存命中）
+xvfb-run -a python3.11 extension/tests/test_orderbook_e2e.py
 ```
 
-- **压力测试**（29 项）：价格解析（4 种本地化格式）、orderbook 主路径/回退 priceoverview/
-  同名物品缓存共享/404 不触发熔断、手续费与二分反算、钱包发行商费=0 回归、
-  停止语义、可重试/致命错误、429 退避、并发节流不扎堆回归、1000 件大数据量。
+- **压力测试**（32 项）：价格解析（4 种本地化格式）、orderbook 单层/双层真实结构/
+  回退 priceoverview/同名缓存共享/reset 保留缓存/404 不触发熔断、手续费与二分反算、
+  钱包发行商费=0 回归、停止语义、可重试/致命错误、429 退避、并发节流不扎堆回归、1000 件大数据量。
 - **模拟测试**：USD/EUR/UAH/JPY/KRW/RUB/CNY 多钱包配置下的定价自洽、分页库存→底价→
   定价→混合结果出售全流程、致命错误中止、连续 429 恢复、零小数币种矩阵。
 - **端到端测试**（真实 Chromium + 隔离 profile）：扩展加载、MAIN world 注入、面板驱动引擎
@@ -133,6 +144,8 @@ xvfb-run -a python3.11 extension/tests/test_card_actions_e2e.py
   当前页不导航、自定义 appid/contextid。
 - **单种出售 / 图片测试**：卡片级出售只提交本种 assetid、售出移除、另一种仍可单种出售、无出售全部按钮；
   96px 缩略图替代 360px 大图、占位 src + IntersectionObserver 视口懒加载。
+- **orderbook 端到端测试**（10 项）：mock Steam 真实双层响应，验证底价不再回退 `priceoverview`、
+  `qp` 携带数字 appid、卡片显示正确换算价、刷新后 sessionStorage 缓存生效且无 JS 异常。
 
 以 SEE（Steam Economy Enhancer）手续费算法为 oracle 的差分校验：数千组输入 0 不一致。
 
