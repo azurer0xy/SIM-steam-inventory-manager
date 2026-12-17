@@ -324,7 +324,7 @@
 
   const api = {
     meta: {
-      version: '1.0.3',
+      version: '1.0.4',
       currency_code: currencyCode,
       currency_name: currencyName,
       price_unit: priceUnit,
@@ -507,8 +507,26 @@
       });
       if (onProgress && done) onProgress(done, total, null);
 
-      // 自适应节流：429 后加大间隔（上限 5s），成功请求逐步回落 200ms
+      // 自适应节流（v1.0.4 竞态修复）：429 后加大间隔（上限 5s），成功后逐步回落。
+      // 旧实现在 lookup 末尾用覆盖式赋值 `penalty = throttled ? +1500 : -200`，
+      // 并发下有两个竞态：① 一个 worker 的成功(-200)会覆盖另一个刚检测到的 429(+1500)，
+      // 退避被抹掉；② jsonFetch 内部 429 重试会 sleep 6~30s，这段时间 penalty 尚未抬升，
+      // 其他 worker 仍按原间隔猛发请求，放大限流雪崩。
+      // 修复：检测 429 的瞬间立即抬升（noteThrottled），回落改为「时间戳门控的渐进衰减」
+      // ——抬升后 COOLDOWN 窗口内不允许回落，窗口过后每次成功只降一小步，避免抖动。
       let penalty = 0;
+      let penaltyRaisedAt = 0;              // 最近一次抬升的时间戳
+      const PENALTY_COOLDOWN_MS = 4000;     // 抬升后至少保持 4s 才允许回落
+      function noteThrottled() {
+        penalty = Math.min(penalty + 1500, 5000);
+        penaltyRaisedAt = Date.now();
+      }
+      function noteSuccess(nowTs) {
+        // 冷却窗口内不回落；窗口外每次成功只降 100ms（比旧的 -200 更平缓，抗抖动）
+        if (nowTs - penaltyRaisedAt > PENALTY_COOLDOWN_MS && penalty > 0) {
+          penalty = Math.max(0, penalty - 100);
+        }
+      }
       // 缓存脏标记：一个 lookup 写入价格后只标记，批量在每轮结束时落盘。
       // 旧实现每件物品都 savePriceCache()（全量 JSON.stringify + sessionStorage 写入），
       // N 件物品就是 N 次全量序列化 = O(n²)，大库存时主线程明显卡顿（诊断：400 件=400 次）。
@@ -532,7 +550,7 @@
       //   一律 definitive=false —— 失败结果绝不缓存，否则一次限流就把整批物品
       //   永久标记成「无市场价」（真实 bug：底价只抓到 27/139 后全部误判）。
       async function lookup(item) {
-        let throttled = false, result = null, definitive = false;
+        let result = null, definitive = false;
         // orderbook：/market/orderbook?q=Load&qp=["appid","name"] → 整数最小单位
         try {
           // 与 SEE getCurrentOrderBook 完全一致：qp = JSON.stringify([item.appid, market_name])
@@ -542,7 +560,7 @@
           const appidForQp = Number(item.appid);
           const qp = JSON.stringify([isNaN(appidForQp) ? item.appid : appidForQp, item.name]);
           const d = await jsonFetch('/market/orderbook/?q=Load&qp=' + encodeURIComponent(qp));
-          if (d && d.__httpStatus === 429) throttled = true;
+          if (d && d.__httpStatus === 429) noteThrottled();
           // SEE buildOrderBook 读的是 response.data.data（jQuery /ajax 对 orderbook
           // 会再包一层），但不同 Steam 端点版本也可能只有一层 data —— 两种都支持，
           // 之前的 bug 就是只读了一层导致主路径永远失败、静默回退 priceoverview。
@@ -571,7 +589,7 @@
             if (abortRequested || circuitOpen) return { value: null, definitive: false };
             const url = `/market/priceoverview/?appid=${item.appid}&currency=${currencyCode}&market_hash_name=${encodeURIComponent(item.name)}`;
             const d = await jsonFetch(url);
-            if (d && d.__httpStatus === 429) throttled = true;
+            if (d && d.__httpStatus === 429) noteThrottled();
             if (d && d.success) {
               const low = parsePrice(d.lowest_price);
               if (low > 0) {
@@ -591,7 +609,9 @@
             definitive = false; // 网络错误：不下结论，绝不缓存
           }
         }
-        penalty = throttled ? Math.min(penalty + 1500, 5000) : Math.max(0, penalty - 200);
+        // 成功回落走门控衰减：只在距上次 429 超过冷却窗口后小幅降，且不再覆盖式赋值，
+        // 避免并发 worker 之间互相抹掉对方的退避状态。
+        if (result) noteSuccess(Date.now());
         return { value: result, definitive: definitive && !result };
       }
 

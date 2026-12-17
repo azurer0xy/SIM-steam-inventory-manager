@@ -436,15 +436,46 @@
     return out;
   }
 
+  // 图片抓取策略：主 CDN 失败时切备用 CDN 重试一次，再失败才用占位符。
+  // Steam 图标在 cloudflare / akamai 两套 host 上都有镜像，单点 404/超时
+  // 不至于让卡片变破图，提升大库存下的图片加载成功率。
+  // 修复（v1.0.4）：旧实现回退时只写 im.dataset.src 却没写 im.src，而该图已被
+  // observer 取消观察，回退 URL 永远不会发起请求 —— 破图依旧。改为直接写 im.src。
+  function attachImgFallback(im) {
+    im.addEventListener('error', () => {
+      const orig = im.getAttribute('src') || '';
+      const m = /^(https?:)\/\/community\.cloudflare\.steamstatic\.com\/(.*)$/.exec(orig);
+      if (m && !im.dataset.cdnRetry) {
+        im.dataset.cdnRetry = '1';
+        // 第二次失败才落占位符；注意用 once + 新的监听器，避免与本次回退互相触发
+        im.addEventListener('error', () => {
+          const ph = document.createElement('span');
+          ph.className = 'ph'; ph.textContent = '▦'; im.replaceWith(ph);
+        }, { once: true });
+        im.src = 'https://community.akamai.steamstatic.com/' + m[2];
+        return;
+      }
+      const ph = document.createElement('span');
+      ph.className = 'ph'; ph.textContent = '▦'; im.replaceWith(ph);
+    }, { once: true });
+  }
+
   // 图片懒加载：只在卡片滚入可视区域（含 200px 预取）时才设置真实 src。
-  // 大库存场景下避免一次性发起几十个 CDN 图片请求造成卡顿。
-  // 加载失败的图替换为占位符，不留破图。
+  // 首屏 EAGER_IMAGES 张直接设 src，省掉 IntersectionObserver 首帧回调延迟，
+  // 打开面板即有图（v1.0.4 图片速度优化）；其余仍懒加载，避免一次性几十张请求卡顿。
+  const EAGER_IMAGES = 8;
   let imgObserver = null;
   function observeImages() {
     const gridEl = $('grid');
+    // 首屏卡片：真实 src 已在渲染时写入 data-eager-src，这里立即兑现并绑定回退
+    gridEl.querySelectorAll('img.lazyimg[data-eager-src]').forEach((im) => {
+      im.src = im.dataset.eagerSrc;
+      delete im.dataset.eagerSrc;
+      attachImgFallback(im);
+    });
     const lazy = gridEl.querySelectorAll('img.lazyimg[data-src]');
     if (typeof IntersectionObserver === 'undefined') {
-      lazy.forEach((im) => { im.src = im.dataset.src; delete im.dataset.src; });
+      lazy.forEach((im) => { im.src = im.dataset.src; delete im.dataset.src; attachImgFallback(im); });
       return;
     }
     if (!imgObserver) {
@@ -455,28 +486,7 @@
           if (im.dataset.src) {
             im.src = im.dataset.src;
             delete im.dataset.src;
-            // 图片抓取策略：主 CDN 失败时切备用 CDN 重试一次，再失败才用占位符。
-            // Steam 图标在 cloudflare / akamai 两套 host 上都有镜像，单点 404/超时
-            // 不至于让卡片变破图，提升大库存下的图片加载成功率。
-            im.addEventListener('error', () => {
-              const orig = im.getAttribute('src') || '';
-              const m = /^(https?:)\/\/community\.cloudflare\.steamstatic\.com\/(.*)$/.exec(orig);
-              if (m && !im.dataset.cdnRetry) {
-                im.dataset.src = 'https://community.akamai.steamstatic.com/' + m[2];
-                im.dataset.cdnRetry = '1';
-                im.addEventListener('error', () => {
-                  const ph = document.createElement('span');
-                  ph.className = 'ph';
-                  ph.textContent = '▦';
-                  im.replaceWith(ph);
-                }, { once: true });
-                return;
-              }
-              const ph = document.createElement('span');
-              ph.className = 'ph';
-              ph.textContent = '▦';
-              im.replaceWith(ph);
-            }, { once: true });
+            attachImgFallback(im);
           }
           imgObserver.unobserve(im);
         });
@@ -518,11 +528,14 @@
       const noMarket = noPrice && s.items.every((i) => i.no_market);
       // 真实 src 放到 data-src，由 IntersectionObserver 在进入视口时才加载；
       // 先塞 1x1 透明占位，避免一次性发起几十张图片请求把页面拖卡。
+      // 首屏前 8 张改用 data-eager-src + loading=eager：observeImages 立即兑现，
+      // 不等 observer 首帧回调，打开面板时首屏图片零延迟呈现（v1.0.4 提速）。
       const thumb = s.icon_thumb || s.icon_url;
+      const eager = idx < EAGER_IMAGES;
       const img = thumb
-        ? `<img class="lazyimg" data-src="${esc(thumb)}" ` +
+        ? `<img class="lazyimg" data-${eager ? 'eager-' : ''}src="${esc(thumb)}" ` +
           `src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==" ` +
-          `alt="" loading="lazy" decoding="async" width="96" height="96">`
+          `alt="" loading="${eager ? 'eager' : 'lazy'}" decoding="async" width="96" height="96">`
         : `<span class="ph">▦</span>`;
       const wear = s.wear ? `<span class="wear">${esc(s.wear)}</span>` : '';
       const price = noPrice
