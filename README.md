@@ -2,7 +2,7 @@
 
 > 批量出售 Steam 库存的浏览器扩展。引擎直接注入 `steamcommunity.com` 页面内运行，同源请求自带登录态 —— **无后端、无代理、无 API Key、无桌面程序**，就用你自己浏览器的家庭网络。
 
-![version](https://img.shields.io/badge/version-1.0.6-blue)
+![version](https://img.shields.io/badge/version-1.0.7-blue)
 ![platform](https://img.shields.io/badge/platform-Chrome%20%7C%20Edge%20%7C%20Firefox-7289da)
 ![manifest](https://img.shields.io/badge/manifest-V3-orange)
 

@@ -1,10 +1,10 @@
-# Microsoft Edge Add-ons 提交信息速查（SIM v1.0.6）
+# Microsoft Edge Add-ons 提交信息速查（SIM v1.0.7）
 
 依据：https://learn.microsoft.com/en-us/microsoft-edge/extensions/publish/publish-extension
 入口：https://partner.microsoft.com/dashboard/microsoftedge/public/login?ref=dd
 （免费注册；支持用 GitHub 账号登录 Partner Center，认证最多 7 个工作日）
 
-提交包：`steam-batch-seller-v1.0.6.zip`（zip 根目录直接是 `manifest.json`、脚本与 `icons/`，**不要**外面再套一层文件夹）。
+提交包：`steam-batch-seller-v1.0.7.zip`（zip 根目录直接是 `manifest.json`、脚本与 `icons/`，**不要**外面再套一层文件夹）。
 
 ---
 
@@ -91,7 +91,7 @@ trading
 
 ## Step 8 Notes for certification（复制到 Notes for certification）
 ```
-Thank you for reviewing SIM - Steam Inventory Manager (v1.0.6, Manifest V3, open source).
+Thank you for reviewing SIM - Steam Inventory Manager (v1.0.7, Manifest V3, open source).
 
 How to test (a Steam account with Community Market access is required; we cannot supply test credentials because the extension uses the tester's own Steam session):
 1. Sign in to https://steamcommunity.com in Microsoft Edge.

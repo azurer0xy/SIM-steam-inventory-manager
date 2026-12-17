@@ -1,7 +1,9 @@
 # Steam Batch Seller —— 浏览器扩展版（页面内引擎）
 
-当前版本 **v1.0.6（Microsoft Edge Add-ons 商店合规版）**。此前所有 0.x / 内部版本（v1.8.x 之前迭代号）均为
+当前版本 **v1.0.7（货币显示 bug 修复版）**。此前所有 0.x / 内部版本（v1.8.x 之前迭代号）均为
 **Beta**：功能不全或存在已知缺陷，仅供测试，不再维护。
+
+**v1.0.7**：修复所有用户货币被错误显示为乌克兰格里夫纳（UAH）的 bug。引擎改读 Steam 真实钱包字段 `wallet_currency`，兜底改为 USD；面板显示兜底同步修正；测试 mock 对齐真实字段并新增回归用例。
 
 **v1.0.6**：为 Edge 商店上架做的合规优化（不影响功能）：manifest 短描述改英文、补 `short_name` / `homepage_url`，
 新增 [隐私政策](https://github.com/azurer0xy/steam-inventory-manager/blob/main/docs/PRIVACY.md)、
