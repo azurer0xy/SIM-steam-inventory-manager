@@ -31,7 +31,7 @@ function buildEnv(wallet, handlers) {
   const windowObj = {
     g_steamID: '76561198000000000', g_sessionID: 'SIMSESSION',
     g_rgWalletInfo: Object.assign({
-      wallet_currency_code: 1, wallet_fee_percent: 0.05,
+      wallet_currency: 1, wallet_fee_percent: 0.05,
       wallet_publisher_fee_percent_default: 0.10, wallet_fee_minimum: 1, wallet_fee_base: 0,
     }, wallet || {}),
   };
@@ -77,13 +77,13 @@ function invPage(items, more) {
 
 // 各钱包配置下：给定 received=1000 的 plan，验证手续费与反算自洽
 const WALLETS = [
-  { label: 'USD 美国(floor,10%pub)', cfg: { wallet_currency_code: 1 } },
-  { label: 'EUR 欧洲(floor,10%pub)', cfg: { wallet_currency_code: 3 } },
-  { label: 'UAH 乌克兰(round)', cfg: { wallet_currency_code: 18 } },
-  { label: 'JPY 日本(round,零小数)', cfg: { wallet_currency_code: 8 } },
-  { label: 'KRW 韩国(round,零小数)', cfg: { wallet_currency_code: 28 } },
-  { label: 'RUB 俄罗斯(floor)', cfg: { wallet_currency_code: 5, wallet_publisher_fee_percent_default: 0.05 } },
-  { label: 'CNY 中国(floor)', cfg: { wallet_currency_code: 22, wallet_publisher_fee_percent_default: 0 } },
+  { label: 'USD 美国(floor,10%pub)', cfg: { wallet_currency: 1 } },
+  { label: 'EUR 欧洲(floor,10%pub)', cfg: { wallet_currency: 3 } },
+  { label: 'UAH 乌克兰(round)', cfg: { wallet_currency: 18 } },
+  { label: 'JPY 日本(round,零小数)', cfg: { wallet_currency: 8 } },
+  { label: 'KRW 韩国(round,零小数)', cfg: { wallet_currency: 28 } },
+  { label: 'RUB 俄罗斯(floor)', cfg: { wallet_currency: 5, wallet_publisher_fee_percent_default: 0.05 } },
+  { label: 'CNY 中国(floor)', cfg: { wallet_currency: 22, wallet_publisher_fee_percent_default: 0 } },
 ];
 
 async function scenarioWalletMatrix() {
@@ -116,7 +116,7 @@ async function scenarioFullFlow() {
       { name: 'Case Hardened <b>tag</b>', market_fee: 0.05, amount: 1 },
     ];
     let page = 0;
-    const { api, state } = buildEnv({ wallet_currency_code: 1 }, {
+    const { api, state } = buildEnv({ wallet_currency: 1 }, {
       inventory: () => {
         page++;
         return page === 1 ? invPage(inv.slice(0, 2), true) : invPage(inv.slice(2), false);
@@ -139,7 +139,7 @@ async function scenarioFullFlow() {
 
 async function scenarioFatalAbort() {
   try {
-    const { api } = buildEnv({ wallet_currency_code: 18 }, {
+    const { api } = buildEnv({ wallet_currency: 18 }, {
       sell: (body, n) => n === 2 ? { success: false, message: 'Error: session mismatch, please log in' }
                                  : { success: true },
     });
@@ -156,7 +156,7 @@ async function scenarioFatalAbort() {
 async function scenarioRateLimitRecovery() {
   try {
     let n = 0;
-    const { api, state } = buildEnv({ wallet_currency_code: 1 }, {
+    const { api, state } = buildEnv({ wallet_currency: 1 }, {
       price: (k) => (k <= 2 ? { __status: 429, body: {} } : { success: true, lowest_price: '$7.00' }),
     });
     const items = [{ appid: '730', contextid: '2', name: 'X', lowest: null }];
@@ -170,7 +170,7 @@ async function scenarioRateLimitRecovery() {
 async function scenarioZeroDecimal() {
   try {
     for (const code of [8, 28, 29, 30]) {
-      const { api } = buildEnv({ wallet_currency_code: code });
+      const { api } = buildEnv({ wallet_currency: code });
       const item = { name: 'X', assetid: 'a', appid: '730', contextid: '2', amount: 1,
                      market_fee: null, lowest: 1234 };
       const p = api.plan([item], {})[0];
@@ -182,6 +182,26 @@ async function scenarioZeroDecimal() {
     }
     report('零小数币种矩阵：JPY/KRW/VND/IDR 定价正常', true, '4 币种 price_unit=1');
   } catch (e) { report('零小数币种矩阵：JPY/KRW/VND/IDR 定价正常', false, e.message); }
+}
+
+async function scenarioCurrencyField() {
+  // bug 回归：真实 Steam 页面的钱包字段是 wallet_currency（内部货币 ID），
+  // 旧版本误读成不存在的 wallet_currency_code 且兜底写死 18(UAH)，导致所有用户
+  // 都显示乌克兰货币。这里锁住「字段缺失兜底 USD」与「正确字段优先」两条行为。
+  try {
+    const hasValue = buildEnv({ wallet_currency: 22 }); // 22=CNY
+    assert(hasValue.api.meta.currency_code === 22, 'wallet_currency=22 应读出 CNY(22), 实际 ' + hasValue.api.meta.currency_code);
+    assert(hasValue.api.meta.currency_name === 'CNY', '货币名应为 CNY, 实际 ' + hasValue.api.meta.currency_name);
+
+    const missing = buildEnv({ wallet_currency: undefined });
+    assert(missing.api.meta.currency_code === 1, '字段缺失应兜底 USD(1) 而非 UAH(18), 实际 ' + missing.api.meta.currency_code);
+    assert(missing.api.meta.currency_name === 'USD', '字段缺失货币名应为 USD, 实际 ' + missing.api.meta.currency_name);
+
+    const legacy = buildEnv({ wallet_currency: undefined, wallet_currency_code: 3 }); // 兼容旧 mock
+    assert(legacy.api.meta.currency_code === 3, '兼容分支应读到 wallet_currency_code=3(EUR), 实际 ' + legacy.api.meta.currency_code);
+
+    report('货币字段读取：wallet_currency 优先 / 缺失兜底 USD 而非 UAH / 旧字段兼容', true, 'CNY + USD兜底 + EUR兼容');
+  } catch (e) { report('货币字段读取：wallet_currency 优先 / 缺失兜底 USD 而非 UAH / 旧字段兼容', false, e.message); }
 }
 
 async function run() {
@@ -196,6 +216,8 @@ async function run() {
   await scenarioRateLimitRecovery();
   console.log('\n-- 场景 5：零小数币种矩阵 --');
   await scenarioZeroDecimal();
+  console.log('\n-- 场景 6：货币字段读取（UAH bug 回归）--');
+  await scenarioCurrencyField();
 
   const failed = sceneResults.filter((r) => !r.ok);
   console.log('\n=== 结果：' + (sceneResults.length - failed.length) + '/' + sceneResults.length + ' 场景通过 ===');

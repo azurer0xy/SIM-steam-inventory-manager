@@ -94,7 +94,7 @@ function makeEnv(opts = {}) {
   }
 
   const wallet = Object.assign({
-    wallet_currency_code: 18,
+    wallet_currency: 18,
     wallet_fee_percent: 0.05,
     wallet_publisher_fee_percent_default: 0.10,
     wallet_fee_minimum: 1,
@@ -499,7 +499,7 @@ async function run() {
     // 与 SEE 对齐：字段存在（含 0）即用，仅 null/undefined 才回退。
     for (const code of [1, 18]) { // 1=USD(floor), 18=UAH(round)
       const env = makeEnv({ wallet: {
-        wallet_currency_code: code,
+        wallet_currency: code,
         wallet_fee_percent: 0.05,
         wallet_publisher_fee_percent_default: 0, // 关键：钱包默认发行商费为 0
         wallet_fee_minimum: 1,
@@ -587,7 +587,7 @@ async function run() {
     // 默认定价 = 跟随市场在售最低价：压价 0 时买家挂牌价应正好等于 lowest；
     // 压价 1 时低 1 个最小单位（排最前最快成交）。两种取整币种都要成立。
     for (const code of [1, 18]) { // 1=USD(floor), 18=UAH(round)
-      const env = makeEnv({ wallet: { wallet_currency_code: code } });
+      const env = makeEnv({ wallet: { wallet_currency: code } });
       const item = { name: 'A', assetid: 'a', appid: '730', contextid: '2',
                      amount: 1, market_fee: null, lowest: 5000 };
       const p0 = env.api.plan([item], { priceMode: 'undercut', undercut: 0 })[0];
@@ -764,7 +764,7 @@ async function run() {
   });
 
   await test('零小数币种：JPY 价格不 ×100（SEE 币种清单）', async () => {
-    const env = makeEnv({ wallet: { wallet_currency_code: 8 },
+    const env = makeEnv({ wallet: { wallet_currency: 8 },
       priceHandler: () => ({ success: true, lowest_price: '\u00a51,234' }) });
     const items = [{ appid: '730', contextid: '2', name: 'X', lowest: null }];
     await env.api.fetchPrices(items, 1);

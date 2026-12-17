@@ -389,7 +389,7 @@
   let selling = false;
   let busy = false;
   let statusOk = false;
-  $('ver').textContent = 'v' + ((window.SteamSeller && window.SteamSeller.meta.version) || '1.0.6');
+  $('ver').textContent = 'v' + ((window.SteamSeller && window.SteamSeller.meta.version) || '1.0.7');
 
   function log(msg) {
     logEl.textContent += '\n' + String(msg);
@@ -517,7 +517,7 @@
     const keyset = new Set(stacks.map((s) => s.key));
     Array.from(selected).forEach((k) => { if (!keyset.has(k)) selected.delete(k); });
     Array.from(qtyMap.keys()).forEach((k) => { if (!keyset.has(k)) qtyMap.delete(k); });
-    const cur = (window.SteamSeller && window.SteamSeller.meta || {}).currency_code || 18;
+    const cur = (window.SteamSeller && window.SteamSeller.meta || {}).currency_code ?? 1;
     const total = shown.length;
     $('kindcnt').textContent = String(stacks.length);
     $('itemcnt').textContent = String(total);
@@ -931,7 +931,7 @@
     const card = $('grid').children[idx];
     if (!card || !card.classList || !card.classList.contains('card') || card.dataset.priced === '1') return;
     card.dataset.priced = '1';
-    const cur = (window.SteamSeller && window.SteamSeller.meta || {}).currency_code || 18;
+    const cur = (window.SteamSeller && window.SteamSeller.meta || {}).currency_code ?? 1;
     const pr = card.querySelector('.pr');
     if (pr) pr.innerHTML = `${esc(fmt(it.lowest, cur))} <small>/ 件</small>`;
     card.classList.remove('no-price');
@@ -1003,7 +1003,7 @@
     const chosen = sellableItems();
     if (!chosen.length) { log('暂无有市场价的物品，请先抓底价'); return; }
     const plans = window.SteamSeller.plan(chosen, opts());
-    const cur = (window.SteamSeller.meta || {}).currency_code || 18;
+    const cur = (window.SteamSeller.meta || {}).currency_code ?? 1;
     const ok = plans.filter((p) => p.ok);
     const bad = plans.filter((p) => !p.ok);
     const recv = ok.reduce((s, p) => s + p.received * p.amount, 0);

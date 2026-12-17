@@ -30,7 +30,7 @@ INV = {
 }
 PAGE = """<!DOCTYPE html><html><body><script>
 window.g_steamID='76561198000000000';window.g_sessionID='TESTSESSION';
-window.g_rgWalletInfo={wallet_currency_code:1,wallet_fee_percent:0.05,
+window.g_rgWalletInfo={wallet_currency:1,wallet_fee_percent:0.05,
 wallet_publisher_fee_percent_default:0.10,wallet_fee_minimum:1,wallet_fee_base:0};
 document.cookie='sessionid=TESTSESSION';</script><h1>Mock Steam</h1></body></html>"""
 

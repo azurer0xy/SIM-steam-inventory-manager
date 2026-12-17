@@ -16,7 +16,7 @@
 (function () {
   'use strict';
 
-  // 手续费用 round（而非 floor）的币种；UAH(18) 在内 —— 用户钱包正是 UAH
+  // 手续费用 round（而非 floor）的币种；UAH(18) 在内（2025-12 Steam 新规）
   const ROUND_CODES = ['JPY', 'IDR', 'UAH', 'CLP', 'COP', 'TWD', 'KZT', 'CRC', 'UYU', 'KRW', 'VND'];
   // 参考 Nuklon/Steam-Economy-Enhancer 的币种清单：这些币种在 Steam 价格字符串里
   // 不带 2 位小数（SEE 注释中的 unit 字段是手续费取整步长，不是小数位，勿混用）。
@@ -31,7 +31,12 @@
   };
 
   const wallet = window.g_rgWalletInfo || {};
-  const currencyCode = Number(wallet.wallet_currency_code || 18);
+  // Steam 页面 g_rgWalletInfo 的真实字段是 wallet_currency（内部货币 ID：1=USD, 3=EUR, 18=UAH, 22=CNY…），
+  // 与 SEE 一致。旧版本误读成不存在的 wallet_currency_code，且兜底写死 18(UAH)，导致所有用户都显示乌克兰货币。
+  // 这里改为读 wallet_currency，并用 ?? 兜底（避免 0 被 falsy 误判），默认 USD(1)。
+  // 保留对 wallet_currency_code 的兼容仅为照顾旧测试 mock，真实环境永远走 wallet_currency。
+  const rawCurrency = wallet.wallet_currency != null ? wallet.wallet_currency : wallet.wallet_currency_code;
+  const currencyCode = Number(rawCurrency != null ? rawCurrency : 1);
   const currencyName = CODE_TO_NAME[currencyCode] || 'USD';
   const useRound = ROUND_CODES.includes(currencyName);
   // 钱包字段的合法值可能是 0（尤其 publisher_fee=0、fee_base=0）。
@@ -324,7 +329,7 @@
 
   const api = {
     meta: {
-      version: '1.0.6',
+      version: '1.0.7',
       currency_code: currencyCode,
       currency_name: currencyName,
       price_unit: priceUnit,

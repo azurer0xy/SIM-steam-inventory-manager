@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "SIM - Steam Inventory Manager",
-  "version": "1.0.6",
+  "version": "1.0.7",
   "description": "Batch-list Steam Community Market items at the lowest price with multi-select; in-page engine, no backend or API keys.",
   "short_name": "SIM",
   "homepage_url": "https://github.com/azurer0xy/steam-inventory-manager",
