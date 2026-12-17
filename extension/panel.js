@@ -4,9 +4,11 @@
  * 直接调用同源注入的 window.SteamSeller。UI 用 Shadow DOM 隔离，避免与
  * Steam 页面样式互相污染。不依赖任何 chrome.* API，也不需要后台通信。
  *
- * 出售交互：同种物品（market_hash_name + 磨损）堆叠成一张卡片，显示 ×N；
- * 只在每张卡片点「出售本种 ×N」逐件串行上架该种物品（引擎内建 1.2–1.8s
- * 随机间隔，不并发）。不做「出售全部」——按种出售更可控、风控更低。
+ * 出售交互：同种物品（market_hash_name + 磨损）堆叠成一张卡片，显示 ×N。
+ * 两种出售方式（共用引擎串行上架，1.2–1.8s 随机间隔，不并发）：
+ *   1) 勾选多张卡片后点「一键出售选中」批量上架；
+ *   2) 点单张卡片「出售本种 ×N」只上架该种。
+ * UI 重心：筛选/定价压缩成紧凑工具条，主体留给待售物品网格。
  * ========================================================================== */
 (function () {
   'use strict';
@@ -68,20 +70,20 @@
       /* 悬浮球：Steam 官方图标颜色反转版（浅色渐变底 + 深蓝 logo） */
       .fab {
         position: fixed; right: 22px; bottom: 22px; z-index: 2147483647;
-        width: 58px; height: 58px; border-radius: 50%; cursor: pointer;
-        border: 2px solid #8fd0f7;
-        background: radial-gradient(circle at 34% 28%, #ffffff, #d9e8f3 72%);
-        display: flex; align-items: center; justify-content: center; padding: 0;
-        box-shadow: 0 4px 16px rgba(0,0,0,.7), inset 0 1px 2px rgba(255,255,255,.9);
+        width: 58px; height: 58px; border-radius: 14px; cursor: pointer;
+        border: none; padding: 0;
+        background: none; display: flex; align-items: center; justify-content: center;
+        box-shadow: 0 4px 16px rgba(0,0,0,.7);
         transition: transform .14s ease, box-shadow .14s ease;
       }
+      .fab img { display: block; pointer-events: none; }
       .fab:hover { transform: translateY(-2px);
-        box-shadow: 0 7px 22px rgba(143,208,247,.5), inset 0 1px 2px rgba(255,255,255,1); }
+        box-shadow: 0 7px 22px rgba(143,208,247,.5); }
 
       /* 面板 */
       .panel {
         position: fixed; right: 22px; bottom: 90px; z-index: 2147483647;
-        width: 412px; max-width: calc(100vw - 32px); max-height: 84vh;
+        width: 468px; max-width: calc(100vw - 32px); max-height: 88vh;
         display: none; flex-direction: column;
         background: #1b2838; color: #c7d5e0;
         border: 1px solid #3d6a8a; border-radius: 4px;
@@ -154,6 +156,12 @@
       .invbar .hide { font-size:11px; color:#d8b25a; }
       .row { display:flex; gap:9px; margin-top:10px; }
       .row > * { flex:1; min-width:0; }
+      /* 紧凑工具条：一行放下筛选/操作/定价，把纵向空间留给物品网格 */
+      .toolrow { display:flex; gap:6px; margin-top:8px; }
+      .toolrow select, .toolrow input { flex:1; min-width:0; padding:7px 8px;
+        font-size:12.5px; }
+      .toolrow input[type="number"] { flex:0 0 86px; text-align:center; }
+      .toolrow button.act { flex:0 0 auto; padding:7px 12px; font-size:12.5px; }
       select, input { width:100%; padding:9px 10px; border-radius:3px;
         background:#0e1621; color:#e2e8ee; border:1px solid #3d6a8a; font-size:13px;
         font-family:inherit; box-shadow:inset 0 1px 4px rgba(0,0,0,.55); }
@@ -188,7 +196,7 @@
       .invbar .cnt { font-size:12px; color:#9fb0bd; }
       .invbar .cnt b { color:#fff; font-size:13px; }
       .grid { display:grid; grid-template-columns:repeat(2,1fr); gap:9px;
-        margin-top:8px; max-height:300px; overflow-y:auto; padding:2px 3px 4px 0; }
+        margin-top:8px; max-height:52vh; overflow-y:auto; padding:2px 3px 4px 0; }
       .card { position:relative; background:#223247; border:1px solid #2a475e;
         border-radius:4px; overflow:hidden;
         box-shadow:0 1px 4px rgba(0,0,0,.4); transition:border-color .14s, transform .14s; }
@@ -218,6 +226,40 @@
       .card .sellone:hover:not(:disabled) { background:rgba(102,192,244,.26); color:#fff; }
       .card .sellone:disabled { opacity:.4; cursor:not-allowed; }
 
+      /* 自定义出售数量 */
+      .card .qtyrow { display:flex; align-items:center; gap:6px; margin-top:8px; }
+      .card .qty { width:56px; padding:4px 6px; font-size:11px; border-radius:3px;
+        background:#0e1621; color:#e2e8ee; border:1px solid #3d6a8a; font-family:inherit;
+        box-shadow:inset 0 1px 3px rgba(0,0,0,.5); }
+      .card .qty:focus { outline:none; border-color:#66c0f4; }
+      .card .qty:disabled { opacity:.4; }
+      .card .qtymax { font-size:10.5px; color:#8f98a0; }
+
+      /* 卡片多选：左上角勾选框 + 选中高亮 */
+      .card .chkwrap { position:absolute; top:6px; left:6px; z-index:2;
+        width:20px; height:20px; display:flex; align-items:center; justify-content:center;
+        background:rgba(14,22,33,.82); border:1px solid #417a9b; border-radius:4px;
+        cursor:pointer; transition:border-color .12s; }
+      .card .chkwrap:hover { border-color:#66c0f4; }
+      .card .chkwrap input { width:13px; height:13px; margin:0; cursor:pointer;
+        accent-color:#66c0f4; }
+      .card.sel { border-color:#66c0f4;
+        box-shadow:0 0 0 1px #66c0f4, 0 1px 4px rgba(0,0,0,.4); }
+
+      /* 紧凑工具条：筛选与开关收进小控件，重心留给网格 */
+      .chinline { display:flex; gap:16px; margin-top:9px; }
+      .chinline label.mini { display:flex; align-items:center; gap:5px; margin:0;
+        font-size:11.5px; color:#9fb0bd; cursor:pointer; font-weight:500; }
+      .chinline label.mini input { width:auto; flex:0 0 auto; margin:0; cursor:pointer;
+        accent-color:#66c0f4; }
+      .selops { display:flex; align-items:center; gap:6px; }
+      .selops button { padding:2px 10px; font-size:11px; cursor:pointer; font-family:inherit;
+        background:rgba(102,192,244,.12); color:#8fd0f7;
+        border:1px solid #417a9b; border-radius:3px; }
+      .selops button:hover { background:rgba(102,192,244,.26); color:#fff; }
+      .invbar .cnt b { color:#fff; }
+      .invbar .cnt .selc { color:#d8b25a; }
+
       /* 出售区常驻底部 */
       .sellzone { position:sticky; bottom:-16px; z-index:5; margin-top:6px;
         padding:11px 0 16px; background:linear-gradient(to top,#1b2838 84%,rgba(27,40,56,0)); }
@@ -238,10 +280,12 @@
         border-left:2px solid #d8b25a; border-radius:2px; }
       .hidden { display:none !important; }
     </style>
-    <button class="fab" id="fab" title="批量出售面板" aria-label="打开批量出售面板"><svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true" style="pointer-events:none;display:block" fill="#1b2838"><path d="M11.979 0C5.678 0 .511 4.86.022 11.037l6.432 2.658c.545-.371 1.203-.59 1.912-.59.063 0 .125.004.188.006l2.861-4.142V8.91c0-2.495 2.028-4.524 4.524-4.524 2.494 0 4.524 2.031 4.524 4.527s-2.03 4.525-4.524 4.525h-.105l-4.076 2.911c0 .052.004.105.004.159 0 1.875-1.515 3.396-3.39 3.396-1.635 0-3.016-1.173-3.331-2.727L.436 15.27C1.862 20.307 6.486 24 11.979 24c6.627 0 11.999-5.373 11.999-12S18.605 0 11.979 0zM7.54 18.21l-1.473-.61c.262.543.714.999 1.314 1.25 1.297.539 2.793-.076 3.332-1.375.263-.63.264-1.319.005-1.949s-.75-1.121-1.377-1.383c-.624-.26-1.29-.249-1.878-.03l1.523.63c.956.4 1.409 1.5 1.009 2.455-.397.957-1.497 1.41-2.454 1.012H7.54zm11.415-9.303c0-1.662-1.353-3.015-3.015-3.015-1.665 0-3.015 1.353-3.015 3.015 0 1.665 1.35 3.015 3.015 3.015 1.663 0 3.015-1.35 3.015-3.015zm-5.273-.005c0-1.252 1.013-2.266 2.265-2.266 1.249 0 2.266 1.014 2.266 2.266 0 1.251-1.017 2.265-2.266 2.265-1.253 0-2.265-1.014-2.265-2.265z"/></svg></button>
+    <button class="fab" id="fab" title="SIM · Steam Inventory Manager" aria-label="打开 SIM 批量出售面板"><img src="data:image/png;base64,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" width="56" height="56" alt="" aria-hidden="true" style="pointer-events:none;display:block"></button>
     <div class="panel" id="panel">
       <div class="hd">
-        <div class="ttl"><span class="mark"></span><b>批量出售引擎</b><small id="ver"></small>
+        <div class="ttl"><span class="mark"></span><b>SIM</b>
+          <small title="Steam Inventory Manager">Steam Inventory Manager</small>
+          <small id="ver"></small>
           <button class="upd" id="upd" title="检查 GitHub 最新版本">检查更新</button></div>
         <button class="x" id="x" aria-label="关闭">×</button>
       </div>
@@ -250,63 +294,66 @@
         <div class="row"><button class="act" id="loginbtn">检测登录态…</button></div>
         <div class="updatebar hidden" id="updatebar"></div>
 
-        <div class="hd2">库存来源</div>
-        <label for="game">游戏</label>
-        <select id="game">
-          <option value="730_2">CS2</option>
-          <option value="570_2">Dota 2</option>
-          <option value="440_2">TF2</option>
-          <option value="753_6">Steam 卡牌</option>
-          <option value="custom">自定义 appid / contextid</option>
-        </select>
+        <div class="toolrow">
+          <select id="game" title="游戏 / 库存来源">
+            <option value="730_2">CS2</option>
+            <option value="570_2">Dota 2</option>
+            <option value="440_2">TF2</option>
+            <option value="753_6">Steam 卡牌</option>
+            <option value="custom">自定义 appid / contextid</option>
+          </select>
+          <select id="catfilter" title="按类型筛选展示，不影响实际出售集合">
+            <option value="all">全部物品</option>
+            <option value="case">仅武器箱</option>
+            <option value="notcase">排除武器箱</option>
+          </select>
+          <button class="act" id="inv" title="抓取当前游戏的库存">抓库存</button>
+          <button class="act" id="price" title="抓取可售物品的市场底价">抓底价</button>
+        </div>
+        <div class="chinline">
+          <label class="mini" for="hideunsellable" title="仅影响展示，不影响实际出售集合">
+            <input type="checkbox" id="hideunsellable" checked>隐藏不可售</label>
+          <label class="mini" for="hidepriceless" title="抓完底价后生效；仅影响展示，不影响实际出售集合">
+            <input type="checkbox" id="hidepriceless" checked>隐藏无底价</label>
+        </div>
         <div class="row hidden" id="customrow">
           <div><label for="appid">appid</label><input id="appid" type="number" value="730" min="1"></div>
           <div><label for="ctx">contextid</label><input id="ctx" type="number" value="2" min="1"></div>
         </div>
-        <label for="catfilter">物品分类</label>
-        <select id="catfilter" title="按类型筛选展示，不影响实际出售集合">
-          <option value="all">全部物品</option>
-          <option value="case">仅武器箱（Case / 容器）</option>
-          <option value="notcase">排除武器箱</option>
-        </select>
-        <label class="chk" for="hideunsellable" title="仅影响展示，不影响实际出售集合">
-          <input type="checkbox" id="hideunsellable" checked>
-          <span>自动隐藏不可售物品（不可市场出售 / 不可交易）</span>
-        </label>
-        <label class="chk" for="hidepriceless" title="抓完底价后生效；仅影响展示，不影响实际出售集合">
-          <input type="checkbox" id="hidepriceless" checked>
-          <span>自动隐藏无底价物品（抓完底价后生效）</span>
-        </label>
-        <div class="row">
-          <button class="act" id="inv">抓库存</button>
-          <button class="act" id="price">抓底价</button>
-        </div>
-
-        <div class="hd2">定价策略</div>
-        <div class="row">
-          <div><label for="mode">定价模式</label>
-            <select id="mode"><option value="undercut">跟随市场最低价</option><option value="fixed">固定到手价</option></select>
-          </div>
-          <div><label for="under" id="lblUnd">压价（0=按最低价）</label><input id="under" type="number" value="0" min="0"></div>
+        <div class="toolrow">
+          <select id="mode" title="定价模式">
+            <option value="undercut">跟随市场最低价</option>
+            <option value="fixed">固定到手价</option>
+          </select>
+          <input id="under" type="number" value="0" min="0" title="压价：0=按最低价；1=低 1 个最小单位（排最前最快成交）">
+          <button class="act" id="preview" title="按当前定价模式预览全部卡片价格">预览定价</button>
         </div>
         <div class="row hidden" id="fixedrow">
           <div><label for="fixedp">固定到手价（最小单位）</label><input id="fixedp" type="number" value="100" min="1"></div>
           <div><label for="minr">最低到手（最小单位）</label><input id="minr" type="number" value="0" min="0"></div>
         </div>
-        <div class="row" id="minrow"><div><label for="minr2">最低到手（最小单位）</label><input id="minr2" type="number" value="0" min="0"></div><div></div></div>
-        <div class="row"><button class="act" id="preview">预览定价</button></div>
+        <div class="row hidden" id="minrow"><div><label for="minr2">最低到手（最小单位）</label><input id="minr2" type="number" value="0" min="0"></div><div></div></div>
         <div class="sum" id="sum" style="display:none"></div>
 
         <div id="pickarea" class="hidden">
           <div class="hd2">待售物品（同种已堆叠）</div>
-          <div class="invbar"><span class="cnt">共 <b id="kindcnt">0</b> 种 / <b id="itemcnt">0</b> 件</span><span class="hide" id="hidetip"></span></div>
+          <div class="invbar">
+            <span class="cnt">共 <b id="kindcnt">0</b> 种 / <b id="itemcnt">0</b> 件 ·
+              已选 <b class="selc" id="selcnt">0</b> 件</span>
+            <span class="selops">
+              <span class="hide" id="hidetip"></span>
+              <button id="selall" type="button">全选</button>
+              <button id="selnone" type="button">清空</button>
+            </span>
+          </div>
           <div class="grid" id="grid"></div>
         </div>
 
         <div class="sellzone">
           <div class="hd2">执行出售（不可逆，请核对预览）</div>
-          <div class="hint">在上方每张卡片点「出售本种 ×N」，只上架该种物品。</div>
+          <div class="hint">堆叠卡片可自定义出售数量；勾选后「一键出售选中」批量上架，或点单卡「出售本种」。均为逐件串行。</div>
           <div class="row">
+            <button class="act sell" id="sellsel" disabled>一键出售选中（0 件）</button>
             <button class="act stop" id="stop" disabled>停止</button>
           </div>
         </div>
@@ -327,6 +374,8 @@
   const RELEASES_URL = 'https://github.com/' + REPO + '/releases';
   let items = [];
   let stacks = [];               // 堆叠后的展示数据（每组含 items[] 与 count）
+  const selected = new Set();    // 已勾选的堆叠 key（跨重渲染保持）
+  const qtyMap = new Map();      // 每种自定义出售数量（key → N；缺省=全部）
   let hiddenInfo = { total: 0, hidden: 0, reasons: {} }; // 引擎层过滤统计
   let pricesLoaded = false;      // 未抓底价前不隐藏「无市场价」，避免误导
   let selling = false;
@@ -411,7 +460,7 @@
     lazy.forEach((im) => imgObserver.observe(im));
   }
 
-  // 渲染堆叠网格（无多选，纯展示）
+  // 渲染堆叠网格（卡片带多选勾选框）
   function renderGrid() {
     const area = $('pickarea');
     const grid = $('grid');
@@ -419,9 +468,20 @@
     const hiddenTotal = items.length - shown.length;
     $('hidetip').textContent = hiddenTotal ? `已自动隐藏 ${hiddenTotal} 件` : '';
     // 即使无物品也要清空旧卡片 DOM，避免售出后残留
-    if (!shown.length) { grid.innerHTML = ''; area.classList.toggle('hidden', !items.length); return; }
+    if (!shown.length) {
+      grid.innerHTML = '';
+      area.classList.toggle('hidden', !items.length);
+      stacks = [];
+      selected.clear();
+      updateSelUI();
+      return;
+    }
     area.classList.remove('hidden');
     stacks = buildStacks(shown);
+    // 清掉已不存在的堆叠勾选与数量（售出/被筛选隐藏后）
+    const keyset = new Set(stacks.map((s) => s.key));
+    Array.from(selected).forEach((k) => { if (!keyset.has(k)) selected.delete(k); });
+    Array.from(qtyMap.keys()).forEach((k) => { if (!keyset.has(k)) qtyMap.delete(k); });
     const cur = (window.SteamSeller && window.SteamSeller.meta || {}).currency_code || 18;
     const total = shown.length;
     $('kindcnt').textContent = String(stacks.length);
@@ -443,20 +503,60 @@
         : `${esc(fmt(priced[0].lowest, cur))} <small>/ 件</small>`;
       const stackCount = priced.length || s.items.length;
       const stackTag = stackCount > 1 ? `<span class="stack">×${stackCount}</span>` : '';
-      const oneLabel = noPrice ? '本种无底价' : ('出售本种' + (priced.length > 1 ? ' ×' + priced.length : ''));
-      return `<div class="card${noPrice ? ' no-price' : ''}">
+      // 自定义出售数量：堆叠 >1 件时显示，缺省=全部；同时作用于单种出售与一键出售
+      const qty = Math.min(Math.max(1, Number(qtyMap.get(s.key)) || stackCount), stackCount);
+      qtyMap.set(s.key, qty);
+      const oneLabel = noPrice ? '本种无底价'
+        : (qty > 1 ? '出售本种 ×' + qty : '出售本种');
+      const qtyRow = (!noPrice && stackCount > 1)
+        ? `<div class="qtyrow"><input type="number" class="qty" data-i="${idx}" ` +
+          `min="1" max="${stackCount}" value="${qty}"${busy || selling ? ' disabled' : ''}>` +
+          `<span class="qtymax">/ ${stackCount} 件</span></div>`
+        : '';
+      const isSel = selected.has(s.key);
+      const lock = busy || selling ? ' disabled' : '';
+      return `<div class="card${noPrice ? ' no-price' : ''}${isSel ? ' sel' : ''}">
         <div class="wearbar"></div>
+        <label class="chkwrap" title="勾选后可一键出售选中物品">
+          <input type="checkbox" class="chk" data-i="${idx}"${isSel ? ' checked' : ''}${lock}>
+        </label>
         ${stackTag}
         <div class="img">${img}</div>
         <div class="meta">
           ${wear}
           <div class="nm" title="${esc(s.name)}">${esc(s.name)}</div>
           <div class="pr">${price}</div>
+          ${qtyRow}
           <button class="sellone" data-i="${idx}"${noPrice || busy || selling ? ' disabled' : ''}>${oneLabel}</button>
         </div>
       </div>`;
     }).join('');
     observeImages();
+    updateSelUI();
+  }
+
+  // 选中堆叠中「可售且有底价」的物品，按每种自定义数量展开
+  function stackChosen(s) {
+    const priced = s.items.filter((i) => i.sellable !== false && i.lowest);
+    const max = priced.length || s.items.length;
+    const qty = Math.min(Math.max(1, Number(qtyMap.get(s.key)) || max), max);
+    return priced.slice(0, qty);
+  }
+  function selectedSellableItems() {
+    return stacks.filter((s) => selected.has(s.key))
+      .reduce((acc, s) => acc.concat(stackChosen(s)), []);
+  }
+
+  // 同步勾选计数与「一键出售选中」按钮文案/可用态
+  function updateSelUI() {
+    const n = selectedSellableItems().length;
+    const cnt = $('selcnt');
+    if (cnt) cnt.textContent = String(n);
+    const btn = $('sellsel');
+    if (btn) {
+      btn.textContent = `一键出售选中（${n} 件）`;
+      btn.disabled = !n || busy || selling || !statusOk;
+    }
   }
 
   function refreshSell() {
@@ -464,14 +564,20 @@
     $('inv').disabled = busy || selling;
     $('price').disabled = busy || selling;
     refreshCardButtons();
+    // 多选勾选框与一键出售按钮同步锁定态
+    $('grid').querySelectorAll('.chk').forEach((c) => { c.disabled = busy || selling; });
+    updateSelUI();
   }
 
-  // 只更新卡片按钮状态，避免重建整张网格导致图片重新加载。
+  // 只更新卡片按钮状态与数量文案，避免重建整张网格导致图片重新加载。
   function refreshCardButtons() {
     $('grid').querySelectorAll('.sellone').forEach((b) => {
       const s = stacks[Number(b.dataset.i)];
-      const ok = s && s.items.some((i) => i.sellable !== false && i.lowest);
+      if (!s) return;
+      const ok = s.items.some((i) => i.sellable !== false && i.lowest);
       b.disabled = !ok || busy || selling;
+      const qty = Math.min(Math.max(1, Number(qtyMap.get(s.key)) || s.items.length), s.items.length);
+      b.textContent = !ok ? '本种无底价' : (qty > 1 ? `出售本种 ×${qty}` : '出售本种');
     });
   }
 
@@ -591,7 +697,7 @@
     const fixed = $('mode').value === 'fixed';
     $('fixedrow').classList.toggle('hidden', !fixed);
     $('minrow').classList.toggle('hidden', fixed);
-    $('lblUnd').textContent = fixed ? '压价（不适用）' : '压价（0=按最低价）';
+    $('under').classList.toggle('hidden', fixed); // 固定到手价模式下压价不适用
     $('under').disabled = fixed;
   });
 
@@ -851,16 +957,77 @@
     if (removed) renderGrid(); else refreshCardButtons();
   }
 
-  // 单种出售：只上架该卡片对应的同种物品（同名+同磨损），其余种类不动。
+  // 单种出售：按卡片上的自定义数量上架该种物品，其余种类不动。
   $('grid').addEventListener('click', (e) => {
     const btn = e.target && e.target.closest ? e.target.closest('.sellone') : null;
     if (!btn || btn.disabled) return;
     if (!apiReady() || selling || busy || !statusOk) return;
     const stack = stacks[Number(btn.dataset.i)];
     if (!stack) return;
-    const chosen = stack.items.filter((i) => i.sellable !== false && i.lowest);
+    const chosen = stackChosen(stack);
     if (!chosen.length) { log('本种暂无有底价的可售物品'); return; }
     runSell(chosen, `「${stack.name}」`);
+  });
+
+  // 数量输入：实时联动按钮文案 / 选中计数；非法值收敛到 [1, 库存数]
+  $('grid').addEventListener('input', (e) => {
+    const q = e.target;
+    if (!q || !q.classList || !q.classList.contains('qty')) return;
+    const stack = stacks[Number(q.dataset.i)];
+    if (!stack) return;
+    const max = stack.items.filter((i) => i.sellable !== false && i.lowest).length || stack.items.length;
+    let v = Math.floor(Number(q.value));
+    if (!isFinite(v) || v < 1) v = 1;
+    if (v > max) v = max;
+    qtyMap.set(stack.key, v);
+    refreshCardButtons();
+    updateSelUI();
+  });
+
+  // 多选：勾选/取消勾选卡片（change 事件在 checkbox 上触发）
+  $('grid').addEventListener('change', (e) => {
+    const chk = e.target;
+    if (!chk || !chk.classList || !chk.classList.contains('chk') || chk.disabled) return;
+    const stack = stacks[Number(chk.dataset.i)];
+    if (!stack) return;
+    if (chk.checked) selected.add(stack.key); else selected.delete(stack.key);
+    const card = chk.closest('.card');
+    if (card) card.classList.toggle('sel', chk.checked);
+    updateSelUI();
+  });
+
+  // 全选 / 清空（只影响当前展示的堆叠；筛选变化后勾选仍按 key 保留）
+  $('selall').addEventListener('click', () => {
+    if (busy || selling) return;
+    stacks.forEach((s) => selected.add(s.key));
+    $('grid').querySelectorAll('.card').forEach((card, idx) => {
+      const s = stacks[idx];
+      if (!s) return;
+      card.classList.add('sel');
+      const chk = card.querySelector('.chk');
+      if (chk) chk.checked = true;
+    });
+    updateSelUI();
+    log(`已全选 ${stacks.length} 种（${selectedSellableItems().length} 件可售）`);
+  });
+  $('selnone').addEventListener('click', () => {
+    if (busy || selling) return;
+    selected.clear();
+    $('grid').querySelectorAll('.card').forEach((card) => {
+      card.classList.remove('sel');
+      const chk = card.querySelector('.chk');
+      if (chk) chk.checked = false;
+    });
+    updateSelUI();
+  });
+
+  // 一键出售选中：所有勾选堆叠中「可售且有底价」的物品，逐件串行上架
+  $('sellsel').addEventListener('click', () => {
+    if (!apiReady() || selling || busy || !statusOk) return;
+    const chosen = selectedSellableItems();
+    if (!chosen.length) { log('请先勾选有底价的可售物品'); return; }
+    const kinds = stacks.filter((s) => selected.has(s.key)).length;
+    runSell(chosen, `选中的 ${kinds} 种`);
   });
 
   // 停止：出售中中断出售，抓价中中断抓价

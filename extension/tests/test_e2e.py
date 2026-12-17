@@ -116,13 +116,14 @@ def main():
         check(host.locator("css=#kindcnt").inner_text() == "1", "堆叠计数：1 种")
         check(host.locator("css=#itemcnt").inner_text() == "1", "堆叠计数：1 件")
         check(not host.locator("css=.card .sellone").first.is_enabled(), "无底价时单种出售按钮禁用")
-        check(host.locator("css=#sell").count() == 0, "已移除「批量出售全部」按钮")
+        check(host.locator("css=#sellsel").count() == 1 and host.locator("css=#sellsel").is_disabled(),
+              "「一键出售选中」按钮存在且未勾选时禁用")
 
         host.locator("css=#price").click()
         page.wait_for_timeout(1200)
         check("1/1 件有市场价" in host.locator("css=#log").inner_text(), "抓底价（$1.15→115 最小单位）")
         check(host.locator("css=.card .sellone").first.is_enabled(), "有底价后启用单种出售按钮")
-        check(host.locator("css=#selall").count() == 0, "多选控件（全选）已移除")
+        check(host.locator("css=#selall").count() == 1, "多选控件（全选）存在")
         check(host.locator("css=#under").input_value() == "0", "默认压价=0（跟随市场最低价）")
         check("跟随市场最低价" in host.locator("css=#mode option").first.inner_text(),
               "默认定价模式文案为跟随市场最低价")
@@ -160,7 +161,7 @@ def main():
               "UI: 分区标题 Steam 蓝 #66c0f4")
         check(css(".panel", "borderRadius") == "4px", "UI: 面板方正小圆角")
         check("-apple-system" in css(".panel", "fontFamily"), "UI: 现代化系统字体栈")
-        check("gradient" in css(".fab", "backgroundImage"), "UI: 悬浮球渐变质感")
+        check(css(".fab", "borderRadius") == "14px", "UI: 悬浮球圆角方块（提取图标）")
 
         check(not errors, "无页面 JS 异常: " + str(errors[:2]))
         ctx.close()

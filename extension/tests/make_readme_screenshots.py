@@ -128,7 +128,16 @@ def main():
 
         # 面板在 shadow DOM 内 position:fixed（host 本身 0 尺寸），
         # 从 shadowRoot 取 .panel 的真实矩形做视口裁剪。
-        def shot(name):
+        def shot(name, to_top=True):
+            # 面板内容区可能因交互产生内部滚动；第 1/2 张滚回顶部，
+            # 第 3 张需保留已滚到底部的成功日志，不做重置。
+            if to_top:
+                page.evaluate(
+                    """() => {
+                      const h = document.querySelector('#__sbs_host__');
+                      const b = h && h.shadowRoot && h.shadowRoot.querySelector('.panel .body');
+                      if (b) b.scrollTop = 0;
+                    }""")
             r = page.evaluate(
                 """() => {
                   const h = document.querySelector('#__sbs_host__');
@@ -179,7 +188,7 @@ def main():
               if (b) b.scrollTop = b.scrollHeight;
             }""")
         page.wait_for_timeout(300)
-        shot("panel_sell_success.png")
+        shot("panel_sell_success.png", to_top=False)
         print("shot3 ok, sell requests:", len(SELL_REQUESTS))
         print("log tail:", log_text[-300:])
         ctx.close()

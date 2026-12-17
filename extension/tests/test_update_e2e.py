@@ -4,7 +4,7 @@
   1) 已是最新版本（API 返回 tag == 当前版本）
   2) 发现新版本（API 返回更高的 tag，含更新链接）
   3) 请求失败降级（releases 与 tags 均失败 -> 手动查看链接）
-  4) 图标为反转配色（浅底 + 深蓝 logo）+ 悬浮球用内联 SVG logo
+  4) 图标体系：icons/ 全套尺寸 + manifest 引用 + 悬浮球用提取图标 base64 PNG
 
 运行：Windows 直接 python；Linux 需 xvfb-run -a。
 """
@@ -55,22 +55,30 @@ def edge_executable():
 
 
 def icon_checks(results):
-    """静态校验图标为反转配色：中心区域浅色（明度高）、logo 为深蓝。"""
-    im = Image.open(ROOT / "icons" / "icon48.png").convert("RGBA")
-    # 采样：圆盘内多点，统计整体偏亮（浅底为主）
-    cx = cy = im.size[0] // 2
-    def lum(px):
-        r, g, b, a = px
-        return 0.299 * r + 0.587 * g + 0.114 * b
-    # 圆心附近应为浅底或深蓝 logo；取圆盘内一圈浅色点判断背景偏亮
-    pts = [(cx + dx, cy + dy) for dx in (-14, 14) for dy in (-14, 14)]
-    bright = sum(1 for x, y in pts if lum(im.getpixel((x, y))) > 170)
-    results.append(("图标为反转配色（浅色底为主）", bright >= 2))
-    corner = im.getpixel((0, 0))
-    results.append(("图标四角透明（圆形）", corner[3] == 0))
-    results.append(("悬浮球使用内联 SVG logo",
-                    '<svg' in (ROOT / "panel.js").read_text(encoding="utf-8")
-                    and 'id="fab"' in (ROOT / "panel.js").read_text(encoding="utf-8")))
+    """静态校验扩展图标体系：来自桌面 exe 提取的 Steam 图标（v1.0.0 统一品牌）。
+
+    - icons/ 目录含全套尺寸（16/32/48/64/128/256）
+    - manifest 正确引用 icons
+    - 悬浮球 FAB 用提取图标的 base64 data URI（不再是内联 SVG）
+    """
+    sizes = (16, 32, 48, 64, 128, 256)
+    ok_all = all((ROOT / "icons" / f"icon{s}.png").exists() for s in sizes)
+    results.append(("icons/ 全套尺寸图标存在（16~256）", ok_all))
+
+    im = Image.open(ROOT / "icons" / "icon128.png").convert("RGBA")
+    results.append(("icon128 为正方形位图",
+                    im.size[0] == im.size[1] and im.size[0] == 128))
+
+    manifest = json.loads((ROOT / "manifest.json").read_text(encoding="utf-8"))
+    refs = json.dumps(manifest.get("icons", {})) + json.dumps(
+        (manifest.get("action") or {}).get("default_icon", {}))
+    results.append(("manifest 引用 icons/ 图标",
+                    all(f"icons/icon{s}.png" in refs for s in (16, 48, 128))))
+
+    src = (ROOT / "panel.js").read_text(encoding="utf-8")
+    results.append(("悬浮球使用提取图标（base64 PNG data URI）",
+                    'class="fab"' in src and 'data:image/png;base64,' in src
+                    and "<svg" not in src))
 
 
 def main():

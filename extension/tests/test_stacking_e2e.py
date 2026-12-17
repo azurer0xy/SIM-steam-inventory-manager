@@ -94,29 +94,67 @@ def main():
         check(host.locator("css=.card .stack").first.inner_text() == "×2", "堆叠角标为 ×2")
         check(host.locator("css=.card .img img").count() == 2, "卡片显示物品缩略图")
         check(host.locator("css=.card .wear").count() == 2, "卡片显示磨损标签")
-        check(host.locator("css=#selall").count() == 0 and host.locator("css=#selnone").count() == 0,
-              "多选控件（全选/清空）已移除")
-        check(host.locator("css=.card .chk").count() == 0, "勾选框已移除")
-        check(host.locator("css=#sell").count() == 0, "已移除「批量出售全部」按钮")
+        check(host.locator("css=#selall").count() == 1 and host.locator("css=#selnone").count() == 1,
+              "多选控件（全选/清空）存在")
+        check(host.locator("css=.card .chk").count() == 2, "每张卡片都有勾选框")
+        check(host.locator("css=#sellsel").count() == 1, "「一键出售选中」按钮存在")
         check(not host.locator("css=.card .sellone").first.is_enabled(), "无底价时单种出售按钮禁用")
+
+        # 多选：无底价时即使全选，一键出售仍禁用（0 件可售）
+        host.locator("css=#selall").click()
+        page.wait_for_timeout(200)
+        check(host.locator("css=#selcnt").inner_text() == "0", "无底价时选中计数为 0")
+        check(host.locator("css=#sellsel").is_disabled(), "无底价时一键出售禁用")
 
         host.locator("css=#price").click()
         page.wait_for_timeout(2200)  # 2 种 * 600ms 节流 + 缓冲
         check(host.locator("css=.card .sellone").first.is_enabled(), "抓底价后启用单种出售按钮")
         check("出售本种 ×2" in host.locator("css=.card .sellone").first.inner_text(), "按钮标明出售本种及数量")
+        check(host.locator("css=#selcnt").inner_text() == "3", "抓底价后全选计数为 3 件")
+        check(host.locator("css=#sellsel").is_enabled(), "全选且有底价后一键出售启用")
+        check("一键出售选中（3 件）" in host.locator("css=#sellsel").inner_text(), "按钮标明选中件数")
 
-        # 逐种出售：先卖 AK 堆叠（2 件），再卖 AWP（1 件）
+        # 清空后再只勾选 AK 卡片：一键出售只提交 AK 的 2 件
+        host.locator("css=#selnone").click()
+        page.wait_for_timeout(200)
+        check(host.locator("css=#sellsel").is_disabled(), "清空后一键出售禁用")
+        host.locator("css=.card .chk").first.click()
+        page.wait_for_timeout(200)
+        check(host.locator("css=#selcnt").inner_text() == "2", "勾选 AK 卡片后计数为 2 件")
+
+        # 自定义数量：AK 卡片数量改为 1，计数与按钮联动
+        host.locator("css=.card .qty").first.fill("1")
+        page.wait_for_timeout(200)
+        check(host.locator("css=#selcnt").inner_text() == "1", "数量改为 1 后选中计数为 1 件")
+        check("出售本种" == host.locator("css=.card .sellone").first.inner_text(),
+              "数量为 1 时按钮不带 ×N 后缀")
+
+        # 一键出售选中：只上架 AK 的 1 件（asset_ak1）
         page.on("dialog", lambda d: d.accept())
-        host.locator("css=.card .sellone").first.click()
-        page.wait_for_timeout(5000)  # 2 件 * ~1.5s + 缓冲
-        check(len(SELL_REQUESTS) == 2, "出售第一种（AK ×2）提交 2 次 sellitem")
-        host.locator("css=.card .sellone").first.click()
-        page.wait_for_timeout(3000)  # 1 件 + 缓冲
-        check(len(SELL_REQUESTS) == 3, "出售第二种（AWP）后共 3 次 sellitem")
+        host.locator("css=#sellsel").click()
+        page.wait_for_timeout(4000)  # 1 件 * ~1.5s + 缓冲
+        check(len(SELL_REQUESTS) == 1, "一键出售选中（数量 1）提交 1 次 sellitem")
         sold = " ".join(SELL_REQUESTS)
-        check(all(x in sold for x in ("asset_ak1", "asset_ak2", "asset_awp")),
-              "三件 assetid 全部上架（ak1/ak2/awp）")
-        check("成功 1" in host.locator("css=#log").inner_text(), "第二次出售成功计数为 1")
+        check("asset_ak1" in sold and "asset_ak2" not in sold and "asset_awp" not in sold,
+              "只提交 ak1，不含未选中的 ak2/awp")
+
+        # 售出后 AK 剩 1 件（仍勾选，计数联动），点单卡出售 ak2
+        page.wait_for_timeout(300)
+        check(host.locator("css=.card").count() == 2, "售出后剩 AK ×1 与 AWP 两张卡片")
+        check(host.locator("css=#selcnt").inner_text() == "1", "剩余 ak2 仍计入选中")
+        host.locator("css=.card .sellone").first.click()
+        page.wait_for_timeout(4000)
+        check(len(SELL_REQUESTS) == 2, "单种出售 AK 剩余 1 件")
+        check("asset_ak2" in " ".join(SELL_REQUESTS), "ak2 已上架")
+
+        # 剩余 AWP：勾选后一键出售
+        host.locator("css=.card .chk").first.click()
+        page.wait_for_timeout(200)
+        host.locator("css=#sellsel").click()
+        page.wait_for_timeout(4000)
+        check(len(SELL_REQUESTS) == 3, "AWP 一键出售后共 3 次 sellitem")
+        check("asset_awp" in " ".join(SELL_REQUESTS), "AWP assetid 已上架")
+        check("成功 1" in host.locator("css=#log").inner_text(), "最后一次出售成功计数为 1")
         check(host.locator("css=.card").count() == 0, "售出后堆叠网格清空")
         check(not errors, "无页面 JS 异常: " + str(errors[:2]))
         ctx.close()

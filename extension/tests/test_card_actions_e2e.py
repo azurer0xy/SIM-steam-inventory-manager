@@ -1,7 +1,7 @@
 """单种出售 + 卡片图片懒加载端到端测试（真实浏览器 + mock Steam）。
 
   - 同种 2 件堆叠为一张卡，点「出售本种」只提交该 2 件，另一种不提交
-  - 出售后卡片移除，底部「批量出售全部」仍可处理剩余种类
+  - 出售后卡片移除，剩余种类仍可单种出售
   - 卡片图片请求 96px 缩略图而非 360px 大图；用占位 src + IntersectionObserver 懒加载
   - 无 JS 异常
 
@@ -99,7 +99,7 @@ def main():
 
         host.locator("css=#price").click()
         page.wait_for_timeout(2600)
-        check(host.locator("css=#sell").count() == 0, "已移除「批量出售全部」按钮")
+        check(host.locator("css=#sellsel").is_disabled(), "未勾选时「一键出售选中」禁用")
         check(host.locator("css=.card .sellone").first.is_enabled(), "抓底价后单种出售按钮启用")
         check("出售本种 ×2" in host.locator("css=.card .sellone").first.inner_text(),
               "抓底价后按钮文案标明只卖本种及数量")

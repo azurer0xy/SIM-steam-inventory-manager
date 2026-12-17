@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "Steam Batch Seller (页面内引擎)",
+  "name": "SIM - Steam Inventory Manager",
   "version": "1.0.0",
-  "description": "在 steamcommunity.com 页面内运行的批量出售引擎：同源请求自带登录态，直接读取 g_sessionID/g_rgWalletInfo，无需后端桥接。",
+  "description": "SIM（Steam Inventory Manager）：steamcommunity.com 页面内批量出售引擎，同源请求自带登录态，支持多选一键出售，无需后端桥接。",
   "minimum_chrome_version": "111",
   "icons": {
     "16": "icons/icon16.png",
@@ -11,7 +11,7 @@
   },
   "host_permissions": ["*://steamcommunity.com/*"],
   "action": {
-    "default_title": "Steam Batch Seller — 打开 Steam 市场页面使用面板",
+    "default_title": "SIM — 打开 Steam 市场页面使用面板",
     "default_popup": "popup.html",
     "default_icon": {
       "16": "icons/icon16.png",
