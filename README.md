@@ -4,6 +4,20 @@
 
 > 本项目已重构为纯浏览器扩展形态，全部代码与文档见 [`extension/`](extension/README.md)。
 
+## 截图预览
+
+物品网格 + 底价抓取（堆叠角标 ×N、单价、磨损标签、钱包余额）：
+
+![物品网格与底价](docs/screenshots/panel_items_prices.png)
+
+「仅武器箱」分类筛选（自动隐藏非武器箱物品）：
+
+![仅武器箱筛选](docs/screenshots/panel_cases_filter.png)
+
+逐件串行上架，成功发起出售请求的实时日志（成功 3 / 失败 0）：
+
+![成功发起出售请求](docs/screenshots/panel_sell_success.png)
+
 ## 快速开始
 
 1. Chrome / Edge 打开 `chrome://extensions` → 开启「开发者模式」
