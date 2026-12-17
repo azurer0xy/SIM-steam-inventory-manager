@@ -40,6 +40,7 @@ function makeEnv(opts = {}) {
     priceHandler: opts.priceHandler || null, // (url, n) -> response 对象（可含 __httpStatus）
     inventoryResponse: opts.inventoryResponse || null,
     inventoryHandler: opts.inventoryHandler || null,   // (url, n) -> 分页响应
+    orderbookHandler: opts.orderbookHandler || null,   // (url) -> orderbook 响应
     headers: opts.headers || {},             // 模拟 Retry-After 等响应头
   };
 
@@ -68,6 +69,11 @@ function makeEnv(opts = {}) {
       const r = state.sellHandler
         ? state.sellHandler(body, state.sellCalls.length)
         : { success: true };
+      return makeResponse(r && r.__httpStatus ? r.body : r, r && r.__httpStatus);
+    }
+    if (url.indexOf('/market/orderbook/') !== -1) {
+      // 默认无数据 -> 引擎回退 priceoverview；可用 orderbookHandler 覆盖测主路径
+      const r = state.orderbookHandler ? state.orderbookHandler(url) : { success: false };
       return makeResponse(r && r.__httpStatus ? r.body : r, r && r.__httpStatus);
     }
     if (url.indexOf('/market/priceoverview/') !== -1) {
@@ -174,6 +180,59 @@ async function run() {
     }
   });
 
+  await test('orderbook 主路径：整数最小单位直接采用，不走本地化解析', async () => {
+    let obCalls = 0, pvCalls = 0;
+    const env = makeEnv({
+      orderbookHandler: () => { obCalls++; return { success: true, data: { amtMinSellOrder: '12345', amtMaxBuyOrder: '12000' } }; },
+      priceHandler: () => { pvCalls++; return { success: true, lowest_price: '$1.15' }; },
+    });
+    const items = [{ appid: '730', contextid: '2', name: 'X', lowest: null }];
+    await env.api.fetchPrices(items, 1);
+    assert(items[0].lowest === 12345, '应直接用 orderbook 整数价 12345, 实际 ' + items[0].lowest);
+    assert(items[0].buy_price === 12000, 'buy_price 应为 12000, 实际 ' + items[0].buy_price);
+    assert(obCalls === 1 && pvCalls === 0, 'orderbook 成功时不应请求 priceoverview');
+  });
+
+  await test('orderbook 失败回退 priceoverview', async () => {
+    const env = makeEnv({
+      orderbookHandler: () => ({ success: false }),
+      priceHandler: () => ({ success: true, lowest_price: '$1.15' }),
+    });
+    const items = [{ appid: '730', contextid: '2', name: 'X', lowest: null }];
+    await env.api.fetchPrices(items, 1);
+    assert(items[0].lowest === 115, '应回退 priceoverview 拿到 115 分, 实际 ' + items[0].lowest);
+  });
+
+  await test('价格 memo：同名堆叠物品在一会话内只抓一次', async () => {
+    let calls = 0;
+    const env = makeEnv({
+      orderbookHandler: () => { calls++; return { success: true, data: { amtMinSellOrder: '900' } }; },
+    });
+    const items = [
+      { appid: '730', contextid: '2', name: 'SAME', assetid: 'a1', lowest: null },
+      { appid: '730', contextid: '2', name: 'SAME', assetid: 'a2', lowest: null },
+      { appid: '730', contextid: '2', name: 'SAME', assetid: 'a3', lowest: null },
+    ];
+    await env.api.fetchPrices(items, 3);
+    assert(calls === 1, '3 件同名物品只应请求 1 次, 实际 ' + calls);
+    assert(items.every((i) => i.lowest === 900), '3 件都应共享价格 900');
+  });
+
+  await test('404 无市场价不计入熔断：连续无价后仍能正常抓价', async () => {
+    const env = makeEnv();
+    let n = 0;
+    env.state.orderbookHandler = () => {
+      n++;
+      if (n <= 6) return { __httpStatus: 404, body: { success: false } }; // 6 次无市场价
+      return { success: true, data: { amtMinSellOrder: '1500' } };
+    };
+    const items = Array.from({ length: 7 }, (_, i) =>
+      ({ appid: '730', contextid: '2', name: 'N' + i, lowest: null }));
+    await env.api.fetchPrices(items, 1);
+    assert((await env.api.status()).circuit_open === false, '404 不应触发熔断');
+    assert(items[6].lowest === 1500, '熔断未误触发时第 7 件应拿到价格, 实际 ' + items[6].lowest);
+  });
+
   await test('UAH round 手续费 + 二分反算互逆', async () => {
     const env = makeEnv();
     assert(env.api.meta.use_round === true, 'UAH 应使用 round 规则');
@@ -230,6 +289,33 @@ async function run() {
     const items = await env.api.loadInventory('730', '2');
     assert(items.length === 1 && items[0].name === 'OK',
       '应只保留 1 件可售物品, 实际 ' + items.length);
+  });
+
+  await test('库存解析：自动隐藏不可交易/冷却期物品并统计原因', async () => {
+    const env = makeEnv({
+      inventoryResponse: {
+        success: true,
+        descriptions: [
+          { classid: '1', instanceid: '1', marketable: 1, market_hash_name: 'OK' },
+          { classid: '2', instanceid: '2', marketable: 0, market_hash_name: 'NO_MARKET' },
+          { classid: '3', instanceid: '3', marketable: 1, tradable: 0, market_hash_name: 'NO_TRADE' },
+          { classid: '4', instanceid: '4', marketable: 1, market_marketable_restriction: 3,
+            market_hash_name: 'COOLDOWN' },
+        ],
+        assets: ['1', '2', '3', '4'].map((n) => ({
+          assetid: 'a' + n, classid: n, instanceid: n, appid: 730, contextid: 2, amount: 1,
+        })),
+      },
+    });
+    const items = await env.api.loadInventory('730', '2');
+    assert(items.length === 1 && items[0].name === 'OK',
+      '只保留可售物品, 实际 ' + items.length);
+    assert(items.hidden && items.hidden.total === 4 && items.hidden.hidden === 3,
+      '隐藏统计应为 4 件中隐藏 3 件, 实际 ' + JSON.stringify(items.hidden));
+    assert(items.hidden.reasons['不可市场出售'] === 1 &&
+           items.hidden.reasons['不可交易'] === 1 &&
+           items.hidden.reasons['交易/市场冷却中'] === 1,
+      '隐藏原因分类计数应正确: ' + JSON.stringify(items.hidden.reasons));
   });
 
   await test('plan 预览：无底价 / 最低到手 / 正常', async () => {

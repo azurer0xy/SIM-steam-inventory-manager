@@ -84,6 +84,27 @@
   // 回退页面全局变量 g_sessionID，避免以空 sessionid 批量提交触发风控。
   function getSessionId() { return getCookie('sessionid') || window.g_sessionID || ''; }
 
+  // Steam CDN 图标常见 360fx360f 大图；面板卡片只需 96px，直接请求缩略图，
+  // 避免几十张大图同时下载造成页面卡顿。无尺寸段的 URL 原样返回。
+  function thumbUrl(u) {
+    if (!u) return '';
+    return String(u).replace(/\/(\d+)fx(\d+)f(?=\/?($|\?))/, '/96fx96f');
+  }
+
+  /** 判定 Steam description 当前是否可上架市场。
+   *  返回空串表示可售，否则返回中文原因。字段缺失（mock/老接口）按可售处理，
+   *  只有明确为 0 / 正数限制才判为不可售，避免误杀正常物品。 */
+  function unsellableReason(desc) {
+    if (!desc) return '物品信息缺失';
+    if (desc.marketable !== 1) return '不可市场出售';
+    if (desc.tradable === 0 || desc.tradable === '0') return '不可交易';
+    // Steam 交易/市场冷却期（>0 表示仍需等待 N 天）
+    const mm = Number(desc.market_marketable_restriction || 0);
+    const mt = Number(desc.market_tradable_restriction || 0);
+    if (mm > 0 || mt > 0) return '交易/市场冷却中';
+    return '';
+  }
+
   // 读取当前登录账号的名称与头像。优先用显式注入的全局变量（便于宿主/测试覆盖），
   // 否则从 Steam 顶部导航 DOM 提取。所有 DOM 访问都做防御，mock 环境无 querySelector 时安全降级。
   function getAccount() {
@@ -134,7 +155,11 @@
   //   市场请求之间留节流间隔（SEE complete 里的 delay=1000ms）。
   let errorStreak = 0, circuitOpen = false, lastPriceAt = 0;
   const PRICE_GAP_MS = 800;
-  const CIRCUIT_STATUSES = [400, 401, 403, 404, 405, 429];
+  // 404/405 表示物品没有市场价（正常业务结果），不能计入风控熔断，
+  // 否则库存里几个冷门物品就熔断，后面全部抓不到价——正是「底价很没用」的主因。
+  const CIRCUIT_STATUSES = [400, 401, 403, 429];
+  // 同一 appid+market_hash_name 的价格在一次页面会话内只抓一次（堆叠物品共享）。
+  const priceMemo = new Map();
 
   async function jsonFetch(url, options, attemptsLeft) {
     if (circuitOpen) {
@@ -143,8 +168,10 @@
     const res = await fetch(url, Object.assign({ credentials: 'same-origin' }, options || {}));
     const status = Number(res.status) || 0;
     if (status >= 400) {
-      errorStreak++;
-      if (CIRCUIT_STATUSES.includes(status) && errorStreak >= 5) circuitOpen = true;
+      if (CIRCUIT_STATUSES.includes(status)) {
+        errorStreak++;
+        if (errorStreak >= 5) circuitOpen = true;
+      }
       // priceoverview 有速率限制，429 时按 Retry-After 退避重试（最多 3 次）
       if (status === 429 && (attemptsLeft == null ? 3 : attemptsLeft) > 0) {
         const left = attemptsLeft == null ? 3 : attemptsLeft;
@@ -157,9 +184,14 @@
       try { body = await res.json(); } catch (e) { /* 429/5xx 常返回 HTML */ }
       return Object.assign({ success: false, __httpStatus: status }, body || {});
     }
-    errorStreak = 0;
-    try { return await res.json(); }
+    let body = null;
+    try { body = await res.json(); }
     catch (e) { return { success: false, __httpStatus: status, message: '响应不是 JSON' }; }
+    // 只有真正拿到数据的响应才清零风控计数。orderbook/priceoverview 返回
+    // HTTP 200 但 success:false（物品无市场价）属正常业务结果，不应清零，
+    // 否则连续的 429 会被中间的「无价」响应重置，熔断永远不触发。
+    if (body && body.success === true) errorStreak = 0;
+    return body;
   }
 
   function parsePrice(str) {
@@ -185,7 +217,7 @@
 
   const api = {
     meta: {
-      version: '1.6.0',
+      version: '1.8.0',
       currency_code: currencyCode,
       currency_name: currencyName,
       price_unit: priceUnit,
@@ -209,10 +241,13 @@
     },
 
     /** 清理中止/熔断状态；面板开始新一轮操作时调用 */
-    reset() { abortRequested = false; circuitOpen = false; errorStreak = 0; lastPriceAt = 0; },
+    reset() { abortRequested = false; circuitOpen = false; errorStreak = 0; lastPriceAt = 0; priceMemo.clear(); },
 
     /** 抓取库存中可售物品。Steam 大库存按 start_assetid 分页，此处自动翻页合并。 */
-    async loadInventory(appid, contextid, onProgress) {
+    async loadInventory(appid, contextid, onProgress, opts) {
+      // opts.includeUnsellable=true 时保留不可售物品并标记 sellable/unsellable_reason，
+      // 供面板做「可选隐藏」；默认仍只返回可售物品，保持既有调用与测试语义。
+      const includeUnsellable = !!(opts && opts.includeUnsellable);
       const sid = window.g_steamID;
       if (!sid || sid === '0') throw new Error('未登录 Steam');
       const assets = [], descriptions = [];
@@ -238,9 +273,17 @@
         rgDesc[d.classid + '_' + d.instanceid] = d;
       });
       const items = [];
+      // 自动隐藏统计：被过滤掉的不可售物品按原因计数，挂在返回数组上供面板展示。
+      // 数组元素仍是纯可售物品，原有调用方（预览/出售/测试）无需改动。
+      const hiddenInfo = { total: assets.length, hidden: 0, reasons: {} };
       assets.forEach((a) => {
         const desc = rgDesc[a.classid + '_' + a.instanceid] || {};
-        if (desc.marketable !== 1) return; // 不可上架的跳过
+        const reason = unsellableReason(desc);
+        if (reason) {
+          hiddenInfo.hidden++;
+          hiddenInfo.reasons[reason] = (hiddenInfo.reasons[reason] || 0) + 1;
+          if (!includeUnsellable) return;
+        }
         const amount = parseInt(a.amount || 1);
         items.push({
           assetid: a.assetid,
@@ -251,8 +294,10 @@
           name: desc.market_hash_name || desc.name || '',
           amount: amount,
           market_fee: desc.market_fee != null ? Number(desc.market_fee) : null,
-          // 物品图标（CS 皮肤缩略图），供面板卡片网格展示；缺失时面板用占位符
-          icon_url: desc.icon_url_large || desc.icon_url || '',
+          // 物品图标：优先小图 icon_url；icon_thumb 把 CDN 尺寸段降到 96px，
+          // 避免卡片网格一次性拉取几十张 360px 大图导致卡顿。
+          icon_url: desc.icon_url || desc.icon_url_large || '',
+          icon_thumb: thumbUrl(desc.icon_url || desc.icon_url_large || ''),
           // 磨损度「名称」（如 "略有磨损"/"崭新出厂"），从 tags 里取友好的中文/英文名
           wear: (function () {
             const tags = desc.tags || [];
@@ -266,38 +311,78 @@
             }
             return '';
           })(),
+          sellable: !reason,
+          unsellable_reason: reason,
           lowest: null,
           buy_price: null,
         });
       });
+      items.hidden = hiddenInfo;
       return items;
     },
 
-    /** 抓取市场底价（priceoverview），附加到 item.lowest（最小单位，挂牌价）。
-     *  全局节流 + 熔断参考 SEE：priceoverview 是 429 高发端点，并发默认 2。 */
+    /** 抓取市场底价（最小单位，挂牌价），附加到 item.lowest。
+     *  主端点用 /market/orderbook（SEE 同款）：返回整数最小单位，无需解析本地化价格
+     *  字符串，且不是 429 高发端点；失败时回退 priceoverview。同名物品在页面会话内
+     *  只抓一次（memo），大幅减少请求量与耗时。全局节流 + 熔断防风控。 */
     async fetchPrices(items, concurrent, onProgress) {
-      concurrent = concurrent || 2;
+      concurrent = concurrent || 3;
       let idx = 0, done = 0;
       const total = items.length;
+
+      // 取单个物品价格：优先 orderbook，回退 priceoverview。返回 {lowest, buy} 或 null。
+      async function lookup(item) {
+        // orderbook：/market/orderbook?q=Load&qp=["appid","name"] → 整数最小单位
+        try {
+          const qp = JSON.stringify([String(item.appid), String(item.name)]);
+          const d = await jsonFetch('/market/orderbook/?q=Load&qp=' + encodeURIComponent(qp));
+          if (d && d.success && d.data) {
+            const low = parseInt(d.data.amtMinSellOrder != null ? d.data.amtMinSellOrder
+              : d.data.lowest_sell_order, 10);
+            if (!isNaN(low) && low > 0) {
+              const buy = parseInt(d.data.amtMaxBuyOrder != null ? d.data.amtMaxBuyOrder
+                : d.data.highest_buy_order, 10);
+              return { lowest: low, buy_price: !isNaN(buy) && buy > 0 ? buy : 0 };
+            }
+          }
+        } catch (e) { /* 回退 priceoverview */ }
+
+        // priceoverview 兜底：本地化字符串解析
+        try {
+          const url = `/market/priceoverview/?appid=${item.appid}&currency=${currencyCode}&market_hash_name=${encodeURIComponent(item.name)}`;
+          const d = await jsonFetch(url);
+          if (d && d.success) {
+            return {
+              lowest: parsePrice(d.lowest_price),
+              buy_price: parsePrice(d.median_sale_price || d.highest_buy_order),
+            };
+          }
+        } catch (e) { /* 单项失败保留 null */ }
+        return null;
+      }
+
       async function worker() {
         while (idx < total && !abortRequested && !circuitOpen) {
-          // 原子占位：同步计算并推进「下次可发起时间」，避免多个 worker 基于同一个
-          // lastPriceAt 各自算出相同 wait、睡相同时间后同时醒来同时发请求（那样
-          // PRICE_GAP_MS 形同虚设、反而扎堆撞 Steam 限流）。与 SEE 的 market 请求
-          // 串行节流（complete 里 delay=1000ms）语义一致：相邻发起间隔 >= 800ms。
+          // 原子占位：同步推进「下次可发起时间」，避免多 worker 扎堆撞限流。
           const now = Date.now();
           const execAt = Math.max(now, lastPriceAt);
           lastPriceAt = execAt + PRICE_GAP_MS;
           const wait = execAt - now;
           if (wait > 0) await sleepInterruptible(wait);
-          if (abortRequested || circuitOpen) break;
+          // 睡眠期间其他 worker 可能取走剩余物品，醒来后必须重新检查边界
+          if (abortRequested || circuitOpen || idx >= total) break;
           const item = items[idx++];
+
+          const key = String(item.appid) + '|' + item.name;
           try {
-            const url = `/market/priceoverview/?appid=${item.appid}&currency=${currencyCode}&market_hash_name=${encodeURIComponent(item.name)}`;
-            const d = await jsonFetch(url);
-            if (d && d.success) {
-              item.lowest = parsePrice(d.lowest_price);
-              item.buy_price = parsePrice(d.median_sale_price || d.highest_buy_order);
+            let cached = priceMemo.get(key);
+            if (!cached) {
+              cached = await lookup(item);
+              priceMemo.set(key, cached); // 含 null，避免无市场价物品反复重试
+            }
+            if (cached) {
+              item.lowest = cached.lowest;
+              item.buy_price = cached.buy_price || null;
             }
           } catch (e) { /* 单项失败保留 null */ }
           done++;

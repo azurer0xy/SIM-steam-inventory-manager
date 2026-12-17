@@ -4,7 +4,7 @@
 """
 from playwright.sync_api import sync_playwright
 from pathlib import Path
-import tempfile
+import os, tempfile
 
 ROOT = Path(__file__).resolve().parent.parent
 EXT = str(ROOT)
@@ -65,10 +65,13 @@ def main():
     with sync_playwright() as p:
         for name, html, expect_name, has_img, expect_fallback in scenarios:
             with tempfile.TemporaryDirectory(prefix="sbs-acct-") as profile:
-                ctx = p.chromium.launch_persistent_context(
-                    user_data_dir=profile, headless=False,
-                    args=[f"--disable-extensions-except={EXT}",
-                          f"--load-extension={EXT}", "--no-sandbox"])
+                kwargs = dict(user_data_dir=profile, headless=False,
+                              args=[f"--disable-extensions-except={EXT}",
+                                    f"--load-extension={EXT}", "--no-sandbox"])
+                edge = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
+                if os.name == "nt" and Path(edge).exists():
+                    kwargs["executable_path"] = edge
+                ctx = p.chromium.launch_persistent_context(**kwargs)
                 page = ctx.new_page()
                 page.route("**/*", make_handler(html))
                 page.goto("https://steamcommunity.com/market/", wait_until="domcontentloaded", timeout=30000)

@@ -5,8 +5,8 @@
  * Steam 页面样式互相污染。不依赖任何 chrome.* API，也不需要后台通信。
  *
  * 出售交互：同种物品（market_hash_name + 磨损）堆叠成一张卡片，显示 ×N；
- * 底部单一「批量出售」按钮，把所有有底价的堆叠逐件串行上架（引擎内建
- * 1.2–1.8s 随机间隔，不会并发提交）——不做多选，降低触发风控的概率。
+ * 只在每张卡片点「出售本种 ×N」逐件串行上架该种物品（引擎内建 1.2–1.8s
+ * 随机间隔，不并发）。不做「出售全部」——按种出售更可控、风控更低。
  * ========================================================================== */
 (function () {
   'use strict';
@@ -134,6 +134,11 @@
 
       label { display:block; font-size:11px; color:#9fb0bd; margin:12px 0 5px;
         font-weight:600; letter-spacing:.2px; }
+      label.chk { display:flex; align-items:flex-start; gap:7px; margin:11px 0 0;
+        font-weight:500; cursor:pointer; line-height:1.5; }
+      label.chk input { width:auto; flex:0 0 auto; margin:1px 0 0; cursor:pointer;
+        accent-color:#66c0f4; }
+      .invbar .hide { font-size:11px; color:#d8b25a; }
       .row { display:flex; gap:9px; margin-top:10px; }
       .row > * { flex:1; min-width:0; }
       select, input { width:100%; padding:9px 10px; border-radius:3px;
@@ -194,11 +199,17 @@
         height:31px; overflow:hidden; }
       .card .pr { margin-top:5px; font-size:14px; color:#e59b3c; font-weight:700; }
       .card .pr small { color:#8f98a0; font-size:10.5px; font-weight:400; }
+      .card .sellone { width:100%; margin-top:8px; padding:5px 6px; font-size:11px;
+        border:1px solid #417a9b; border-radius:3px; cursor:pointer;
+        background:rgba(102,192,244,.12); color:#8fd0f7; font-family:inherit; }
+      .card .sellone:hover:not(:disabled) { background:rgba(102,192,244,.26); color:#fff; }
+      .card .sellone:disabled { opacity:.4; cursor:not-allowed; }
 
       /* 出售区常驻底部 */
       .sellzone { position:sticky; bottom:-16px; z-index:5; margin-top:6px;
         padding:11px 0 16px; background:linear-gradient(to top,#1b2838 84%,rgba(27,40,56,0)); }
       .sellzone .hd2 { margin-top:0; border-bottom:none; padding-bottom:5px; }
+      .sellzone .hint { font-size:11px; color:#8fd0f7; line-height:1.5; }
       .sellzone .row { margin-top:8px; }
 
       /* 日志 */
@@ -223,6 +234,7 @@
       </div>
       <div class="body">
         <div class="status" id="status">检测登录态…</div>
+        <div class="row"><button class="act" id="loginbtn">检测登录态…</button></div>
         <div class="updatebar hidden" id="updatebar"></div>
 
         <div class="hd2">库存来源</div>
@@ -238,6 +250,14 @@
           <div><label for="appid">appid</label><input id="appid" type="number" value="730" min="1"></div>
           <div><label for="ctx">contextid</label><input id="ctx" type="number" value="2" min="1"></div>
         </div>
+        <label class="chk" for="hideunsellable" title="仅影响展示，不影响实际出售集合">
+          <input type="checkbox" id="hideunsellable" checked>
+          <span>自动隐藏不可售物品（不可市场出售 / 不可交易 / 冷却中）</span>
+        </label>
+        <label class="chk" for="hidepriceless" title="抓完底价后生效；仅影响展示，不影响实际出售集合">
+          <input type="checkbox" id="hidepriceless" checked>
+          <span>自动隐藏无底价物品（抓完底价后生效）</span>
+        </label>
         <div class="row">
           <button class="act" id="inv">抓库存</button>
           <button class="act" id="price">抓底价</button>
@@ -260,14 +280,14 @@
 
         <div id="pickarea" class="hidden">
           <div class="hd2">待售物品（同种已堆叠）</div>
-          <div class="invbar"><span class="cnt">共 <b id="kindcnt">0</b> 种 / <b id="itemcnt">0</b> 件</span></div>
+          <div class="invbar"><span class="cnt">共 <b id="kindcnt">0</b> 种 / <b id="itemcnt">0</b> 件</span><span class="hide" id="hidetip"></span></div>
           <div class="grid" id="grid"></div>
         </div>
 
         <div class="sellzone">
           <div class="hd2">执行出售（不可逆，请核对预览）</div>
+          <div class="hint">在上方每张卡片点「出售本种 ×N」，只上架该种物品。</div>
           <div class="row">
-            <button class="act sell" id="sell" disabled>批量出售全部</button>
             <button class="act stop" id="stop" disabled>停止</button>
           </div>
         </div>
@@ -276,7 +296,8 @@
         <div class="warn">定价说明：默认「跟随市场最低价」（压价 0），挂牌价 = 当前在售最低价；
           压价 1 则低 1 个最小单位、排最前最快成交。<br>
           安全提示：出售逐件串行上架、每件间隔 1.2–1.8 秒，不并发；
-          底价请求节流 800ms、并发 2，连续 5 次 4xx/429 自动熔断。</div>
+          底价请求节流 800ms、并发 2，连续 5 次 4xx/429 自动熔断。<br>
+          隐藏开关只影响展示；无论开关如何，出售只提交「可售且有底价」的物品。</div>
       </div>
     </div>
   `;
@@ -287,10 +308,12 @@
   const RELEASES_URL = 'https://github.com/' + REPO + '/releases';
   let items = [];
   let stacks = [];               // 堆叠后的展示数据（每组含 items[] 与 count）
+  let hiddenInfo = { total: 0, hidden: 0, reasons: {} }; // 引擎层过滤统计
+  let pricesLoaded = false;      // 未抓底价前不隐藏「无市场价」，避免误导
   let selling = false;
   let busy = false;
   let statusOk = false;
-  $('ver').textContent = 'v' + ((window.SteamSeller && window.SteamSeller.meta.version) || '1.6.0');
+  $('ver').textContent = 'v' + ((window.SteamSeller && window.SteamSeller.meta.version) || '1.8.0');
 
   function log(msg) {
     logEl.textContent += '\n' + String(msg);
@@ -305,41 +328,89 @@
       const key = (it.name || '') + '\u0001' + (it.wear || '');
       let s = map.get(key);
       if (!s) {
-        s = { key, name: it.name, wear: it.wear, icon_url: it.icon_url || '', items: [] };
+        s = { key, name: it.name, wear: it.wear, icon_url: it.icon_url || '',
+              icon_thumb: it.icon_thumb || '', items: [] };
         map.set(key, s);
       }
       if (!s.icon_url && it.icon_url) s.icon_url = it.icon_url;
+      if (!s.icon_thumb && it.icon_thumb) s.icon_thumb = it.icon_thumb;
       s.items.push(it);
     });
     return Array.from(map.values());
   }
 
-  // 有底价的、可出售的原始物品（展开所有堆叠）
-  function sellableItems() { return items.filter((i) => i.lowest); }
+  // 有底价的、可出售的原始物品（展开所有堆叠）。
+  // 隐藏开关只管「看」，不管「卖」：不可售物品即使被显示也绝不进入出售集合。
+  function sellableItems() { return items.filter((i) => i.sellable !== false && i.lowest); }
+
+  // 面板展示用物品：两个独立开关分别控制「不可售」「无底价」的隐藏。
+  function shownItems() {
+    let out = items;
+    if ($('hideunsellable') && $('hideunsellable').checked) {
+      out = out.filter((i) => i.sellable !== false);
+    }
+    if (pricesLoaded && $('hidepriceless') && $('hidepriceless').checked) {
+      out = out.filter((i) => !!i.lowest);
+    }
+    return out;
+  }
+
+  // 图片懒加载：只在卡片滚入可视区域（含 120px 预取）时才设置真实 src。
+  // 大库存场景下避免一次性发起几十个 CDN 图片请求造成卡顿。
+  let imgObserver = null;
+  function observeImages() {
+    const gridEl = $('grid');
+    const lazy = gridEl.querySelectorAll('img.lazyimg[data-src]');
+    if (typeof IntersectionObserver === 'undefined') {
+      lazy.forEach((im) => { im.src = im.dataset.src; delete im.dataset.src; });
+      return;
+    }
+    if (!imgObserver) {
+      imgObserver = new IntersectionObserver((entries) => {
+        entries.forEach((en) => {
+          if (!en.isIntersecting) return;
+          const im = en.target;
+          if (im.dataset.src) { im.src = im.dataset.src; delete im.dataset.src; }
+          imgObserver.unobserve(im);
+        });
+      }, { root: gridEl, rootMargin: '120px 0px' });
+    }
+    lazy.forEach((im) => imgObserver.observe(im));
+  }
 
   // 渲染堆叠网格（无多选，纯展示）
   function renderGrid() {
     const area = $('pickarea');
     const grid = $('grid');
+    const shown = shownItems();
+    const hiddenTotal = items.length - shown.length;
+    $('hidetip').textContent = hiddenTotal ? `已自动隐藏 ${hiddenTotal} 件` : '';
     // 即使无物品也要清空旧卡片 DOM，避免售出后残留
-    if (!items.length) { grid.innerHTML = ''; area.classList.add('hidden'); return; }
+    if (!shown.length) { grid.innerHTML = ''; area.classList.toggle('hidden', !items.length); return; }
     area.classList.remove('hidden');
-    stacks = buildStacks(items);
+    stacks = buildStacks(shown);
     const cur = (window.SteamSeller && window.SteamSeller.meta || {}).currency_code || 18;
-    const total = items.length;
+    const total = shown.length;
     $('kindcnt').textContent = String(stacks.length);
     $('itemcnt').textContent = String(total);
-    grid.innerHTML = stacks.map((s) => {
-      const priced = s.items.filter((i) => i.lowest);
+    grid.innerHTML = stacks.map((s, idx) => {
+      const priced = s.items.filter((i) => i.sellable !== false && i.lowest);
       const noPrice = priced.length === 0;
-      const img = s.icon_url
-        ? `<img src="${esc(s.icon_url)}" alt="" loading="lazy">`
+      // 真实 src 放到 data-src，由 IntersectionObserver 在进入视口时才加载；
+      // 先塞 1x1 透明占位，避免一次性发起几十张图片请求把页面拖卡。
+      const thumb = s.icon_thumb || s.icon_url;
+      const img = thumb
+        ? `<img class="lazyimg" data-src="${esc(thumb)}" ` +
+          `src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==" ` +
+          `alt="" loading="lazy" decoding="async" width="96" height="96">`
         : `<span class="ph">▦</span>`;
       const wear = s.wear ? `<span class="wear">${esc(s.wear)}</span>` : '';
       const price = noPrice
         ? '<small>无市场价</small>'
         : `${esc(fmt(priced[0].lowest, cur))} <small>/ 件</small>`;
-      const stackTag = s.items.length > 1 ? `<span class="stack">×${s.items.length}</span>` : '';
+      const stackCount = priced.length || s.items.length;
+      const stackTag = stackCount > 1 ? `<span class="stack">×${stackCount}</span>` : '';
+      const oneLabel = noPrice ? '本种无底价' : ('出售本种' + (priced.length > 1 ? ' ×' + priced.length : ''));
       return `<div class="card${noPrice ? ' no-price' : ''}">
         <div class="wearbar"></div>
         ${stackTag}
@@ -348,23 +419,59 @@
           ${wear}
           <div class="nm" title="${esc(s.name)}">${esc(s.name)}</div>
           <div class="pr">${price}</div>
+          <button class="sellone" data-i="${idx}"${noPrice || busy || selling ? ' disabled' : ''}>${oneLabel}</button>
         </div>
       </div>`;
     }).join('');
+    observeImages();
   }
 
   function refreshSell() {
-    const n = sellableItems().length;
-    $('sell').disabled = !(statusOk && n > 0 && !busy && !selling);
     $('stop').disabled = !(busy || selling);
     $('inv').disabled = busy || selling;
     $('price').disabled = busy || selling;
+    refreshCardButtons();
+  }
+
+  // 只更新卡片按钮状态，避免重建整张网格导致图片重新加载。
+  function refreshCardButtons() {
+    $('grid').querySelectorAll('.sellone').forEach((b) => {
+      const s = stacks[Number(b.dataset.i)];
+      const ok = s && s.items.some((i) => i.sellable !== false && i.lowest);
+      b.disabled = !ok || busy || selling;
+    });
   }
 
   // 折叠/展开
   $('fab').addEventListener('click', () => $('panel').classList.toggle('open'));
   $('x').addEventListener('click', () => $('panel').classList.remove('open'));
   $('game').addEventListener('change', () => $('customrow').classList.toggle('hidden', $('game').value !== 'custom'));
+  $('hideunsellable').addEventListener('change', () => {
+    renderGrid();
+    log($('hideunsellable').checked ? '已开启隐藏不可售物品' : '已关闭隐藏（显示不可售物品）');
+  });
+  $('hidepriceless').addEventListener('change', () => {
+    renderGrid();
+    log($('hidepriceless').checked ? '已开启隐藏无底价物品' : '已关闭隐藏（显示无底价物品）');
+  });
+
+  // 登录入口：未登录/会话失效跳 Steam 登录页（登录后带回库存 URL）；
+  // 已登录直接跳所选游戏的库存页。面板运行在 steamcommunity.com，用同源相对路径跳转。
+  $('loginbtn').addEventListener('click', async () => {
+    // 始终用新标签打开绝对 URL —— 与用户自己打开 Steam 的路径完全一致。
+    // 之前在当前标签用 location.assign 整页导航，会让沉重的 Steam 应用在同一
+    // 页面上下文里重新初始化（登录页/库存页本身很重），表现就是「很卡」。
+    const [appid, ctx] = gamePair();
+    const invUrl = 'https://steamcommunity.com/my/inventory/#' + appid + '_' + ctx;
+    let st = null;
+    try { st = await window.SteamSeller.status(); } catch (e) { /* 未就绪按未登录处理 */ }
+    const ok = !!(st && st.logged_in && st.sessionid && !st.circuit_open);
+    const url = ok ? invUrl
+      : ('https://steamcommunity.com/login/home/?goto=' + encodeURIComponent(invUrl));
+    log(ok ? `新标签打开库存 ${appid}/${ctx}…` : '新标签打开 Steam 登录页（登录后自动回库存）…');
+    try { window.open(url, '_blank', 'noopener'); }
+    catch (e) { location.assign(url); }
+  });
   $('mode').addEventListener('change', () => {
     const fixed = $('mode').value === 'fixed';
     $('fixedrow').classList.toggle('hidden', !fixed);
@@ -380,7 +487,7 @@
 
 
   // ---- 检查更新（GitHub API；面板运行于 MAIN world，可跨域 GET，无需后端） ----
-  // "v1.6.0" / "1.6.0" -> [1,6,0]；无法解析返回 null
+  // "v1.8.0" / "1.8.0" -> [1,8,0]；无法解析返回 null
   function parseVer(v) {
     const m = String(v == null ? '' : v).match(/v?(\d+)\.(\d+)\.(\d+)/);
     return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
@@ -403,7 +510,7 @@
 
   async function checkUpdate() {
     const bar = $('updatebar');
-    const cur = parseVer((window.SteamSeller && window.SteamSeller.meta.version) || '1.6.0') || [0, 0, 0];
+    const cur = parseVer((window.SteamSeller && window.SteamSeller.meta.version) || '1.8.0') || [0, 0, 0];
     const ts = Date.now();
     // 先试 releases/latest（有 html_url 更好），失败回退 tags（仓库可能未发 release）
     let data;
@@ -498,6 +605,7 @@
             : '缺少 sessionid：刷新 Steam 页面后重试（禁止空 sessionid 提交）');
       }
     } catch (e) { statusOk = false; st.className = 'status bad'; st.textContent = '状态读取失败：' + e; }
+    $('loginbtn').textContent = statusOk ? '打开所选游戏的库存页' : '去 Steam 登录';
     refreshSell();
   }
 
@@ -514,12 +622,21 @@
     busy = true; refreshSell();
     window.SteamSeller.reset();
     items = [];
-    log(`抓取库存 ${appid}/${ctx}…（自动翻页）`);
+    hiddenInfo = { total: 0, hidden: 0, reasons: {} };
+    pricesLoaded = false;
+    log(`抓取库存 ${appid}/${ctx}…（自动翻页，自动隐藏不可售物品）`);
     try {
       items = await window.SteamSeller.loadInventory(appid, ctx, (n) => {
         if (n % 100 === 0) log(`已读取 ${n} 件…`);
-      });
-      log(`抓到 ${items.length} 件可售物品`);
+      }, { includeUnsellable: true });
+      hiddenInfo = items.hidden || hiddenInfo;
+      const sellableCount = items.filter((i) => i.sellable !== false).length;
+      log(`抓到 ${sellableCount} 件可售物品（库存共 ${items.length} 件）`);
+      if (hiddenInfo.hidden) {
+        const reasons = Object.keys(hiddenInfo.reasons || {})
+          .map((k) => `${k} ${hiddenInfo.reasons[k]}`).join('、');
+        log(`已自动隐藏 ${hiddenInfo.hidden} 件不可售物品（${reasons}）`);
+      }
     } catch (e) { log('库存失败：' + e); }
     busy = false; renderGrid(); refreshSell();
   });
@@ -529,15 +646,22 @@
     if (!apiReady() || busy || selling) return;
     if (!items.length) { log('请先抓库存'); return; }
     busy = true; refreshSell();
-    log(`抓取 ${items.length} 件底价…（节流 800ms / 并发 2，可点停止中止）`);
+    const targets = items.filter((i) => i.sellable !== false);
+    log(`抓取 ${targets.length} 件底价…（节流 800ms / 并发 2，可点停止中止）`);
     let last = 0;
     try {
-      items = await window.SteamSeller.fetchPrices(items, 2, (done, total) => {
+      // 仅对可售物品请求底价；不可售物品保留在 items 中供面板按开关显示，但绝不提交。
+      // fetchPrices 原地修改对象，targets 与 items 共享同一引用，无需重新赋值。
+      await window.SteamSeller.fetchPrices(targets, 2, (done, total) => {
         const now = Date.now();
         if (done === total || now - last > 1500) { last = now; log(`底价进度 ${done}/${total}`); }
       });
-      const priced = items.filter((i) => i.lowest).length;
-      log(`底价完成：${priced}/${items.length} 件有市场价`);
+      pricesLoaded = true;
+      const priced = targets.filter((i) => i.lowest).length;
+      log(`底价完成：${priced}/${targets.length} 件有市场价`);
+      if ($('hidepriceless').checked && priced < targets.length) {
+        log(`已自动隐藏 ${targets.length - priced} 件无市场价物品`);
+      }
     } catch (e) { log('底价失败：' + e); }
     busy = false; renderGrid(); refreshSell();
   });
@@ -572,17 +696,15 @@
     log(`预览完成：${ok.length} 可上架 / ${bad.length} 跳过（未提交）`);
   });
 
-  // 批量出售：所有有底价物品逐件串行上架（引擎内建间隔，非并发）
-  $('sell').addEventListener('click', async () => {
-    if (!apiReady() || selling || !statusOk) return;
-    if (!items.length) { log('请先抓库存和底价'); return; }
-    const chosen = sellableItems();
-    if (!chosen.length) { log('暂无有市场价的物品，请先抓底价'); return; }
-    if (!confirm('即将逐件串行上架 ' + chosen.length + ' 件物品（每件间隔 1.2-1.8 秒），不可逆。确认继续？')) return;
+  // 出售执行体：所有出售均由卡片「出售本种」触发，共用引擎调用与进度/移除逻辑。
+  async function runSell(chosen, label) {
+    if (!apiReady() || selling || !statusOk || !chosen.length) return;
+    if (!confirm(`即将逐件串行上架${label} ${chosen.length} 件物品（每件间隔 1.2-1.8 秒），不可逆。确认继续？`)) return;
     window.SteamSeller.reset();
-    selling = true; refreshSell();
+    selling = true; refreshSell(); refreshCardButtons();
     clearLog();
-    log(`开始批量出售 ${chosen.length} 件（串行，非并发）…`);
+    log(`开始批量出售${label} ${chosen.length} 件（串行，非并发）…`);
+    let removed = false;
     try {
       const o = opts();
       o.onProgress = (d, t, rec) => log(`${d}/${t} ${rec.name || ''} ` +
@@ -592,9 +714,22 @@
         (rep.aborted ? '（已中止）' : ''));
       // 出售成功的物品从列表移除，避免重复上架
       const okIds = new Set(rep.results.filter((r) => r.ok).map((r) => String(r.assetid)));
-      if (okIds.size) { items = items.filter((it) => !okIds.has(String(it.assetid))); renderGrid(); }
+      if (okIds.size) { items = items.filter((it) => !okIds.has(String(it.assetid))); removed = true; }
     } catch (e) { log('出售异常：' + e); }
     selling = false; refreshSell();
+    if (removed) renderGrid(); else refreshCardButtons();
+  }
+
+  // 单种出售：只上架该卡片对应的同种物品（同名+同磨损），其余种类不动。
+  $('grid').addEventListener('click', (e) => {
+    const btn = e.target && e.target.closest ? e.target.closest('.sellone') : null;
+    if (!btn || btn.disabled) return;
+    if (!apiReady() || selling || busy || !statusOk) return;
+    const stack = stacks[Number(btn.dataset.i)];
+    if (!stack) return;
+    const chosen = stack.items.filter((i) => i.sellable !== false && i.lowest);
+    if (!chosen.length) { log('本种暂无有底价的可售物品'); return; }
+    runSell(chosen, `「${stack.name}」`);
   });
 
   // 停止：出售中中断出售，抓价中中断抓价

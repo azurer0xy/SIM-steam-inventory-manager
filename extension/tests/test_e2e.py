@@ -50,6 +50,8 @@ def handler(route):
     u = route.request.url
     if "/inventory/" in u:
         return route.fulfill(status=200, content_type="application/json", body=json.dumps(INV))
+    if "/market/orderbook" in u:
+        return route.fulfill(status=200, content_type="application/json", body=json.dumps({"success": False}))
     if "/priceoverview" in u:
         return route.fulfill(status=200, content_type="application/json", body=json.dumps(PRICE))
     if "/sellitem" in u:
@@ -76,7 +78,7 @@ def main():
         results.append(msg)
 
     manifest = json.loads((ROOT / "manifest.json").read_text(encoding="utf-8"))
-    check(manifest["manifest_version"] == 3 and manifest["version"] == "1.6.0", "manifest MV3 / v1.6.0")
+    check(manifest["manifest_version"] == 3 and manifest["version"] == "1.8.0", "manifest MV3 / v1.8.0")
     check("permissions" not in manifest, "manifest 最小权限（无未使用的 activeTab/scripting）")
     check(all((ROOT / v).exists() for v in manifest["icons"].values()), "工具栏图标 16/48/128 齐全")
     check(manifest["content_scripts"][0]["world"] == "MAIN", "content script 注入 MAIN world")
@@ -97,8 +99,8 @@ def main():
 
         host = page.locator("#__sbs_host__")
         check(host.count() == 1, "真实浏览器加载扩展并注入面板 DOM")
-        check(page.evaluate("window.SteamSeller && window.SteamSeller.meta.version") == "1.6.0",
-              "引擎暴露 window.SteamSeller v1.6.0")
+        check(page.evaluate("window.SteamSeller && window.SteamSeller.meta.version") == "1.8.0",
+              "引擎暴露 window.SteamSeller v1.8.0")
         check("已登录" in host.locator("css=#status").inner_text(), "登录态/钱包/手续费展示")
         check(host.locator("css=#status .nm").inner_text() == "Azurer0xy", "状态卡显示已登录账号名称")
         check("data:image/png" in (host.locator("css=#ava").get_attribute("src") or ""),
@@ -113,12 +115,13 @@ def main():
         check(host.locator("css=.card").count() == 1, "堆叠网格渲染 1 张物品卡")
         check(host.locator("css=#kindcnt").inner_text() == "1", "堆叠计数：1 种")
         check(host.locator("css=#itemcnt").inner_text() == "1", "堆叠计数：1 件")
-        check(not host.locator("css=#sell").is_enabled(), "无底价时出售按钮禁用")
+        check(not host.locator("css=.card .sellone").first.is_enabled(), "无底价时单种出售按钮禁用")
+        check(host.locator("css=#sell").count() == 0, "已移除「批量出售全部」按钮")
 
         host.locator("css=#price").click()
         page.wait_for_timeout(1200)
         check("1/1 件有市场价" in host.locator("css=#log").inner_text(), "抓底价（$1.15→115 最小单位）")
-        check(host.locator("css=#sell").is_enabled(), "有底价后启用批量出售按钮")
+        check(host.locator("css=.card .sellone").first.is_enabled(), "有底价后启用单种出售按钮")
         check(host.locator("css=#selall").count() == 0, "多选控件（全选）已移除")
         check(host.locator("css=#under").input_value() == "0", "默认压价=0（跟随市场最低价）")
         check("跟随市场最低价" in host.locator("css=#mode option").first.inner_text(),
@@ -138,10 +141,10 @@ def main():
         host.locator("css=#mode").select_option("undercut")
 
         page.on("dialog", lambda d: d.accept())
-        host.locator("css=#sell").click()
+        host.locator("css=.card .sellone").first.click()
         page.wait_for_timeout(1600)
         log = host.locator("css=#log").inner_text()
-        check("成功 1" in log and "失败 0" in log, "批量出售提交到 /sellitem")
+        check("成功 1" in log and "失败 0" in log, "单种出售提交到 /sellitem")
         check(len(SELL_REQUESTS) == 1 and "sessionid=TESTSESSION" in SELL_REQUESTS[0],
               "提交携带有效 sessionid 且只提交 1 次")
 
@@ -149,8 +152,8 @@ def main():
         def css(sel, prop):
             return host.locator(f"css={sel}").first.evaluate(
                 "(el, p) => getComputedStyle(el)[p]", prop)
-        check("linear-gradient" in css("button.sell", "backgroundImage"),
-              "UI: 出售按钮 Steam 绿色渐变")
+        check("linear-gradient" in css("#stop", "backgroundImage"),
+              "UI: 停止按钮 Steam 渐变样式")
         check("linear-gradient" in css("#inv", "backgroundImage"),
               "UI: 普通按钮 Steam 蓝色渐变")
         check(css(".hd2", "color") == "rgb(102, 192, 244)",
