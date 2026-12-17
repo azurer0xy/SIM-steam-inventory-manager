@@ -1,9 +1,10 @@
 """自动隐藏无法出售物品 端到端测试（真实浏览器加载扩展 + mock Steam）。
 
 覆盖：
-  - 引擎层隐藏不可市场出售 / 不可交易 / 冷却期物品，按原因计数
+  - 引擎层隐藏不可市场出售 / 不可交易物品，按原因计数
+  - market_*_restriction 历史天数（令牌重置残留）不误杀可售物品（SEE 同款）
   - 抓底价后隐藏无市场价物品；开关关闭后重新显示
-  - 隐藏开关只影响展示，不影响实际出售集合（预览仍只算有底价的 1 件）
+  - 隐藏开关只影响展示，不影响实际出售集合
   - 无 JS 异常
 
 运行：python extension/tests/test_hidden_e2e.py
@@ -22,8 +23,9 @@ INV = {
         {"classid": "1", "instanceid": "1", "marketable": 1, "market_hash_name": "PRICED_ITEM"},
         {"classid": "2", "instanceid": "2", "marketable": 0, "market_hash_name": "NO_MARKET"},
         {"classid": "3", "instanceid": "3", "marketable": 1, "tradable": 0, "market_hash_name": "NO_TRADE"},
-        {"classid": "4", "instanceid": "4", "marketable": 1,
-         "market_marketable_restriction": 3, "market_hash_name": "COOLDOWN"},
+        {"classid": "4", "instanceid": "4", "marketable": 1, "tradable": 1,
+         "market_marketable_restriction": 3, "market_tradable_restriction": 3,
+         "market_hash_name": "RESTRICTION_STILL_SELLABLE"},
         {"classid": "5", "instanceid": "5", "marketable": 1, "market_hash_name": "NO_PRICE"},
     ],
     "assets": [
@@ -94,35 +96,38 @@ def main():
         host.locator("css=#inv").click()
         page.wait_for_timeout(800)
         log = host.locator("css=#log").inner_text()
-        check("抓到 2 件可售物品" in log, "引擎层过滤后仅 2 件可上架物品")
-        check("已自动隐藏 3 件不可售物品" in log, "隐藏不可市场出售/不可交易/冷却期各 1 件")
-        check("不可交易 1" in log and "交易/市场冷却中 1" in log, "隐藏原因按中文分类计数")
-        check(host.locator("css=.card").count() == 2, "未抓底价前不隐藏无价项（避免误导）")
+        check("抓到 3 件可售物品" in log, "restriction 残留物品不被误杀：3 件可上架")
+        check("已自动隐藏 2 件不可售物品" in log, "隐藏不可市场出售/不可交易各 1 件")
+        check("不可市场出售 1" in log and "不可交易 1" in log and
+              "交易/市场冷却中" not in log, "restriction 不再产生冷却中隐藏原因")
+        check("历史冷却标记" in log and "无法上架" not in log,
+              "冷却提示仅作说明，不再声称无法上架（真实上架 success:true）")
+        check(host.locator("css=.card").count() == 3, "未抓底价前显示 3 件可售卡（避免误导）")
 
         host.locator("css=#price").click()
-        page.wait_for_timeout(2600)  # 2 件 * 800ms 节流
+        page.wait_for_timeout(3200)  # 3 件 * 800ms 节流
         log = host.locator("css=#log").inner_text()
-        check("1/2 件有市场价" in log, "抓底价：1 件有价 / 1 件无价")
+        check("2/3 件有市场价" in log, "抓底价：2 件有价（含 restriction 物品）/ 1 件无价")
         check("已自动隐藏 1 件无市场价物品" in log, "抓底价后自动隐藏无市场价项")
-        check("已自动隐藏 4 件" in host.locator("css=#hidetip").inner_text(),
-              "隐藏计数 = 不可售 3 + 无底价 1")
-        check(host.locator("css=.card").count() == 1, "默认只显示有底价的 1 张卡片")
-        check(host.locator("css=#itemcnt").inner_text() == "1", "显示计数同步为 1 件")
+        check("已自动隐藏 3 件" in host.locator("css=#hidetip").inner_text(),
+              "隐藏计数 = 不可售 2 + 无底价 1")
+        check(host.locator("css=.card").count() == 2, "默认只显示有底价的 2 张卡片")
+        check(host.locator("css=#itemcnt").inner_text() == "2", "显示计数同步为 2 件")
         check(host.locator("css=.card .sellone").first.is_enabled(), "有底价物品的单种出售按钮可用")
 
         # 关闭「隐藏无底价」-> 恢复显示无价项；出售集合不应变化
         price_toggle.uncheck()
         page.wait_for_timeout(300)
-        check(host.locator("css=.card").count() == 2, "关闭无底价开关后显示 2 张卡片")
-        check("已自动隐藏 3 件" in host.locator("css=#hidetip").inner_text(),
-              "此时只剩不可售 3 件被隐藏")
+        check(host.locator("css=.card").count() == 3, "关闭无底价开关后显示 3 张卡片")
+        check("已自动隐藏 2 件" in host.locator("css=#hidetip").inner_text(),
+              "此时只剩不可售 2 件被隐藏")
         host.locator("css=#preview").click()
         page.wait_for_timeout(300)
-        check("预览：1 件可上架" in host.locator("css=#sum").inner_text(),
-              "隐藏开关不影响出售集合（预览仍只有 1 件可上架）")
+        check("预览：2 件可上架" in host.locator("css=#sum").inner_text(),
+              "隐藏开关不影响出售集合（预览仍为 2 件有底价可上架）")
         price_toggle.check()
         page.wait_for_timeout(300)
-        check(host.locator("css=.card").count() == 1, "重新开启无底价隐藏后恢复 1 张卡")
+        check(host.locator("css=.card").count() == 2, "重新开启无底价隐藏后恢复 2 张卡")
 
         # 两个开关都关闭 -> 灰色卡片全部重新出现，但按钮禁用且仍不进出售集合
         toggle.uncheck()
@@ -131,14 +136,14 @@ def main():
         check(host.locator("css=.card").count() == 5, "两个开关都关闭后显示 5 张卡")
         check("已自动隐藏" not in host.locator("css=#hidetip").inner_text(),
               "无隐藏项时隐藏提示清空")
-        check(host.locator("css=.card.no-price").count() == 4,
-              "4 张无价/不可售卡显示灰色态")
-        check(host.locator("css=.card.no-price .sellone:disabled").count() == 4,
+        check(host.locator("css=.card.no-price").count() == 3,
+              "3 张无价/不可售卡显示灰色态")
+        check(host.locator("css=.card.no-price .sellone:disabled").count() == 3,
               "无价/不可售卡片的单种出售按钮禁用")
         toggle.check()
         price_toggle.check()
         page.wait_for_timeout(300)
-        check(host.locator("css=.card").count() == 1, "重新开启两个隐藏开关后恢复 1 张卡")
+        check(host.locator("css=.card").count() == 2, "重新开启两个隐藏开关后恢复 2 张卡")
 
         check(not errors, "无页面 JS 异常: " + str(errors[:2]))
         ctx.close()

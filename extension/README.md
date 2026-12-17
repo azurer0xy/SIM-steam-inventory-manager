@@ -1,6 +1,6 @@
 # Steam Batch Seller —— 浏览器扩展版（页面内引擎）
 
-当前版本 **v1.8.2**：修复 SEE 同款 `/market/orderbook` 双层 `data` 解析，并对 Steam 令牌重置导致的账号级市场冷却给出明确提示。
+当前版本 **v1.8.3**：修复 SEE 同款 `/market/orderbook` 双层 `data` 解析；修正令牌重置后 `market_*_restriction` 历史天数被误判为"仍在冷却"、导致可上架物品被全部隐藏的 bug（真实上架已验证 `success:true`）。
 
 从零重做的浏览器插件形态：把批量出售引擎直接注入到 `steamcommunity.com` 页面内运行，
 所有请求都是页面同源 `fetch`，自动携带你的 Steam 登录 Cookie。没有后端、没有代理、
@@ -34,8 +34,8 @@
    状态卡下方的**登录/库存按钮**：在**新标签**打开（与你手动打开 Steam 完全一致，不替换当前页、不卡顿）——
    未跳登录时打开 Steam 登录页，`goto` 带上库存绝对 URL，登录后自动回跳；已登录直接打开
    `/my/inventory/#<appid>_<contextid>`
-3. 选游戏 →「抓库存」：**自动隐藏不可市场出售 / 不可交易 / 交易或市场冷却中的物品**，日志按原因统计隐藏数量；
-   若是新启用/重置 Steam 令牌导致的账号级冷却，会额外提示「最长还需 N 天」，期间 Steam 不允许上架任何物品
+3. 选游戏 →「抓库存」：**自动隐藏不可市场出售 / 不可交易的物品**，日志按原因统计隐藏数量；
+   令牌重置后物品会带 `market_marketable_restriction` 历史天数，但与 SEE 一致**不作为不可售判据**（实测 `/market/sellitem/` 仍放行），仅作提示展示，不阻挡出售
 4.「抓底价」：主端点用 `/market/orderbook`（返回整数最小单位，SEE 同款，不易限流），失败才回退 `priceoverview`；
    请求参数与 SEE 完全一致：`qp = JSON.stringify([appid, market_hash_name])`（appid 为数字）。
    **v1.8.1 关键修复**：Steam 真实结构是 `response.data.data.amtMinSellOrder`（两层 `data`），

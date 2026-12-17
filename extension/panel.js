@@ -252,7 +252,7 @@
         </div>
         <label class="chk" for="hideunsellable" title="仅影响展示，不影响实际出售集合">
           <input type="checkbox" id="hideunsellable" checked>
-          <span>自动隐藏不可售物品（不可市场出售 / 不可交易 / 冷却中）</span>
+          <span>自动隐藏不可售物品（不可市场出售 / 不可交易）</span>
         </label>
         <label class="chk" for="hidepriceless" title="抓完底价后生效；仅影响展示，不影响实际出售集合">
           <input type="checkbox" id="hidepriceless" checked>
@@ -313,7 +313,7 @@
   let selling = false;
   let busy = false;
   let statusOk = false;
-  $('ver').textContent = 'v' + ((window.SteamSeller && window.SteamSeller.meta.version) || '1.8.2');
+  $('ver').textContent = 'v' + ((window.SteamSeller && window.SteamSeller.meta.version) || '1.8.3');
 
   function log(msg) {
     logEl.textContent += '\n' + String(msg);
@@ -487,7 +487,7 @@
 
 
   // ---- 检查更新（GitHub API；面板运行于 MAIN world，可跨域 GET，无需后端） ----
-  // "v1.8.2" / "1.8.2" -> [1,8,2]；无法解析返回 null
+  // "v1.8.3" / "1.8.3" -> [1,8,3]；无法解析返回 null
   function parseVer(v) {
     const m = String(v == null ? '' : v).match(/v?(\d+)\.(\d+)\.(\d+)/);
     return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
@@ -510,7 +510,7 @@
 
   async function checkUpdate() {
     const bar = $('updatebar');
-    const cur = parseVer((window.SteamSeller && window.SteamSeller.meta.version) || '1.8.2') || [0, 0, 0];
+    const cur = parseVer((window.SteamSeller && window.SteamSeller.meta.version) || '1.8.3') || [0, 0, 0];
     const ts = Date.now();
     // 先试 releases/latest（有 html_url 更好），失败回退 tags（仓库可能未发 release）
     let data;
@@ -638,7 +638,7 @@
         log(`已自动隐藏 ${hiddenInfo.hidden} 件不可售物品（${reasons}）`);
       }
       if (hiddenInfo.coolDownDays > 0) {
-        log(`注意：Steam 市场/交易冷却最长还需 ${hiddenInfo.coolDownDays} 天（常见于新启用或重置 Steam 令牌），期间无法上架`);
+        log(`提示：物品带有令牌重置后的历史冷却标记（${hiddenInfo.coolDownDays} 天），已按 SEE 规则视为可上架，不阻挡出售`);
       }
     } catch (e) { log('库存失败：' + e); }
     busy = false; renderGrid(); refreshSell();

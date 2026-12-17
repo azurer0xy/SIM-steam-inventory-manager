@@ -354,7 +354,7 @@ async function run() {
       '应只保留 1 件可售物品, 实际 ' + items.length);
   });
 
-  await test('库存解析：自动隐藏不可交易/冷却期物品并统计原因', async () => {
+  await test('库存解析：隐藏不可售/不可交易，但 restriction 天数不误杀', async () => {
     const env = makeEnv({
       inventoryResponse: {
         success: true,
@@ -362,8 +362,10 @@ async function run() {
           { classid: '1', instanceid: '1', marketable: 1, market_hash_name: 'OK' },
           { classid: '2', instanceid: '2', marketable: 0, market_hash_name: 'NO_MARKET' },
           { classid: '3', instanceid: '3', marketable: 1, tradable: 0, market_hash_name: 'NO_TRADE' },
-          { classid: '4', instanceid: '4', marketable: 1, market_marketable_restriction: 3,
-            market_hash_name: 'COOLDOWN' },
+          // 真实 Steam：令牌重置后 mmr/mtr 长期保持历史天数 7，但 sellitem 仍放行。
+          { classid: '4', instanceid: '4', marketable: 1, tradable: 1,
+            market_marketable_restriction: 7, market_tradable_restriction: 7,
+            market_hash_name: 'RESTRICTION_ONLY' },
         ],
         assets: ['1', '2', '3', '4'].map((n) => ({
           assetid: 'a' + n, classid: n, instanceid: n, appid: 730, contextid: 2, amount: 1,
@@ -371,16 +373,20 @@ async function run() {
       },
     });
     const items = await env.api.loadInventory('730', '2');
-    assert(items.length === 1 && items[0].name === 'OK',
-      '只保留可售物品, 实际 ' + items.length);
-    assert(items.hidden && items.hidden.total === 4 && items.hidden.hidden === 3,
-      '隐藏统计应为 4 件中隐藏 3 件, 实际 ' + JSON.stringify(items.hidden));
+    assert(items.length === 2 && items.some((x) => x.name === 'OK') &&
+           items.some((x) => x.name === 'RESTRICTION_ONLY'),
+      'marketable=1/tradable=1 且仅有 restriction 的物品应可上架(SEE 同款), 实际 ' +
+        items.map((x) => x.name).join(','));
+    assert(items.hidden && items.hidden.total === 4 && items.hidden.hidden === 2,
+      '隐藏统计应为 4 件中隐藏 2 件(不可市场出售+不可交易), 实际 ' +
+        JSON.stringify(items.hidden));
     assert(items.hidden.reasons['不可市场出售'] === 1 &&
            items.hidden.reasons['不可交易'] === 1 &&
-           items.hidden.reasons['交易/市场冷却中'] === 1,
-      '隐藏原因分类计数应正确: ' + JSON.stringify(items.hidden.reasons));
-    assert(items.hidden.coolDownDays === 3,
-      '应统计出市场冷却最长天数 3 天, 实际 ' + items.hidden.coolDownDays);
+           !items.hidden.reasons['交易/市场冷却中'],
+      'restriction 不应再产生“交易/市场冷却中”隐藏原因: ' +
+        JSON.stringify(items.hidden.reasons));
+    assert(items.hidden.coolDownDays === 7,
+      '冷却天数仅作提示统计(7天), 不参与过滤, 实际 ' + items.hidden.coolDownDays);
   });
 
   await test('plan 预览：无底价 / 最低到手 / 正常', async () => {

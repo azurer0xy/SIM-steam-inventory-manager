@@ -98,10 +98,10 @@
     if (!desc) return '物品信息缺失';
     if (desc.marketable !== 1) return '不可市场出售';
     if (desc.tradable === 0 || desc.tradable === '0') return '不可交易';
-    // Steam 交易/市场冷却期（>0 表示仍需等待 N 天）
-    const mm = Number(desc.market_marketable_restriction || 0);
-    const mt = Number(desc.market_tradable_restriction || 0);
-    if (mm > 0 || mt > 0) return '交易/市场冷却中';
+    // 注意：market_marketable_restriction / market_tradable_restriction 不能作为
+    // 「当前在冷却」的判据。实测账号令牌重置后这两个字段长期保持历史天数（如 7），
+    // 但 Steam 服务器 /market/sellitem/ 仍正常放行上架成功（success:true）。
+    // 与 SEE 一致：只依据 marketable / tradable 判定可售性；restriction 仅作提示展示。
     return '';
   }
 
@@ -238,7 +238,7 @@
 
   const api = {
     meta: {
-      version: '1.8.2',
+      version: '1.8.3',
       currency_code: currencyCode,
       currency_name: currencyName,
       price_unit: priceUnit,
@@ -305,18 +305,15 @@
       const hiddenInfo = { total: assets.length, hidden: 0, reasons: {}, coolDownDays: 0 };
       assets.forEach((a) => {
         const desc = rgDesc[a.classid + '_' + a.instanceid] || {};
+        // 令牌历史冷却天数仅作提示统计，独立于可售判定：restriction 不再导致隐藏。
+        const days = Math.max(
+          Number(desc.market_marketable_restriction || 0),
+          Number(desc.market_tradable_restriction || 0));
+        if (days > hiddenInfo.coolDownDays) hiddenInfo.coolDownDays = days;
         const reason = unsellableReason(desc);
         if (reason) {
           hiddenInfo.hidden++;
           hiddenInfo.reasons[reason] = (hiddenInfo.reasons[reason] || 0) + 1;
-          // 账号级市场/交易冷却（常见于新启用/重置 Steam 令牌，需等 15 天）
-          // 单独统计天数，供面板给出明确提示，而不是只显示「0 件可上架」。
-          if (reason === '交易/市场冷却中') {
-            const days = Math.max(
-              Number(desc.market_marketable_restriction || 0),
-              Number(desc.market_tradable_restriction || 0));
-            if (days > hiddenInfo.coolDownDays) hiddenInfo.coolDownDays = days;
-          }
           if (!includeUnsellable) return;
         }
         const amount = parseInt(a.amount || 1);
