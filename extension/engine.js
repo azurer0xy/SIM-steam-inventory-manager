@@ -324,7 +324,7 @@
 
   const api = {
     meta: {
-      version: '1.0.5',
+      version: '1.0.6',
       currency_code: currencyCode,
       currency_name: currencyName,
       price_unit: priceUnit,

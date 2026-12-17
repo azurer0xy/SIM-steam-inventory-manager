@@ -1,8 +1,10 @@
 {
   "manifest_version": 3,
   "name": "SIM - Steam Inventory Manager",
-  "version": "1.0.5",
-  "description": "SIM（Steam Inventory Manager）：steamcommunity.com 页面内批量出售引擎，同源请求自带登录态，支持多选一键出售，无需后端桥接。",
+  "version": "1.0.6",
+  "description": "Batch-list Steam Community Market items at the lowest price with multi-select; in-page engine, no backend or API keys.",
+  "short_name": "SIM",
+  "homepage_url": "https://github.com/azurer0xy/steam-inventory-manager",
   "minimum_chrome_version": "111",
   "icons": {
     "16": "icons/icon16.png",

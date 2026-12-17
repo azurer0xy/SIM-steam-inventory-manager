@@ -1,7 +1,17 @@
 # Steam Batch Seller —— 浏览器扩展版（页面内引擎）
 
-当前版本 **v1.0.1**。此前所有 0.x / 内部版本（v1.8.x 之前迭代号）均为
+当前版本 **v1.0.6（Microsoft Edge Add-ons 商店合规版）**。此前所有 0.x / 内部版本（v1.8.x 之前迭代号）均为
 **Beta**：功能不全或存在已知缺陷，仅供测试，不再维护。
+
+**v1.0.6**：为 Edge 商店上架做的合规优化（不影响功能）：manifest 短描述改英文、补 `short_name` / `homepage_url`，
+新增 [隐私政策](https://github.com/azurer0xy/steam-inventory-manager/blob/main/docs/PRIVACY.md)、
+[商店提交文案速查](https://github.com/azurer0xy/steam-inventory-manager/blob/main/docs/STORE_LISTING.md)
+与 300×300 logo / 1280×800 商店截图。提交包为扁平 zip（`manifest.json` 在根目录）。
+
+**v1.0.5**：底价提速（orderbook 权威 0 挂单免兜底 / 自适应间隔 / 可视卡片优先 / 渐进渲染 + 进度显示）；
+3 轮真实出售验证通过（Revolution Case / SG 553 / MP5-SD 各 1 件上架成功）。
+
+历史版本变更记录：
 
 v1.0.1 相比 v1.0.0 的主要变化（底价可靠性专项）：
 - **价格缓存 5 分钟 TTL**：市场价格实时浮动，缓存条目一律带时间戳，过期自动重抓最新价；旧版无时间戳缓存一律视为过期。已抓价格即时保存（sessionStorage），刷新页面不丢。
