@@ -368,7 +368,7 @@
         <div class="warn">定价说明：默认「跟随市场最低价」（压价 0），挂牌价 = 当前在售最低价；
           压价 1 则低 1 个最小单位、排最前最快成交。<br>
           安全提示：出售逐件串行上架、每件间隔 1.2–1.8 秒，不并发；
-          底价请求同名去重、节流 600ms（429 自适应退避）、并发 3，连续 5 次 4xx/429 自动熔断；
+          底价请求同名去重、分级节流（orderbook 250ms / priceoverview 600ms，429 自适应退避）、并发 3，连续 5 次 4xx/429 自动熔断；
           抓取失败会自动冷却续抓剩余物品（可点停止随时中止）；已抓价格即时保存，
           缓存 5 分钟过期（价格实时浮动），过期重抓即为最新价。<br>
           隐藏开关只影响展示；无论开关如何，出售只提交「可售且有底价」的物品。</div>
@@ -389,7 +389,7 @@
   let selling = false;
   let busy = false;
   let statusOk = false;
-  $('ver').textContent = 'v' + ((window.SteamSeller && window.SteamSeller.meta.version) || '1.0.1');
+  $('ver').textContent = 'v' + ((window.SteamSeller && window.SteamSeller.meta.version) || '1.0.5');
 
   function log(msg) {
     logEl.textContent += '\n' + String(msg);
@@ -614,9 +614,11 @@
     $('grid').querySelectorAll('.sellone').forEach((b) => {
       const s = stacks[Number(b.dataset.i)];
       if (!s) return;
-      const ok = s.items.some((i) => i.sellable !== false && i.lowest);
+      const pricedCount = s.items.filter((i) => i.sellable !== false && i.lowest).length;
+      const ok = pricedCount > 0;
       b.disabled = !ok || busy || selling;
-      const qty = Math.min(Math.max(1, Number(qtyMap.get(s.key)) || s.items.length), s.items.length);
+      // 数量上限与 stackChosen 一致：按可售且有底价的件数收敛，而非全部件数
+      const qty = Math.min(Math.max(1, Number(qtyMap.get(s.key)) || pricedCount), pricedCount || s.items.length);
       b.textContent = !ok ? '本种无底价' : (qty > 1 ? `出售本种 ×${qty}` : '出售本种');
     });
   }
@@ -919,20 +921,46 @@
   });
 
   // 抓底价
+  // 实时点亮卡片（v1.0.5）：价格逐件到手就补到对应卡片上，不等整批抓完 ——
+  // 首屏几秒内就能看到价格，视觉上不再「点了没动静」。
+  function patchCardPrice(it) {
+    if (!it || !it.lowest) return;
+    const key = (it.name || '') + '\u0001' + (it.wear || '');
+    const idx = stacks.findIndex((s) => s.key === key);
+    if (idx < 0) return;
+    const card = $('grid').children[idx];
+    if (!card || !card.classList || !card.classList.contains('card') || card.dataset.priced === '1') return;
+    card.dataset.priced = '1';
+    const cur = (window.SteamSeller && window.SteamSeller.meta || {}).currency_code || 18;
+    const pr = card.querySelector('.pr');
+    if (pr) pr.innerHTML = `${esc(fmt(it.lowest, cur))} <small>/ 件</small>`;
+    card.classList.remove('no-price');
+    const btn = card.querySelector('.sellone');
+    if (btn && btn.textContent !== '出售本种') btn.textContent = '本种已取到价';
+  }
+
   $('price').addEventListener('click', async () => {
     if (!apiReady() || busy || selling) return;
     if (!items.length) { log('请先抓库存'); return; }
     busy = true; refreshSell();
     const targets = items.filter((i) => i.sellable !== false);
-    log(`抓取 ${targets.length} 件底价…（同名去重 / 节流 600ms / 并发 3，可点停止中止）`);
+    // 优先级：当前展示（可视筛选后）的种先抓 —— 首屏卡片几秒内出价
+    const prioKeys = Array.from(new Set(shownItems().map((i) => String(i.appid) + '|' + i.name)));
+    log(`抓取 ${targets.length} 件底价…（同名去重 / orderbook 250ms 自适应提速 / 并发 3，可视卡片优先，可点停止中止）`);
     let last = 0;
+    $('price').textContent = '抓底价 0/' + targets.length;
     try {
       // 仅对可售物品请求底价；不可售物品保留在 items 中供面板按开关显示，但绝不提交。
       // fetchPrices 原地修改对象，targets 与 items 共享同一引用，无需重新赋值。
-      await window.SteamSeller.fetchPrices(targets, 3, (done, total) => {
+      await window.SteamSeller.fetchPrices(targets, 3, (done, total, ref) => {
+        if (ref) patchCardPrice(ref);
         const now = Date.now();
-        if (done === total || now - last > 1500) { last = now; log(`底价进度 ${done}/${total}`); }
-      });
+        if (done === total || now - last > 1500) {
+          last = now;
+          $('price').textContent = '抓底价 ' + done + '/' + total;
+          log(`底价进度 ${done}/${total}`);
+        }
+      }, { priority: prioKeys });
       pricesLoaded = true;
       const run = window.SteamSeller.lastPriceRun || {};
       const priced = targets.filter((i) => i.lowest).length;
@@ -954,6 +982,7 @@
         log(`已自动隐藏 ${targets.length - priced} 件无市场价物品（关闭「隐藏无底价」可查看）`);
       }
     } catch (e) { log('底价失败：' + e); }
+    $('price').textContent = '抓底价';
     busy = false; renderGrid(); refreshSell();
   });
 

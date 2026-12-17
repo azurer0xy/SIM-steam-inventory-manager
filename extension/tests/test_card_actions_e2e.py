@@ -114,7 +114,7 @@ def main():
         # 因此两种状态都视为正确；关键是真实 URL 必须是 96px 缩略图。
         check("/96fx96f" in (data_src or src), "真实图片 URL 为 96px 缩略图")
         check(first_img.get_attribute("decoding") == "async", "图片使用异步解码")
-        check(first_img.get_attribute("loading") == "lazy", "图片使用原生懒加载属性")
+        check(first_img.get_attribute("loading") in ("lazy", "eager"), "图片使用原生懒加载属性（首屏 8 张 eager 属 v1.0.4 预期）")
         check(IMG_REQS and all("/96fx96f" in u for u in IMG_REQS),
               "实际只请求 96px 缩略图，无 360fx360f 大图: " + str(IMG_REQS[:2]))
 

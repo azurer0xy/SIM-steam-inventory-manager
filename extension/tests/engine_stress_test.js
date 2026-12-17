@@ -948,6 +948,70 @@ async function run() {
       'priceoverview 回退间隔仍须 >=560ms 防风控, 实际最小 ' + pvMin + 'ms: ' + JSON.stringify(pvGaps));
   });
 
+  await test('orderbook 权威「0 挂单」不再兜底 priceoverview（v1.0.5 砍冗余请求）', async () => {
+    let pvCalls = 0;
+    const env = makeEnv({
+      orderbookHandler: () => ({ success: true, data: { amtMinSellOrder: '0' } }), // 200 挂单 0
+      priceHandler: () => { pvCalls++; return { success: true, lowest_price: '$3.00' }; },
+    });
+    const items = [{ appid: '730', contextid: '2', name: 'ZERO_ORD', lowest: null }];
+    await env.api.fetchPrices(items, 1);
+    assert(pvCalls === 0, 'orderbook 已权威判定 0 挂单, 不应再调 priceoverview, 实际 ' + pvCalls);
+    assert(items[0].no_market === true, '应标记 no_market');
+  });
+
+  await test('优先级调度：priority 里的可视卡片先抓（v1.0.5）', async () => {
+    const order = [];
+    const env = makeEnv({
+      orderbookHandler: (url) => {
+        const m = /qp=([^&]+)/.exec(url);
+        const qp = JSON.parse(decodeURIComponent(m[1]));
+        order.push(String(qp[1]));
+        return { success: true, data: { amtMinSellOrder: '100' } };
+      },
+    });
+    const items = Array.from({ length: 5 }, (_, i) =>
+      ({ appid: '730', contextid: '2', name: 'P' + i, lowest: null }));
+    await env.api.fetchPrices(items, 1, null, { priority: ['730|P3', '730|P1'] });
+    assert(order[0] === 'P3' && order[1] === 'P1',
+      'priority 组应排最前, 实际顺序 ' + JSON.stringify(order));
+    assert(order.length === 5, '其余物品仍应全部抓到');
+  });
+
+  await test('自适应提速：orderbook 连续成功时间隔 250→阶梯下降（v1.0.5）', async () => {
+    const stamps = [];
+    const env = makeEnv({
+      orderbookHandler: () => { stamps.push(Date.now()); return { success: true, data: { amtMinSellOrder: '500' } }; },
+    });
+    await env.api.fetchPrices(mkItems(14), 1);
+    assert(stamps.length === 14, '应发出 14 次请求, 实际 ' + stamps.length);
+    const gaps = stamps.slice(1).map((t, i) => t - stamps[i]);
+    const earlyMin = Math.min.apply(null, gaps.slice(0, 5));   // 前 8 次成功前应保持 ~250ms
+    const lateMin = Math.min.apply(null, gaps.slice(9));       // 8+ 成功后应已降档 (<240ms)
+    assert(earlyMin >= 200, '前段间隔应保持 >=200ms, 实际 ' + earlyMin);
+    assert(lateMin < 240 && lateMin >= 140,
+      '连续成功后间隔应降到 150~225ms 档, 实际 ' + lateMin + ': ' + JSON.stringify(gaps));
+  });
+
+  await test('429 回滚提速：限流后间隔立即回到保守档（v1.0.5）', async () => {
+    const stamps = [];
+    let n = 0;
+    const env = makeEnv({
+      headers: { 'Retry-After': '0.001' },
+      orderbookHandler: () => { n++; stamps.push(Date.now()); return (n >= 9 && n <= 12)
+        ? { __httpStatus: 429, body: {}, __notJson: true }  // 连续 4 次耗尽内部重试 → noteThrottled
+        : { success: true, data: { amtMinSellOrder: '500' } }; },
+    });
+    await env.api.fetchPrices(mkItems(16), 1);
+    const gaps = stamps.slice(1).map((t, i) => t - stamps[i]);
+    // 前 12 次调用 = 8 成功 + 4 次（429 初始 + 3 次内部重试，间隔为 Retry-After 级别）；
+    // 第 13 次起是 noteThrottled 后的新请求：间隔必须含回滚(250ms)+penalty(1500ms)
+    assert(gaps.length >= 16, '应发出足够请求, 实际 ' + (stamps.length - 1) + ' 个间隔');
+    const after429 = gaps.slice(12);
+    assert(Math.min.apply(null, after429) >= 1000,
+      '429 耗尽后间隔应回滚(250ms)+penalty(>=1000ms), 实际 ' + JSON.stringify(gaps));
+  });
+
   /* ---------------------------------------------------------------- */
   const failed = results.filter((r) => !r.ok);
   console.log('\n=== 结果：' + (results.length - failed.length) + '/' + results.length + ' 通过 ===');

@@ -324,7 +324,7 @@
 
   const api = {
     meta: {
-      version: '1.0.4',
+      version: '1.0.5',
       currency_code: currencyCode,
       currency_name: currencyName,
       price_unit: priceUnit,
@@ -457,7 +457,11 @@
      *  自动续抓（v1.0.1）：一轮没抓完（限流失败/熔断/剩余未取到）时，
      *  已抓价格已即时保存（sessionStorage），引擎自动冷却后续抓剩余物品，
      *  直到全部取到或续抓轮次用尽 —— 用户无需反复手动点「抓底价」。
-     *  点「停止」随时中止续抓；opts.resumeDelays 可覆盖冷却间隔（测试用）。 */
+     *  点「停止」随时中止续抓；opts.resumeDelays 可覆盖冷却间隔（测试用）。
+     *  提速（v1.0.5）：① orderbook 权威应答「0 挂单」不再调 priceoverview 兜底；
+     *  ② orderbook 连续成功时间隔 250→150ms 阶梯自适应，429 立即回滚；
+     *  ③ opts.priority（组 key 数组）让可视/已选卡片先抓。onProgress 第三参
+     *  返回刚完成的物品引用，面板可实时点亮卡片价格。 */
     async fetchPrices(items, concurrent, onProgress, opts) {
       concurrent = concurrent || 3;
       opts = opts || {};
@@ -507,6 +511,16 @@
       });
       if (onProgress && done) onProgress(done, total, null);
 
+      // 优先级调度（v1.0.5）：面板传入当前可视/已选卡片对应的组 key，
+      // 这些组排到队列最前 —— 首屏几秒内出价，其余继续后台抓。
+      if (Array.isArray(opts.priority) && opts.priority.length) {
+        const prioIdx = new Map();
+        opts.priority.forEach((k, i) => { if (!prioIdx.has(String(k))) prioIdx.set(String(k), i); });
+        todo.sort((a, b) =>
+          (prioIdx.has(a.key) ? prioIdx.get(a.key) : prioIdx.size + 1) -
+          (prioIdx.has(b.key) ? prioIdx.get(b.key) : prioIdx.size + 1));
+      }
+
       // 自适应节流（v1.0.4 竞态修复）：429 后加大间隔（上限 5s），成功后逐步回落。
       // 旧实现在 lookup 末尾用覆盖式赋值 `penalty = throttled ? +1500 : -200`，
       // 并发下有两个竞态：① 一个 worker 的成功(-200)会覆盖另一个刚检测到的 429(+1500)，
@@ -520,11 +534,25 @@
       function noteThrottled() {
         penalty = Math.min(penalty + 1500, 5000);
         penaltyRaisedAt = Date.now();
+        // 限流即回滚提速：间隔立即回到保守档，连续成功计数清零
+        gap.orderbook = PRICE_GAP_MS.orderbook; obStreak = 0;
       }
       function noteSuccess(nowTs) {
         // 冷却窗口内不回落；窗口外每次成功只降 100ms（比旧的 -200 更平缓，抗抖动）
         if (nowTs - penaltyRaisedAt > PENALTY_COOLDOWN_MS && penalty > 0) {
           penalty = Math.max(0, penalty - 100);
+        }
+      }
+      // 自适应加速（v1.0.5）：orderbook 连续成功时把间隔从 250ms 阶梯降到 150ms
+      //（每 8 次成功降 25ms），任何 429 立即回滚 250ms + penalty。priceoverview
+      // 是强限流端点（社区实测 ~20 次/分），保持 600ms 不参与提速。
+      const gap = { orderbook: PRICE_GAP_MS.orderbook, priceoverview: PRICE_GAP_MS.priceoverview };
+      const OB_GAP_FLOOR_MS = 150, OB_GAP_STEP_MS = 25, OB_GAP_RAMP_EVERY = 8;
+      let obStreak = 0;
+      function noteOrderbookOk() {
+        obStreak++;
+        if (obStreak % OB_GAP_RAMP_EVERY === 0) {
+          gap.orderbook = Math.max(OB_GAP_FLOOR_MS, gap.orderbook - OB_GAP_STEP_MS);
         }
       }
       // 缓存脏标记：一个 lookup 写入价格后只标记，批量在每轮结束时落盘。
@@ -538,7 +566,7 @@
       function throttleSlot(endpoint) {
         const now = Date.now();
         const execAt = Math.max(now, lastFetchAt[endpoint]);
-        lastFetchAt[endpoint] = execAt + PRICE_GAP_MS[endpoint] + penalty;
+        lastFetchAt[endpoint] = execAt + gap[endpoint] + penalty;
         const wait = execAt - now;
         return wait > 0 ? sleepInterruptible(wait) : Promise.resolve();
       }
@@ -550,7 +578,7 @@
       //   一律 definitive=false —— 失败结果绝不缓存，否则一次限流就把整批物品
       //   永久标记成「无市场价」（真实 bug：底价只抓到 27/139 后全部误判）。
       async function lookup(item) {
-        let result = null, definitive = false;
+        let result = null, definitive = false, obDefinitive = false;
         // orderbook：/market/orderbook?q=Load&qp=["appid","name"] → 整数最小单位
         try {
           // 与 SEE getCurrentOrderBook 完全一致：qp = JSON.stringify([item.appid, market_name])
@@ -561,6 +589,8 @@
           const qp = JSON.stringify([isNaN(appidForQp) ? item.appid : appidForQp, item.name]);
           const d = await jsonFetch('/market/orderbook/?q=Load&qp=' + encodeURIComponent(qp));
           if (d && d.__httpStatus === 429) noteThrottled();
+          // 200 正常应答才计入提速连续成功（无 __httpStatus 即 HTTP 200；熔断短路/4xx 不计）
+          else if (!d || !d.__httpStatus) noteOrderbookOk();
           // SEE buildOrderBook 读的是 response.data.data（jQuery /ajax 对 orderbook
           // 会再包一层），但不同 Steam 端点版本也可能只有一层 data —— 两种都支持，
           // 之前的 bug 就是只读了一层导致主路径永远失败、静默回退 priceoverview。
@@ -574,16 +604,21 @@
                 : node.highest_buy_order, 10);
               result = { lowest: low, buy_price: !isNaN(buy) && buy > 0 ? buy : 0 };
             } else {
-              definitive = true; // 200 且 success：在售挂单为 0（仍会走 priceoverview 兜底）
+              // 200 且 success 且内层 success：在售挂单为 0。这是权威应答
+              //（priceoverview 的 lowest_price 与 orderbook 出自同一挂单数据），
+              // v1.0.5 起不再调 priceoverview 兜底 —— 徽章/纪念品等大量无挂单物品
+              // 各省一次请求，无挂单多的库存整体提速接近一半。
+              definitive = true; obDefinitive = true;
             }
           }
           // 注意：orderbook 顶层 success:false 不算「明确无数据」——限流时 Steam
           // 也可能返回这种软失败，交由 priceoverview 兜底决定。
         } catch (e) { /* 回退 priceoverview */ }
 
-        // priceoverview 兜底：本地化字符串解析。它的 200 应答是权威判定，
-        // 但只要 priceoverview 本身失败（429/4xx/网络错误），就不能下「无市场价」结论。
-        if (!result) {
+        // priceoverview 兜底：仅在 orderbook 未给出权威结论（软失败/请求错误）时走。
+        // 它的 200 应答是权威判定，但只要 priceoverview 本身失败（429/4xx/网络错误），
+        // 就不能下「无市场价」结论。
+        if (!result && !obDefinitive) {
           try {
             await throttleSlot('priceoverview');
             if (abortRequested || circuitOpen) return { value: null, definitive: false };

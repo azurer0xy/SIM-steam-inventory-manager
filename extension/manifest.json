@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "SIM - Steam Inventory Manager",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "description": "SIM（Steam Inventory Manager）：steamcommunity.com 页面内批量出售引擎，同源请求自带登录态，支持多选一键出售，无需后端桥接。",
   "minimum_chrome_version": "111",
   "icons": {
@@ -9,7 +9,9 @@
     "48": "icons/icon48.png",
     "128": "icons/icon128.png"
   },
-  "host_permissions": ["*://steamcommunity.com/*"],
+  "host_permissions": [
+    "*://steamcommunity.com/*"
+  ],
   "action": {
     "default_title": "SIM — 打开 Steam 市场页面使用面板",
     "default_popup": "popup.html",
@@ -21,7 +23,9 @@
   },
   "content_scripts": [
     {
-      "matches": ["*://steamcommunity.com/*"],
+      "matches": [
+        "*://steamcommunity.com/*"
+      ],
       "exclude_matches": [
         "*://steamcommunity.com/login/*",
         "*://steamcommunity.com/login",
@@ -29,7 +33,10 @@
         "*://steamcommunity.com/oauth/*",
         "*://steamcommunity.com/sharedfiles/*"
       ],
-      "js": ["engine.js", "panel.js"],
+      "js": [
+        "engine.js",
+        "panel.js"
+      ],
       "world": "MAIN",
       "run_at": "document_idle",
       "all_frames": false
