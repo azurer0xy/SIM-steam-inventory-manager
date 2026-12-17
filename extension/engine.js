@@ -408,6 +408,12 @@
       concurrent = concurrent || 3;
       let done = 0;
       const total = items.length;
+      // 每轮抓价都是用户主动发起的新一轮：重置风控计数与熔断，否则上一轮
+      // 熔断后本函数的 worker 循环会立即退出，表现为「点了没反应/全无市场价」。
+      errorStreak = 0; circuitOpen = false; abortRequested = false;
+      // 本轮运行统计，供面板如实播报（完成/熔断/中止 + 有价/无市场/失败）
+      const run = { total, done: 0, priced: 0, no_market: 0, failed: 0,
+                    circuit_open: false, aborted: false };
 
       // 按 appid|名称 去重分组：members 共享同一次查询结果
       const groups = [];
@@ -432,7 +438,8 @@
       const todo = [];
       groups.forEach((g) => {
         const cached = priceMemo.get(g.key);
-        if (cached) { applyGroup(g, cached); done += g.members.length; }
+        if (cached) { applyGroup(g, cached); done += g.members.length; run.priced += g.members.length;
+          g.members.forEach((it) => { it.no_market = false; }); }
         else todo.push(g);
       });
       if (onProgress && done) onProgress(done, total, null);
@@ -440,9 +447,14 @@
       // 自适应节流：429 后加大间隔（上限 5s），成功请求逐步回落 200ms
       let penalty = 0;
 
-      // 取单个物品价格：优先 orderbook，回退 priceoverview。返回 {lowest, buy} 或 null。
+      // 取单个物品价格：优先 orderbook，回退 priceoverview。
+      // 返回 { value: {lowest,buy}|null, definitive: bool }：
+      //   definitive=true 表示市场明确返回「无挂单/无价格数据」（HTTP 200 的业务应答），
+      //   可以安全缓存为 null 避免重试；请求失败（429 耗尽/4xx/网络错误/熔断短路）
+      //   一律 definitive=false —— 失败结果绝不缓存，否则一次限流就把整批物品
+      //   永久标记成「无市场价」（真实 bug：底价只抓到 27/139 后全部误判）。
       async function lookup(item) {
-        let throttled = false, result = null;
+        let throttled = false, result = null, definitive = false;
         // orderbook：/market/orderbook?q=Load&qp=["appid","name"] → 整数最小单位
         try {
           // 与 SEE getCurrentOrderBook 完全一致：qp = JSON.stringify([item.appid, market_name])
@@ -463,26 +475,42 @@
               const buy = parseInt(node.amtMaxBuyOrder != null ? node.amtMaxBuyOrder
                 : node.highest_buy_order, 10);
               result = { lowest: low, buy_price: !isNaN(buy) && buy > 0 ? buy : 0 };
+            } else {
+              definitive = true; // 200 且 success：在售挂单为 0（仍会走 priceoverview 兜底）
             }
           }
+          // 注意：orderbook 顶层 success:false 不算「明确无数据」——限流时 Steam
+          // 也可能返回这种软失败，交由 priceoverview 兜底决定。
         } catch (e) { /* 回退 priceoverview */ }
 
-        // priceoverview 兜底：本地化字符串解析
+        // priceoverview 兜底：本地化字符串解析。它的 200 应答是权威判定，
+        // 但只要 priceoverview 本身失败（429/4xx/网络错误），就不能下「无市场价」结论。
         if (!result) {
           try {
             const url = `/market/priceoverview/?appid=${item.appid}&currency=${currencyCode}&market_hash_name=${encodeURIComponent(item.name)}`;
             const d = await jsonFetch(url);
             if (d && d.__httpStatus === 429) throttled = true;
             if (d && d.success) {
-              result = {
-                lowest: parsePrice(d.lowest_price),
-                buy_price: parsePrice(d.median_sale_price || d.highest_buy_order),
-              };
+              const low = parsePrice(d.lowest_price);
+              if (low > 0) {
+                result = {
+                  lowest: low,
+                  buy_price: parsePrice(d.median_sale_price || d.highest_buy_order),
+                };
+              } else {
+                definitive = true; // success:true 但无最低价：明确无在售数据
+              }
+            } else if (d && d.success === false && !d.__httpStatus) {
+              definitive = true; // HTTP 200 + success:false：Steam 明确说该物品无市场记录
+            } else {
+              definitive = false; // priceoverview 自身失败（429/4xx）：不下结论
             }
-          } catch (e) { /* 单项失败保留 null */ }
+          } catch (e) {
+            definitive = false; // 网络错误：不下结论，绝不缓存
+          }
         }
         penalty = throttled ? Math.min(penalty + 1500, 5000) : Math.max(0, penalty - 200);
-        return result;
+        return { value: result, definitive: definitive && !result };
       }
 
       let idx = 0;
@@ -498,18 +526,38 @@
           if (abortRequested || circuitOpen || idx >= todo.length) break;
           const g = todo[idx++];
           // 双保险：其他 worker 可能已抓到同名组（不同 item 同名但未去重的场景）
-          let result = priceMemo.get(g.key);
-          if (result === undefined) {
-            result = await lookup(g.ref);
-            priceMemo.set(g.key, result); // 含 null，避免无市场价物品反复重试
+          // priceMemo 存终态：{lowest,…} 或 null（明确无市场数据）；归一化成 wrapper
+          let r = priceMemo.get(g.key);
+          if (r === undefined) {
+            r = await lookup(g.ref);
+            if (r.value) {
+              priceMemo.set(g.key, r.value); // 真实价格入缓存
+            } else if (r.definitive && !abortRequested && !circuitOpen) {
+              priceMemo.set(g.key, null);   // 市场明确无数据才缓存 null，避免重试
+            }
+            // 请求失败（限流/网络错误）绝不缓存：下一轮抓底价自动重试这些物品
             savePriceCache();
+          } else if (r === null) {
+            r = { value: null, definitive: true };
+          } else {
+            r = { value: r, definitive: false };
           }
-          applyGroup(g, result);
+          applyGroup(g, r.value);
+          // 标记「市场明确无挂单」：面板据此区分真无价与抓取失败（失败件保持可见可重试）
+          const isNoMarket = !r.value && r.definitive;
+          g.members.forEach((it) => { it.no_market = isNoMarket; });
           done += g.members.length;
+          run.done = done;
+          if (r.value) run.priced += g.members.length;
+          else if (r.definitive) run.no_market += g.members.length;
+          else run.failed += g.members.length;
           if (onProgress) onProgress(done, total, g.ref);
         }
       }
       await Promise.all(Array.from({ length: Math.min(concurrent, todo.length) }, worker));
+      run.circuit_open = circuitOpen;
+      run.aborted = abortRequested;
+      api.lastPriceRun = run;
       return items;
     },
 

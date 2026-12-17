@@ -422,7 +422,8 @@
       out = out.filter((i) => i.sellable !== false);
     }
     if (pricesLoaded && $('hidepriceless') && $('hidepriceless').checked) {
-      out = out.filter((i) => !!i.lowest);
+      // 只隐藏「市场明确无挂单」的物品；抓取失败/未抓到的保持可见（可再点抓底价重试）
+      out = out.filter((i) => !!i.lowest || !i.no_market);
     }
     return out;
   }
@@ -489,6 +490,8 @@
     grid.innerHTML = stacks.map((s, idx) => {
       const priced = s.items.filter((i) => i.sellable !== false && i.lowest);
       const noPrice = priced.length === 0;
+      // 区分「市场明确无挂单」与「底价未取到（失败/未抓）」：后者可重试，不该误导
+      const noMarket = noPrice && s.items.every((i) => i.no_market);
       // 真实 src 放到 data-src，由 IntersectionObserver 在进入视口时才加载；
       // 先塞 1x1 透明占位，避免一次性发起几十张图片请求把页面拖卡。
       const thumb = s.icon_thumb || s.icon_url;
@@ -499,14 +502,14 @@
         : `<span class="ph">▦</span>`;
       const wear = s.wear ? `<span class="wear">${esc(s.wear)}</span>` : '';
       const price = noPrice
-        ? '<small>无市场价</small>'
+        ? (noMarket ? '<small>无市场价</small>' : '<small>未取到价（重试抓底价）</small>')
         : `${esc(fmt(priced[0].lowest, cur))} <small>/ 件</small>`;
       const stackCount = priced.length || s.items.length;
       const stackTag = stackCount > 1 ? `<span class="stack">×${stackCount}</span>` : '';
       // 自定义出售数量：堆叠 >1 件时显示，缺省=全部；同时作用于单种出售与一键出售
       const qty = Math.min(Math.max(1, Number(qtyMap.get(s.key)) || stackCount), stackCount);
       qtyMap.set(s.key, qty);
-      const oneLabel = noPrice ? '本种无底价'
+      const oneLabel = noPrice ? (noMarket ? '本种无底价' : '本种未取到价')
         : (qty > 1 ? '出售本种 ×' + qty : '出售本种');
       const qtyRow = (!noPrice && stackCount > 1)
         ? `<div class="qtyrow"><input type="number" class="qty" data-i="${idx}" ` +
@@ -894,10 +897,21 @@
         if (done === total || now - last > 1500) { last = now; log(`底价进度 ${done}/${total}`); }
       });
       pricesLoaded = true;
+      const run = window.SteamSeller.lastPriceRun || {};
       const priced = targets.filter((i) => i.lowest).length;
-      log(`底价完成：${priced}/${targets.length} 件有市场价`);
+      const failed = run.failed || 0;
+      if (run.circuit_open) {
+        log(`底价中断：触发限流熔断，已完成 ${priced}/${targets.length} 件（有市场价 ${run.priced || priced} / 无市场数据 ${run.no_market || 0} / 失败 ${failed}）。` +
+            `失败件未缓存——稍等几秒再点「抓底价」会只重试剩余物品。`);
+      } else if (run.aborted) {
+        log(`底价已中止：${priced}/${targets.length} 件完成，再点「抓底价」继续抓剩余。`);
+      } else {
+        log(`底价完成：${priced}/${targets.length} 件有市场价` +
+            (run.no_market ? `（其中 ${run.no_market} 件市场明确无挂单）` : '') +
+            (failed ? `，${failed} 件请求失败未缓存，再点「抓底价」重试` : ''));
+      }
       if ($('hidepriceless').checked && priced < targets.length) {
-        log(`已自动隐藏 ${targets.length - priced} 件无市场价物品`);
+        log(`已自动隐藏 ${targets.length - priced} 件无市场价物品（关闭「隐藏无底价」可查看）`);
       }
     } catch (e) { log('底价失败：' + e); }
     busy = false; renderGrid(); refreshSell();
