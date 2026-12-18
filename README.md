@@ -3,13 +3,13 @@
 > Price and bulk-sell your Steam inventory from a compact panel inside `steamcommunity.com`.
 > Same-origin requests reuse your browser login — **no backend, no proxy, no API key, no desktop app**.
 
-![version](https://img.shields.io/badge/version-1.3_Beta-yellow)
+![version](https://img.shields.io/badge/version-1.3_stable-brightgreen)
 ![platform](https://img.shields.io/badge/platform-Chrome%20%7C%20Edge%20%7C%20Firefox-7289da)
 ![manifest](https://img.shields.io/badge/manifest-V3-orange)
 
 **English** · [简体中文](#简体中文)
 
-> **⚠️ v1.3 Beta pre-release: this build may be unstable or not work properly. Most users should keep using the [v1.2 stable release](https://github.com/azurer0xy/SIM-steam-inventory-manager/releases/tag/v1.2).**
+> **v1.3 stable** — faster price fetching, live card prices, non-blocking selection/listing, instant category switching and price sorting.
 
 ---
 
@@ -28,13 +28,14 @@ A quick look at the three main surfaces. Click an image to open the full-size ve
 
 ## Highlights
 
-- **Real inventory categories** — lists only categories you actually own; switching category reloads inventory and prices.
-- **Fast price engine** — bulk search scan for large categories, then two-layer `orderbook` with `priceoverview` fallback.
-- **Prices stay fresh** — writes fetched lows to `sessionStorage` immediately (5-minute TTL) and auto-resumes missing items.
-- **Flexible pricing** — undercut the current lowest listing by a set amount, edit prices per row, or set a minimum received.
-- **Safe bulk listing** — select multiple stacks or sell one stack; every sale goes through a confirmation dialog and is submitted serially.
-- **Bilingual UI** — switch English / 中文 inside the panel; all dialogs, tooltips, logs and pre-release update notices are localized.
-- **Update check** — reads the repository `version.json` first (with Releases/Tags fallback) and warns clearly on pre-release builds.
+- **Real inventory categories** — lists only categories you actually own; switching category reloads inventory and prices, and interrupts any in-progress price fetch immediately.
+- **Faster price engine** — concurrent search scan + `orderbook` (150→70 ms adaptive gap), visible cards first, and `priceoverview` fallback. Prices fill card by card as they arrive.
+- **Non-blocking workflow** — select and list already-priced items before a fetch reaches 100%; the fetch stops cleanly when you confirm a sale.
+- **Prices stay fresh** — fetched lows are written to `sessionStorage` immediately (5-minute TTL) and missing items auto-resume with short backoff.
+- **Flexible pricing** — undercut the current lowest listing, edit prices per row in the confirm dialog, or set a minimum received.
+- **Sort & sell** — sort items by default inventory order or price (high/low); sell one stack or multiple stacks through a compact confirmation dialog, submitted serially and stoppable anytime.
+- **Bilingual UI** — switch English / 中文 inside the panel; dialogs, tooltips, logs and update notices are fully localized.
+- **Update check** — reads the repository `version.json` first (Releases/Tags fallback) with clear stable / pre-release guidance.
 
 ## Quick start
 
@@ -48,17 +49,17 @@ A quick look at the three main surfaces. Click an image to open the full-size ve
 ## How it works
 
 1. **Inventory** — opening the selected category's inventory page fetches all pages; unsellable / untradable items are hidden and counted.
-2. **Prices** — categories with ≥8 pending stacks first scan Steam's popular market list (100 items/page, stops early on low hits); the rest use `orderbook` with `priceoverview` fallback. Failures never become a fake "no market price".
+2. **Prices** — categories with ≥8 pending stacks scan Steam's popular market list concurrently with `orderbook` (the scan gets a 120 ms head start, then the two run in parallel); low-hit scans stop early. Failures never become a fake "no market price".
 3. **Pricing** — undercut 0 follows the lowest asking price; higher values go below it by that amount in the wallet's smallest currency unit.
 4. **Listing** — the confirmation dialog shows totals and lets you fine-tune each row; confirmed listings are submitted one item at a time with randomized delays and can be stopped anytime.
 
 ## Tests
 
 ```bash
-node extension/tests/engine_stress_test.js   # 69 engine stress / boundary cases
+node extension/tests/engine_stress_test.js   # 72 engine stress / boundary cases
 node extension/tests/simulation_test.js      # 11 real-scenario simulations
-python3 extension/tests/test_update_e2e.py   # update checker: metadata / fallbacks / pre-release warnings
-# Full E2E suite (19 files): load the unpacked extension in Chromium with mocked Steam
+python3 extension/tests/test_update_e2e.py   # update checker: metadata / fallbacks / stable & pre-release
+# Full E2E suite (20 files): load the unpacked extension in Chromium with mocked Steam
 ```
 
 See [`extension/README.md`](extension/README.md) for full features and parameters, [`OPTIMIZATION_REPORT.md`](OPTIMIZATION_REPORT.md) for engineering notes, and [`docs/PRIVACY.md`](docs/PRIVACY.md) for privacy.
@@ -80,7 +81,7 @@ See [`extension/README.md`](extension/README.md) for full features and parameter
 
 [English](#sim--steam-inventory-manager) · **简体中文**
 
-> **⚠️ v1.3 Beta 预发行版：可能不稳定或无法正常使用，普通用户请继续使用 [v1.2 正式版](https://github.com/azurer0xy/SIM-steam-inventory-manager/releases/tag/v1.2)。**
+> **v1.3 正式版** —— 底价抓取更快、卡片逐件实时出价、抓价中也能选择与上架、切换分类立即中断旧抓价、支持价格排序。
 
 ---
 
@@ -99,13 +100,14 @@ See [`extension/README.md`](extension/README.md) for full features and parameter
 
 ### 核心功能
 
-- **真实库存分类** —— 只列出你实际拥有的分类；切换分类自动重抓库存与底价
-- **快速抓价** —— 大分类先批量扫描热门列表，剩余物品走双层 `orderbook` 并回退 `priceoverview`
-- **价格不丢不旧** —— 底价实时写入 `sessionStorage`（5 分钟 TTL），未抓完自动续抓
-- **灵活定价** —— 在最低价基础上批量压价、逐行改价，或设置最低到手价
-- **安全批量上架** —— 可多选堆叠或单种出售，先经确认窗核对，再逐件串行提交，可随时停止
+- **真实库存分类** —— 只列出你实际拥有的分类；切换分类自动重抓库存与底价，并立即中断上一轮底价抓取
+- **更快抓价** —— 搜索扫描与 `orderbook` 并发（最多等搜索 120ms）、并发 6、间隔 150→70ms 自适应、可视卡片优先，回退 `priceoverview`；价格逐件实时刷新到卡片
+- **流程不阻塞** —— 底价未到 100% 时也可勾选、确认并上架已有底价的物品；确认出售会自动中止未完成抓价
+- **价格不丢不旧** —— 底价实时写入 `sessionStorage`（5 分钟 TTL），未抓完自动短冷却续抓
+- **灵活定价** —— 在最低价基础上压价、确认窗逐行改价与 ± 微调，或设置最低到手价
+- **排序与上架** —— 待售物品支持默认入库 / 价格从高到低 / 从低到高排序；单种或多选上架均在确认窗核对后逐件串行提交，可随时停止
 - **完整双语** —— 面板内切换 English / 中文，弹窗、提示、日志与更新通知均已本地化
-- **检查更新** —— 优先读取仓库 `version.json`（失败回退 Releases / Tags），预发行版会明确提示不稳定
+- **检查更新** —— 优先读取仓库 `version.json`（失败回退 Releases / Tags），正式版与预发行版分别明确提示
 
 ### 快速开始
 
@@ -119,17 +121,17 @@ See [`extension/README.md`](extension/README.md) for full features and parameter
 ### 使用流程
 
 1. **库存** —— 打开所选分类的库存页自动分页抓取；不可售 / 不可交易物品自动隐藏并按原因统计
-2. **底价** —— 同一分类 ≥8 种待抓物品先批量扫描热门列表（每页 100 件、低命中早停），剩余走 `orderbook` 并回退 `priceoverview`；失败绝不误判为「无市场价」
+2. **底价** —— 同一分类 ≥8 种待抓物品会并发扫描热门列表与 `orderbook`（搜索先手 120ms），低命中早停；失败绝不误判为「无市场价」
 3. **定价** —— 压价 0 跟随市场最低价；更高压价按钱包最小货币单位降低买家挂牌价
 4. **上架** —— 确认窗展示汇总并支持逐行微调；确认后逐件串行提交并随机间隔，可随时停止
 
 ### 测试
 
 ```bash
-node extension/tests/engine_stress_test.js   # 68 项引擎压力 / 边界测试
+node extension/tests/engine_stress_test.js   # 72 项引擎压力 / 边界测试
 node extension/tests/simulation_test.js      # 11 个真实场景模拟
-python3 extension/tests/test_update_e2e.py   # 检查更新：元数据 / 回退 / 预发行提示
-# 完整 E2E 共 18 个文件：真实 Chromium 加载扩展 + mock Steam
+python3 extension/tests/test_update_e2e.py   # 检查更新：元数据 / 回退 / 正式版与预发行提示
+# 完整 E2E 共 20 个文件：真实 Chromium 加载扩展 + mock Steam
 ```
 
 完整功能与参数见 [`extension/README.md`](extension/README.md)，工程优化记录见 [`OPTIMIZATION_REPORT.md`](OPTIMIZATION_REPORT.md)，隐私说明见 [`docs/PRIVACY.md`](docs/PRIVACY.md)。

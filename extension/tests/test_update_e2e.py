@@ -1,8 +1,8 @@
 """检查更新功能端到端测试：加载真实扩展，mock GitHub API / version.json 与 Steam 页面。
 
 覆盖场景：
-  1) 当前为预发行版：读取 version.json，提示可能不稳定并引导使用 v1.2 正式版
-  2) 发现更高预发行版：显示预发行警告与更新链接
+  1) 当前为 1.3 正式版：读取 version.json 判定已是最新
+  1b) 发现更高正式版 / 更高预发行版：分别显示更新链接与预发行警告
   3) version.json 失败 -> Releases 列表兜底（包含预发行版并正确比较语义版本）
   4) version.json + Releases 均失败（API 403 限流）-> Tags 兜底并选出最高版本
   5) 全部失败 -> 手动查看链接，按钮恢复可用
@@ -86,8 +86,8 @@ def main():
         results.append((msg, True))
 
     # 静态检查
-    check(CUR_VERSION == "1.3", "manifest 版本为 1.3 Beta: " + CUR_VERSION)
-    check(MANIFEST.get("version_name") == "1.3 Beta", "manifest version_name 为 1.3 Beta")
+    check(CUR_VERSION == "1.3", "manifest 版本为 1.3: " + CUR_VERSION)
+    check(MANIFEST.get("version_name") == "1.3", "manifest version_name 为 1.3 正式版")
     panel_src = (ROOT / "panel.js").read_text(encoding="utf-8")
     check("raw.githubusercontent.com/${REPO}/main/version.json" in panel_src
           and "azurer0xy/SIM-steam-inventory-manager" in panel_src,
@@ -100,43 +100,51 @@ def main():
         check(ok, msg)
 
     meta_cur = {
-        "tag": "v1.3-beta", "prerelease": True,
-        "url": "https://github.com/azurer0xy/SIM-steam-inventory-manager/releases/tag/v1.3-beta",
-        "stable": {"tag": "v1.2",
-                   "url": "https://github.com/azurer0xy/SIM-steam-inventory-manager/releases/tag/v1.2"},
+        "version": "1.3", "tag": "v1.3", "prerelease": False,
+        "url": "https://github.com/azurer0xy/SIM-steam-inventory-manager/releases/tag/v1.3",
+        "stable": {"tag": "v1.3",
+                   "url": "https://github.com/azurer0xy/SIM-steam-inventory-manager/releases/tag/v1.3"},
+    }
+    meta_new = {
+        "version": "1.4", "tag": "v1.4", "prerelease": False,
+        "url": "https://github.com/azurer0xy/SIM-steam-inventory-manager/releases/tag/v1.4",
+        "stable": {"tag": "v1.4",
+                   "url": "https://github.com/azurer0xy/SIM-steam-inventory-manager/releases/tag/v1.4"},
     }
     meta_new_pre = {
         "tag": "v1.4-beta", "prerelease": True,
         "url": "https://github.com/azurer0xy/SIM-steam-inventory-manager/releases/tag/v1.4-beta",
-        "stable": {"tag": "v1.2",
-                   "url": "https://github.com/azurer0xy/SIM-steam-inventory-manager/releases/tag/v1.2"},
+        "stable": {"tag": "v1.3",
+                   "url": "https://github.com/azurer0xy/SIM-steam-inventory-manager/releases/tag/v1.3"},
     }
     releases_payload = [
-        {"tag_name": "v1.2", "prerelease": False, "draft": False,
-         "html_url": "https://github.com/azurer0xy/SIM-steam-inventory-manager/releases/tag/v1.2"},
-        {"tag_name": "v1.3-beta", "prerelease": True, "draft": False,
-         "html_url": "https://github.com/azurer0xy/SIM-steam-inventory-manager/releases/tag/v1.3-beta"},
+        {"tag_name": "v1.3", "prerelease": False, "draft": False,
+         "html_url": "https://github.com/azurer0xy/SIM-steam-inventory-manager/releases/tag/v1.3"},
+        {"tag_name": "v1.4-beta", "prerelease": True, "draft": False,
+         "html_url": "https://github.com/azurer0xy/SIM-steam-inventory-manager/releases/tag/v1.4-beta"},
         {"tag_name": "v9.9.9", "prerelease": False, "draft": True,
          "html_url": "https://github.com/azurer0xy/SIM-steam-inventory-manager/releases/tag/v9.9.9"},
     ]
-    tags_payload = [{"name": "v1.9.9"}, {"name": "v1.10.0"}, {"name": "v1.2"}, {"name": "v1.1.4"}]
+    tags_payload = [{"name": "v1.9.9"}, {"name": "v1.10.0"}, {"name": "v1.3"}, {"name": "v1.1.4"}]
 
     scenarios = [
         # name, handler, lang, expects(list str in text), absent(list), expect_link, extra(fn(seen,text))
-        ("当前预发行版+稳定版引导", make_handler(raw=meta_cur), "zh",
-         ["当前预发行版", "v1.3-beta", "v1.2", "下载 v1.2 正式版 →"], [], True),
-        ("发现更高预发行版", make_handler(raw=meta_new_pre), "zh",
-         ["发现预发行版", "v1.4-beta", "可能不稳定", "v1.2", "查看 →"], [], True),
+        ("当前 1.3 正式版已最新", make_handler(raw=meta_cur), "zh",
+         ["已是最新版本", "v1.3"], ["预发行"], False),
+        ("发现更高正式版 1.4", make_handler(raw=meta_new), "zh",
+         ["发现新版本", "v1.4", "查看更新"], ["预发行"], True),
+        ("发现更高预发行版 v1.4-beta", make_handler(raw=meta_new_pre), "zh",
+         ["发现预发行版", "v1.4-beta", "可能不稳定", "v1.3", "查看 →"], [], True),
         ("version.json失败→Releases兜底", make_handler(raw_status=404, releases=releases_payload), "zh",
-         ["当前预发行版", "v1.3-beta", "v1.2"], ["已是最新", "v9.9.9"], True),
+         ["发现预发行版", "v1.4-beta", "v1.3"], ["已是最新", "v9.9.9"], True),
         ("Releases 403→Tags兜底选最高版本", make_handler(raw_status=404, rel_status=403, tags=tags_payload), "zh",
          ["发现新版本", "v1.10.0", "查看更新"], ["v1.9.9", "HTTP 403"], True),
         ("全部失败降级", make_handler(raw_status=500, rel_status=500, tags_status=500), "zh",
          ["检查失败", "手动查看"], [], True),
-        ("英文预发行提示无残留中文", make_handler(raw=meta_cur), "en",
-         ["Current pre-release", "v1.3-beta", "stable v1.2", "Get stable v1.2 →"], ["正式版"], True),
-        ("英文发现预发行无残留中文", make_handler(raw=meta_new_pre), "en",
-         ["Pre-release", "v1.4-beta", "may be unstable", "stable v1.2", "View →"], [], True),
+        ("英文预发行提示无残留中文", make_handler(raw=meta_new_pre), "en",
+         ["Pre-release", "v1.4-beta", "may be unstable", "stable v1.3", "View →"], ["正式版"], True),
+        ("英文当前稳定版无残留中文", make_handler(raw=meta_cur), "en",
+         ["Up to date", "v1.3"], ["正式版"], False),
     ]
 
     exe = edge_executable()
@@ -163,10 +171,10 @@ def main():
                 page.wait_for_timeout(1200)
                 host = page.locator("#__sbs_host__")
                 check(host.count() == 1, f"[{name}] 面板注入成功")
-                # 当前预发行版的界面版本标识应带 Beta
+                # 1.3 正式版：顶栏应显示 v1.3，不再带 Beta
                 ver_txt = host.locator("css=#ver").inner_text()
-                check("v1.3" in ver_txt and "Beta" in ver_txt,
-                      f"[{name}] 顶栏版本标识含 Beta，实际: {ver_txt!r}")
+                check(ver_txt.strip() == "v1.3",
+                      f"[{name}] 顶栏版本标识应为 v1.3 正式版，实际: {ver_txt!r}")
                 host.locator("css=#fab").click()
                 page.wait_for_timeout(200)
                 host.locator("css=#upd").click()

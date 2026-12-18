@@ -212,7 +212,7 @@ def shot_popup(lang):
         locale_js = "zh-CN" if lang == "zh" else "en-US"
         pg.add_init_script(f"""(() => {{
           Object.defineProperty(navigator, 'language', {{ get: () => '{locale_js}' }});
-          window.chrome = {{ runtime: {{ getManifest: () => ({{version:'1.3', version_name:'1.3 Beta'}}) }} }};
+          window.chrome = {{ runtime: {{ getManifest: () => ({{version:'1.3', version_name:'1.3'}}) }} }};
           window.fetch = () => Promise.resolve({{
             ok: true,
             text: () => Promise.resolve(`{POPUP_CATALOG}`)

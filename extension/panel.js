@@ -305,6 +305,10 @@
         border-radius:2px; }
       .hd2-ico { display:inline-flex; width:14px; height:14px; align-items:center;
         justify-content:center; color:var(--blue); margin:0; font-size:12px; }
+      .hd2 .sortsel { margin-left:auto; width:auto; min-width:96px; height:21px; padding:0 4px;
+        font-size:10.5px; line-height:1; background:#223247; color:#c7d5e0;
+        border:1px solid var(--line); border-radius:2px; box-shadow:none; cursor:pointer; }
+      .hd2 .sortsel:focus { border-color:var(--blue); }
 
       /* 状态卡：社区账号条，头像方角、钱包直接显示绿色余额 */
       .status { font-size:12px; padding:8px 10px; border-radius:2px; margin-bottom:7px;
@@ -682,7 +686,13 @@
         <div class="sum" id="sum" style="display:none"></div>
 
         <div id="pickarea" class="hidden">
-          <div class="hd2"><span class="hd2-ico">▦</span> <span data-i18n-src="待售物品">待售物品</span></div>
+          <div class="hd2"><span class="hd2-ico">▦</span> <span data-i18n-src="待售物品">待售物品</span>
+            <select id="sortby" class="sortsel" title="排序" aria-label="排序">
+              <option value="default">默认排序</option>
+              <option value="price_desc">价格从高到低</option>
+              <option value="price_asc">价格从低到高</option>
+            </select>
+          </div>
           <div class="invbar">
             <span class="cnt"><span class="stat-pill"><b id="kindcnt">0</b> <span data-i18n-src="种">种</span></span>
               <span class="stat-pill"><b id="itemcnt">0</b> <span data-i18n-src="件">件</span></span>
@@ -741,14 +751,18 @@
   let pricesLoaded = false;      // 未抓底价前不隐藏「无市场价」，避免误导
   let autoPriceDone = false;     // 筛选确认后只自动抓一次底价，换库存时重置
   let selling = false;
-  let busy = false;
+  let busy = false;              // 抓库存 / 出售等全局互斥操作
+  let pricing = false;           // 底价抓取中（不锁筛选、选择与出售提交）
+  let priceRunToken = 0;         // 抓价代次：切换游戏/中止后旧回调不得覆盖新界面
+  let activePricePromise = null; // 当前抓价 Promise，切换游戏时先中止并等待其收口
+  let sortMode = 'default';      // 待售物品排序：default / price_desc / price_asc
   let statusOk = false;
   let statusSeq = 0;             // checkStatus 异步竞态保护
   // v1.1.5 自动化续抓兜底状态：
   //   autoResumeTries —— 本轮库存已自动补抓的次数（上限 AUTO_RESUME_MAX），防止无限循环；
   //   abortAutoResume  —— 用户点「停止」后置位，取消已安排的自动补抓、尊重用户中止意图；
   //   autoResumeTimer  —— 待执行的补抓定时器句柄，换库存/停止时清除。
-  const AUTO_RESUME_MAX = 3;
+  const AUTO_RESUME_MAX = 2;
   let autoResumeTries = 0;
   let abortAutoResume = false;
   let autoResumeTimer = null;
@@ -779,6 +793,8 @@
     ['固定到手价（最小单位）', 'Fixed price (units)'], ['最低到手（最小单位）', 'Min received (units)'],
     ['筛选只影响展示，不影响出售集合。确认后自动收起。',
       'Filters affect display only, never the sell set. The drawer closes on apply.'],
+    ['排序', 'Sort'], ['默认排序', 'Default order'],
+    ['价格从高到低', 'Price: high → low'], ['价格从低到高', 'Price: low → high'],
     ['待售物品（同种已堆叠）', 'Items for sale (stacked)'],
     ['待售物品', 'Items'], ['出售选中', 'Sell selected'],
     ['一键出售选中（', 'Sell selected ('], ['停止', 'Stop'], ['件）', ' items)'],
@@ -1106,6 +1122,19 @@
     }
     area.classList.remove('hidden');
     stacks = buildStacks(shown);
+    if (sortMode !== 'default') {
+      const priceOf = (s) => {
+        const p = s.items.find((i) => i.sellable !== false && i.lowest);
+        return p ? p.lowest : null;
+      };
+      stacks.sort((a, c) => {
+        const pa = priceOf(a), pc = priceOf(c);
+        if (pa == null && pc == null) return 0;
+        if (pa == null) return 1;
+        if (pc == null) return -1;
+        return sortMode === 'price_desc' ? pc - pa : pa - pc;
+      });
+    }
     const cur = (window.SteamSeller && window.SteamSeller.meta || {}).currency_code ?? 1;
     const total = shown.length;
     $('kindcnt').textContent = String(stacks.length);
@@ -1193,17 +1222,18 @@
   }
 
   function refreshSell() {
-    $('stop').disabled = !(busy || selling);
+    // pricing 只锁「再次抓价/停止」，不锁游戏切换、筛选与已取到价物品的选择/出售。
+    $('stop').disabled = !(pricing || busy || selling);
     $('inv').disabled = busy || selling;
-    $('price').disabled = busy || selling;
+    $('price').disabled = pricing || busy || selling;
     const resumeBtn = $('resumeprice');
-    if (resumeBtn) resumeBtn.disabled = busy || selling;
+    if (resumeBtn) resumeBtn.disabled = pricing || busy || selling;
     const gs = $('game');
     if (gs) gs.disabled = busy || selling || !gs.value;
     if ($('appid')) $('appid').disabled = busy || selling;
     if ($('ctx')) $('ctx').disabled = busy || selling;
     refreshCardButtons();
-    // 多选勾选框与一键出售按钮同步锁定态
+    // 多选勾选框与一键出售按钮同步锁定态（抓价中不锁，已有底价即可选可卖）
     $('grid').querySelectorAll('.chk').forEach((c) => { c.disabled = busy || selling; });
     updateSelUI();
     if (confirmCtx) updateConfirmUI(false);
@@ -1276,6 +1306,10 @@
     }
   });
   $('game').addEventListener('change', onGameChange);
+  if ($('sortby')) $('sortby').addEventListener('change', () => {
+    sortMode = $('sortby').value || 'default';
+    renderGrid();
+  });
   $('catfilter').addEventListener('change', () => {
     renderGrid();
     const v = $('catfilter').value;
@@ -1774,6 +1808,11 @@
       try { history.replaceState(null, '', location.pathname + location.search + '#' + v); } catch (e) { /* 忽略 */ }
     }
     autoGuardKey = location.href;
+    // 抓价中切换游戏：立即中断当前抓价，再载入新游戏并抓新库存底价
+    if (pricing || activePricePromise) {
+      log(T('已中断当前底价抓取，切换库存分类…', 'Current price fetch interrupted; switching inventory…'));
+      await abortPricingAndWait();
+    }
     log(T(`切换库存：${gameLabelByKey(v)}…`, `Switching inventory: ${gameLabelByKey(v)}…`));
     const ok = await loadInventory(true);
     if (ok && items.length) await fetchPrices(true);
@@ -1850,6 +1889,9 @@
   // 抓库存（按钮与库存页自动流程共用）
   async function loadInventory(auto) {
     if (!apiReady() || busy || selling) return false;
+    // 抓价中重新抓库存（如切换游戏/点重抓）：先中断旧抓价，避免两轮网络请求互相干扰
+    if (pricing || activePricePromise) await abortPricingAndWait();
+    if (!apiReady() || busy || selling) return false;
     if (confirmCtx) closeConfirm(); // 换库存/重抓时关闭旧确认弹窗，避免误卖旧快照
     const [appid, ctx] = gamePair();
     busy = true; refreshSell();
@@ -1904,22 +1946,32 @@
     const idx = stacks.findIndex((s) => s.key === key);
     if (idx < 0) return;
     const card = $('grid').children[idx];
-    if (!card || !card.classList || !card.classList.contains('card') || card.dataset.priced === '1') return;
-    card.dataset.priced = '1';
+    if (!card || !card.classList || !card.classList.contains('card')) return;
     const cur = (window.SteamSeller && window.SteamSeller.meta || {}).currency_code ?? 1;
+    const pk = String(it.lowest) + '|' + String(cur);
     const pr = card.querySelector('.pr');
-    if (pr) pr.innerHTML = `${esc(fmt(it.lowest, cur))} <small>${esc(L('/ 件'))}</small>`;
+    if (pr && card.dataset.priceKey !== pk) {
+      pr.innerHTML = `${esc(fmt(it.lowest, cur))} <small>${esc(L('/ 件'))}</small>`;
+      card.dataset.priceKey = pk;
+    }
     card.classList.remove('no-price');
-    // v1.3：实时点亮后按钮文案走统一翻译并给出正确数量（旧版写死中文「本种已取到价」，
-    // 英文界面露出中文，且不是操作文案）。抓价期间 busy=true，按钮保持禁用直到整批结束重渲染。
     const s = stacks[idx];
     const pricedCount = s ? s.items.filter((i) => i.sellable !== false && i.lowest).length : 1;
     const btn = card.querySelector('.sellone');
     if (btn && pricedCount > 0) {
       const qty = Math.min(Math.max(1, Number(qtyMap.get(s.key)) || pricedCount), pricedCount);
+      // 抓价中即可选中/提交已取到底价的物品，不再等 100% 完成才解锁
+      btn.disabled = selling || busy;
       btn.textContent = qty > 1 ? L('出售本种 ×') + qty : L('出售本种');
     }
     updateSelUI();
+  }
+  // 缓存命中的价格没有逐件 ref 回调：一次性把已有序的卡片价格补齐显示。
+  function patchAllPricedCards() {
+    stacks.forEach((s) => {
+      const it = s.items.find((i) => i.sellable !== false && i.lowest);
+      if (it) patchCardPrice(it);
+    });
   }
 
   // v1.1.5：统计"仍未取到价"的可售件（既无 lowest、又未被判定为市场明确无数据）。
@@ -1927,18 +1979,36 @@
   function pendingPriceItems() {
     return items.filter((i) => i.sellable !== false && !i.lowest && !i.no_market);
   }
+  // 中断抓价并等待旧抓价 Promise 收口：切换游戏/库存或开始出售前调用，防止旧回调写坏新状态。
+  async function abortPricingAndWait() {
+    if (!pricing && !activePricePromise) return;
+    abortAutoResume = true;
+    if (autoResumeTimer) { clearTimeout(autoResumeTimer); autoResumeTimer = null; }
+    priceRunToken++;
+    pricing = false;
+    if (window.SteamSeller && window.SteamSeller.stop) window.SteamSeller.stop();
+    const p = activePricePromise;
+    if (p) {
+      try { await p; } catch (e) { /* 忽略收口异常 */ }
+    }
+    if (activePricePromise === p) activePricePromise = null;
+    hideProgress();
+    $('price').textContent = L('抓底价');
+    refreshSell();
+    refreshResumeButton();
+  }
   // 根据是否仍有未取到的可售件，显示或隐藏可见的「续抓剩余」按钮。
   function refreshResumeButton() {
     const btn = $('resumeprice');
     if (!btn) return;
     const pending = pendingPriceItems().length;
-    if (pending > 0 && !busy && !selling && pricesLoaded) {
+    if (pending > 0 && !pricing && !busy && !selling && pricesLoaded) {
       btn.textContent = L('续抓剩余') + ' ' + pending;
       btn.disabled = false;
       btn.classList.remove('hidden');
     } else {
       btn.classList.add('hidden');
-      btn.disabled = busy || selling;
+      btn.disabled = pricing || busy || selling;
     }
   }
 
@@ -1948,13 +2018,13 @@
   function scheduleAutoResume() {
     if (abortAutoResume || autoResumeTries >= AUTO_RESUME_MAX) return;
     autoResumeTries++;
-    const delay = 6000 * autoResumeTries; // 第1次 6s，第2次 12s，给 Steam 恢复窗口
+    const delay = 3000 * autoResumeTries; // 第1次 3s，第2次 6s，给 Steam 恢复窗口
     if (autoResumeTimer) clearTimeout(autoResumeTimer);
     autoResumeTimer = setTimeout(() => {
       autoResumeTimer = null;
       if (abortAutoResume) return;
       // 弹窗检查/出售/其他操作进行中：不抢跑、不消耗补抓次数，稍后重排
-      if (confirmCtx || busy || selling || !apiReady()) {
+      if (confirmCtx || pricing || busy || selling || !apiReady()) {
         autoResumeTries = Math.max(0, autoResumeTries - 1);
         scheduleAutoResume();
         return;
@@ -1966,75 +2036,87 @@
   }
 
   async function fetchPrices(auto) {
-    if (!apiReady() || busy || selling || confirmCtx) return false;
+    if (!apiReady() || busy || selling || pricing || confirmCtx) return false;
     if (!items.length) { log(L('请先抓库存')); return false; }
     // v1.4：手动/筛选补抓开始时取消尚未触发的自动补抓定时器，避免重复触发。
     if (autoResumeTimer) { clearTimeout(autoResumeTimer); autoResumeTimer = null; }
-    busy = true; refreshSell();
+    const myToken = ++priceRunToken;
+    pricing = true; refreshSell();
     const targets = items.filter((i) => i.sellable !== false);
     // 优先级：当前展示（可视筛选后）的种先抓 —— 首屏卡片几秒内出价
     const prioKeys = Array.from(new Set(shownItems().map((i) => String(i.appid) + '|' + i.name)));
-    log(T(`抓取 ${targets.length} 件底价…（批量搜索优先 / orderbook 自适应提速 / 可视卡片优先，可停止）`,
-      `Fetching prices for ${targets.length} items… (bulk search first / adaptive orderbook pace / visible cards first, Stop to abort)`));
+    log(T(`抓取 ${targets.length} 件底价…（搜索低命中早停 / orderbook 并发提速 / 可视卡片优先，可停止）`,
+      `Fetching prices for ${targets.length} items… (early-stop search / parallel orderbook / visible cards first, Stop to abort)`));
     let last = 0;
     $('price').textContent = T('抓底价 ', 'Fetching ') + '0/' + targets.length;
     showProgress(L('抓取 ') + L('件底价…'), 0);
-    try {
-      // 仅对可售物品请求底价；不可售物品保留在 items 中供面板按开关显示，但绝不提交。
-      // fetchPrices 原地修改对象，targets 与 items 共享同一引用，无需重新赋值。
-      await window.SteamSeller.fetchPrices(targets, 4, (done, total, ref) => {
-        if (ref) patchCardPrice(ref);
-        const now = Date.now();
-        if (done === total || now - last > 1500) {
-          last = now;
-          $('price').textContent = T('抓底价 ', 'Fetching ') + done + '/' + total;
-          showProgress(L('底价进度 ') + done + '/' + total, total ? done / total * 100 : 0);
-          log(T(`底价进度 ${done}/${total}`, `Price progress ${done}/${total}`));
+    const myPromise = (async () => {
+      try {
+        // 仅对可售物品请求底价；不可售物品保留在 items 中供面板按开关显示，但绝不提交。
+        // fetchPrices 原地修改对象，targets 与 items 共享同一引用，无需重新赋值。
+        await window.SteamSeller.fetchPrices(targets, 6, (done, total, ref) => {
+          if (myToken !== priceRunToken) return;
+          if (ref) patchCardPrice(ref);
+          else patchAllPricedCards();
+          const now = Date.now();
+          if (done === total || now - last > 1200) {
+            last = now;
+            $('price').textContent = T('抓底价 ', 'Fetching ') + done + '/' + total;
+            showProgress(L('底价进度 ') + done + '/' + total, total ? done / total * 100 : 0);
+            log(T(`底价进度 ${done}/${total}`, `Price progress ${done}/${total}`));
+          }
+        }, { priority: prioKeys });
+        if (myToken !== priceRunToken) return false;
+        pricesLoaded = true;
+        const run = window.SteamSeller.lastPriceRun || {};
+        const priced = (typeof run.priced === 'number') ? run.priced : targets.filter((i) => i.lowest).length;
+        const failed = run.failed || 0;
+        const roundsTag = run.rounds > 1 ? T(`（自动续抓 ${run.rounds - 1} 轮）`, ` (${run.rounds - 1} auto-retry rounds)`) : '';
+        if (run.aborted) {
+          log(T(`底价已中止：${priced}/${targets.length} 件完成（价格已保存），`, `Prices aborted: ${priced}/${targets.length} done (saved). `) +
+            L('点「续抓剩余」只补抓未取到的物品。'));
+        } else if (failed) {
+          log(T(`底价结束${roundsTag}：有市场价 ${run.priced || priced} 件 / 无市场数据 ${run.no_market || 0} 件 / ` +
+              `仍未取到 ${failed} 件${run.circuit_open ? '（持续限流熔断）' : ''}。` +
+              `已取到的价格已保存；`,
+              `Prices finished${roundsTag}: priced ${run.priced || priced} / no market data ${run.no_market || 0} / ` +
+              `still missing ${failed}${run.circuit_open ? ' (rate-limited, circuit open)' : ''}. ` +
+              `Fetched prices are saved; `) + L('点「续抓剩余」只补抓未取到的物品。'));
+        } else {
+          log(T(`底价完成${roundsTag}：${priced}/${targets.length} 件有市场价` +
+              (run.no_market ? `（其中 ${run.no_market} 件市场明确无挂单）` : '') +
+              `。价格缓存 5 分钟有效，过期后重抓即为最新价。`,
+              `Prices done${roundsTag}: ${priced}/${targets.length} priced` +
+              (run.no_market ? ` (${run.no_market} confirmed no listings)` : '') +
+              `. Cache valid for 5 minutes; refetch after expiry for fresh prices.`));
         }
-      }, { priority: prioKeys });
-      pricesLoaded = true;
-      const run = window.SteamSeller.lastPriceRun || {};
-      const priced = (typeof run.priced === 'number') ? run.priced : targets.filter((i) => i.lowest).length;
-      const failed = run.failed || 0;
-      // 引擎已自动续抓（失败件冷却后重试），rounds>1 说明经历了多轮
-      const roundsTag = run.rounds > 1 ? T(`（自动续抓 ${run.rounds - 1} 轮）`, ` (${run.rounds - 1} auto-retry rounds)`) : '';
-      if (run.aborted) {
-        log(T(`底价已中止：${priced}/${targets.length} 件完成（价格已保存），`, `Prices aborted: ${priced}/${targets.length} done (saved). `) +
-          L('点「续抓剩余」只补抓未取到的物品。'));
-      } else if (failed) {
-        log(T(`底价结束${roundsTag}：有市场价 ${run.priced || priced} 件 / 无市场数据 ${run.no_market || 0} 件 / ` +
-            `仍未取到 ${failed} 件${run.circuit_open ? '（持续限流熔断）' : ''}。` +
-            `已取到的价格已保存；`,
-            `Prices finished${roundsTag}: priced ${run.priced || priced} / no market data ${run.no_market || 0} / ` +
-            `still missing ${failed}${run.circuit_open ? ' (rate-limited, circuit open)' : ''}. ` +
-            `Fetched prices are saved; `) + L('点「续抓剩余」只补抓未取到的物品。'));
-      } else {
-        log(T(`底价完成${roundsTag}：${priced}/${targets.length} 件有市场价` +
-            (run.no_market ? `（其中 ${run.no_market} 件市场明确无挂单）` : '') +
-            `。价格缓存 5 分钟有效，过期后重抓即为最新价。`,
-            `Prices done${roundsTag}: ${priced}/${targets.length} priced` +
-            (run.no_market ? ` (${run.no_market} confirmed no listings)` : '') +
-            `. Cache valid for 5 minutes; refetch after expiry for fresh prices.`));
+        const hiddenNoMarket = targets.filter((i) => !i.lowest && i.no_market).length;
+        if ($('hidepriceless').checked && hiddenNoMarket > 0) {
+          log(T(`已自动隐藏 ${hiddenNoMarket} 件无市场价物品（关闭「隐藏无底价」可查看）`,
+            `Auto-hidden ${hiddenNoMarket} items without a market price (turn off "Hide no-price" to show them)`));
+        }
+        if (auto && !run.aborted && failed > 0 && !abortAutoResume) {
+          scheduleAutoResume();
+        }
+        return true;
+      } catch (e) {
+        if (myToken === priceRunToken) log(T('底价失败：', 'Price fetch failed: ') + humanErr(e));
+        return false;
       }
-      const hiddenNoMarket = targets.filter((i) => !i.lowest && i.no_market).length;
-      if ($('hidepriceless').checked && hiddenNoMarket > 0) {
-        log(T(`已自动隐藏 ${hiddenNoMarket} 件无市场价物品（关闭「隐藏无底价」可查看）`,
-          `Auto-hidden ${hiddenNoMarket} items without a market price (turn off "Hide no-price" to show them)`));
+    })();
+    activePricePromise = myPromise;
+    try {
+      return await myPromise;
+    } finally {
+      if (activePricePromise === myPromise) activePricePromise = null;
+      if (myToken === priceRunToken) {
+        hideProgress();
+        $('price').textContent = L('抓底价');
+        pricing = false; renderGrid(); refreshSell();
+        refreshResumeButton();
+        tryAutoFetch();
       }
-      // v1.1.5/v1.4：非中止且有失败件时，自动安排一次有限补抓，让"自动化抓不全"能自愈；
-      // 用户主动点停止（aborted）则尊重意图，不自动续抓，只留可见按钮由用户决定。
-      // v1.4：不再因 run.circuit_open 跳过自动补抓 —— 新一轮 fetchPrices 开头会重置
-      // 熔断/风控，403 抖动场景也应在冷却后自动重试，减少「必须手动再点一次」。
-      if (auto && !run.aborted && failed > 0 && !abortAutoResume) {
-        scheduleAutoResume();
-      }
-    } catch (e) { log(T('底价失败：', 'Price fetch failed: ') + humanErr(e)); }
-    hideProgress();
-    $('price').textContent = L('抓底价');
-    busy = false; renderGrid(); refreshSell();
-    refreshResumeButton();
-    tryAutoFetch();
-    return true;
+    }
   }
   $('price').addEventListener('click', () => { abortAutoResume = false; fetchPrices(false); });
   // 续抓按钮是用户明确要求继续抓：解除"停止"抑制、给本轮库存新的补抓预算。
@@ -2324,6 +2406,9 @@
   async function executeSell(chosen, label, sellOpts) {
     if (!apiReady() || selling || busy || !statusOk || !chosen.length) return;
     if (autoResumeTimer) { clearTimeout(autoResumeTimer); autoResumeTimer = null; }
+    // 用户确认出售时若仍在抓价：先中断并收口抓价，避免与上架请求抢带宽/触发限流
+    if (pricing || activePricePromise) await abortPricingAndWait();
+    if (!apiReady() || selling || busy || !statusOk) return;
     window.SteamSeller.reset();
     selling = true; refreshSell(); refreshCardButtons();
     clearLog();

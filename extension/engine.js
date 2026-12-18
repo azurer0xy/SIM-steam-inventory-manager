@@ -209,12 +209,16 @@
   // 429 自适应退避（penalty，见 fetchPrices）在两者之上统一叠加。
   // v1.4：orderbook 基础间隔 250→200ms，连续有效成功可降到 100ms；遇到 429 立即回滚 200ms。
   // v1.9：新增 search 端点用于批量扫描热门列表；orderbook 仍是逐件主路径。
-  const PRICE_GAP_MS = { search: 1200, orderbook: 200, priceoverview: 600 };
+  const PRICE_GAP_MS = { search: 700, orderbook: 150, priceoverview: 600 };
   // 每端点独立的"上次请求开始时刻"，保证同一端点相邻请求间隔稳定、不扎堆。
   const lastFetchAt = { search: 0, orderbook: 0, priceoverview: 0 };
   // v1.4：429 的 Retry-After 冷却窗口（按端点），冷却期间该端点所有 worker 的槽位自动顺延，
   // 不需要 worker 各自 sleep 阻塞。
   const endpointBlockedUntil = { search: 0, orderbook: 0, priceoverview: 0 };
+  // 搜索扫描低产冷却：同一分类扫完仍剩多数物品没命中时，短时间内不再重复扫，
+  // 避免自动续抓/补抓每次都从第 1 页重新浪费 request 与节流等待。
+  const SEARCH_POOR_COOLDOWN_MS = 60 * 1000;
+  const searchPoorUntil = new Map();
   // v1.4：熔断只针对 400/401/403（会话失效/无权限等错误）；429 是限流，单独走
   // 「退避 + 队尾重试」，不再把 429 当成熔断错误（旧版一次 lookup 内 4 次 429 就
   // 打满 5 次错误触发熔断，导致整批提前终止、绝大多数物品抓不到价）。
@@ -525,7 +529,7 @@
   const api = {
     meta: {
       version: '1.3',
-      channel: 'beta',
+      channel: '',
       currency_code: currencyCode,
       currency_name: currencyName,
       price_unit: priceUnit,
@@ -557,6 +561,7 @@
       onRateLimited = null;
       lastFetchAt.search = 0; lastFetchAt.orderbook = 0; lastFetchAt.priceoverview = 0;
       endpointBlockedUntil.search = 0; endpointBlockedUntil.orderbook = 0; endpointBlockedUntil.priceoverview = 0;
+      searchPoorUntil.clear();
       // 清掉本轮可变状态，但恢复 SEE 风格 session 缓存：
       // 面板每次「抓库存」都会 reset，若直接清空 memo，刷新页面后的缓存就永远命中不到。
       priceMemo.clear();
@@ -737,11 +742,13 @@
       const searchCfg = {
         enabled: opts.searchScan !== false,
         minGroups: pickSearchNum(opts.searchMinGroups, 8, 1),
-        maxPages: pickSearchNum(opts.searchPages, 8, 1),
-        stopHits: pickSearchNum(opts.searchStopHits, 3, 0),
+        // 搜索页之间至少等 900ms，继续翻页只有在上一页命中足够多时才划算：
+        // 翻一页约等于 6~9 次 orderbook 的时间，低命中页继续翻只会拖慢整批。
+        maxPages: pickSearchNum(opts.searchPages, 4, 1),
+        stopHits: pickSearchNum(opts.searchStopHits, 8, 0),
         gapStart: pickSearchNum(opts.searchGapStart, PRICE_GAP_MS.search, 0),
-        gapFloor: pickSearchNum(opts.searchGapFloor, 700, 0),
-        gapStep: pickSearchNum(opts.searchGapStep, 200, 0),
+        gapFloor: pickSearchNum(opts.searchGapFloor, 500, 0),
+        gapStep: pickSearchNum(opts.searchGapStep, 100, 0),
         rampEvery: pickSearchNum(opts.searchRampEvery, 2, 1),
       };
 
@@ -840,7 +847,7 @@
       const gap = { search: searchCfg.gapStart,
                     orderbook: PRICE_GAP_MS.orderbook, priceoverview: PRICE_GAP_MS.priceoverview };
       let searchStreak = 0;
-      const OB_GAP_FLOOR_MS = 100, OB_GAP_STEP_MS = 20, OB_GAP_RAMP_EVERY = 6;
+      const OB_GAP_FLOOR_MS = 70, OB_GAP_STEP_MS = 20, OB_GAP_RAMP_EVERY = 4;
       let obStreak = 0;
       function noteOrderbookOk() {
         obStreak++;
@@ -856,7 +863,12 @@
         const targets = (endpoint && rlState[endpoint]) ? [rlState[endpoint]]
           : [rlState.orderbook, rlState.priceoverview];
         targets.forEach((st) => {
-          st.pen = Math.min(PENALTY_MAX_MS, st.pen + PENALTY_STEP_MS);
+          // v1.10：同一波并发请求同时收到 429 时只抬升一档 penalty，避免 4 个并发把
+          // penalty 从 300ms 叠到 900ms、导致 Retry-After 已过仍被额外拖慢数秒。
+          if (!st.lastThrottleAt || now - st.lastThrottleAt > 2000) {
+            st.pen = Math.min(PENALTY_MAX_MS, st.pen + PENALTY_STEP_MS);
+          }
+          st.lastThrottleAt = now;
           st.raisedAt = now;
           st.decidedAt = 0;
         });
@@ -929,6 +941,7 @@
         for (let ti = 0; ti < targets.length; ti++) {
           if (abortRequested || circuitOpen) return;
           const appid = targets[ti].appid;
+          if ((searchPoorUntil.get(appid) || 0) > Date.now()) continue;
           const needed = new Map();
           const neededNorm = new Map();
           targets[ti].list.forEach((g) => {
@@ -939,7 +952,7 @@
             const nk = normMarketName(gname);
             if (!neededNorm.has(nk)) neededNorm.set(nk, g);
           });
-          let start = 0;
+          let start = 0, appHits = 0;
           for (let page = 0; page < searchCfg.maxPages && needed.size > 0; page++) {
             if (abortRequested || circuitOpen) return;
             await throttleSlot('search');
@@ -951,12 +964,19 @@
             let r;
             try {
               r = await jsonFetch(url, { headers: { 'X-Requested-With': 'XMLHttpRequest' } }, 'search');
-            } catch (e) { return; }
+            } catch (e) { searchPoorUntil.set(appid, Date.now() + SEARCH_POOR_COOLDOWN_MS); return; }
             // 搜索请求在途时用户点停止：不再应用这一页结果，也不再翻页/落缓存
             if (abortRequested || circuitOpen) return;
-            if (!r || r.__rateLimited || r.__circuit) return;
+            if (!r || r.__rateLimited || r.__circuit) {
+              // 搜索被限流/熔断：短时不再扫搜索，orderbook 主链路继续，不拖慢整批。
+              if (r && r.__rateLimited) searchPoorUntil.set(appid, Date.now() + SEARCH_POOR_COOLDOWN_MS);
+              return;
+            }
             const parsed = parseSearchBody(r);
-            if (!parsed) return; // 非 JSON / 非 success / 结构异常：回退 orderbook，不判登录失效
+            if (!parsed) {
+              searchPoorUntil.set(appid, Date.now() + SEARCH_POOR_COOLDOWN_MS);
+              return; // 非 JSON / 非 success / 结构异常：回退 orderbook，不判登录失效
+            }
             run.search_pages++;
             searchStreak++;
             if (searchStreak % searchCfg.rampEvery === 0 && gap.search > searchCfg.gapFloor) {
@@ -981,13 +1001,20 @@
               neededNorm.delete(normMarketName(gname));
               if (onProgress) onProgress(done, total, g.ref);
             }
+            appHits += hits;
+            // orderbook 并发路径可能已解决部分组：清掉后再决定是否继续翻页
+            Array.from(needed.entries()).forEach(([k, g]) => { if (g.resolved) needed.delete(k); });
             if (!needed.size) break;
             const pageSize = parsed.pagesize > 0 ? parsed.pagesize : SEARCH_PAGE_SIZE;
             const got = parsed.rows.length;
             if (got < pageSize || (parsed.total_count > 0 && start + pageSize >= parsed.total_count)) break;
-            // 命中太少或剩余太少：继续翻页的收益不如交给 orderbook 并发抓取
+            // 命中太少：翻下一页的成本高于省下的 orderbook 请求，立即交给并发 orderbook。
             if (hits <= searchCfg.stopHits || needed.size <= searchCfg.stopHits) break;
             start += pageSize;
+          }
+          // 本次扫描后仍有大量剩余且命中低：短时冷却，自动补抓不再重复扫同一分类。
+          if (needed.size > 0 && appHits <= searchCfg.stopHits) {
+            searchPoorUntil.set(appid, Date.now() + SEARCH_POOR_COOLDOWN_MS);
           }
         }
       }
@@ -1064,9 +1091,11 @@
       //   - 429 不阻塞 worker：物品放回队尾稍后重试（每轮每组最多重试 2 次），
       //     worker 立刻继续处理后面的物品；
       //   - 连续 8 次 429 且中间没有任何成功 → 判定本端点持续限流，提前结束本轮
-      //     进入冷却续抓（而不是像旧版那样熔断整批）。
+      //     进入冷却续抓（而不是像旧版那样熔断整批）。4 并发启动时第一波 429 最多 4 次，
+      //     不会立刻停轮；等 Retry-After 冷却后的第二轮探测仍全 429 才提前收轮，
+      //     避免一次普通限流就把整批拖进 8 秒级等待。
       const RL_RETRIES_PER_ROUND = 2;
-      const RL_STREAK_PAUSE = 4; // 连续 4 次 429 且无任何成功 → 暂停本轮，进入冷却续抓
+      const RL_STREAK_PAUSE = 8; // 连续 8 次 429 且无任何成功 → 暂停本轮，进入冷却续抓
       async function runRound(list) {
         const queue = list.slice();
         const rlCount = new Map();
@@ -1082,6 +1111,7 @@
             }
             const g = idx < queue.length ? queue[idx++] : null;
             if (!g) break;
+            if (g.resolved) continue; // 搜索扫描已提前命中，无需重复请求
             active++;
             try {
               const hit = readMemo(g.key);
@@ -1091,6 +1121,8 @@
                 definitive = value ? false : true; // 缓存的 null=明确无数据
               } else {
                 const r = await lookup(g.ref);
+                if (g.resolved) continue; // 在途期间搜索命中，丢弃重复结果
+                if (abortRequested || circuitOpen) continue; // 已停止/熔断：丢弃在途结果，快速收口
                 value = r.value;
                 definitive = r.definitive;
                 rateLimited = !!r.rateLimited;
@@ -1138,11 +1170,14 @@
 
       // 主循环：首轮 + 自动续抓轮。失败/熔断后冷却再续抓剩余未取到的物品；
       // 点「停止」立即退出，不再续抓。
-      // 默认冷却 8/12/16/24s（累计 60s），每轮开始把 penalty 收敛到 300ms 温和重启档，
-      // 避免上一轮累计的退避把恢复阶段拖慢；面板侧还有 3 次自动补抓兜底。
+      // 默认冷却 1.2/2.5/4s（累计 7.7s，3 轮续抓）：429 由 Retry-After/端点冷却窗精确控制，
+      // 轮间只需短缓冲；旧版 60s 等待会让「自动化」在少量失败件上明显变慢，面板侧仍有自动补抓兜底。
       const resumeDelays = (Array.isArray(opts.resumeDelays) && opts.resumeDelays.length)
-        ? opts.resumeDelays.map(Number) : [8000, 12000, 16000, 24000];
-      await searchScan();
+        ? opts.resumeDelays.map(Number) : [1200, 2500, 4000];
+      // v1.10：搜索扫描与 orderbook 并发：最多等搜索 120ms 给快响应一个先手，
+      // 超时立刻开跑 orderbook（首屏价格不再被慢搜索接口拖住），搜索命中仍跳过对应组。
+      const searchTask = searchScan();
+      await Promise.race([searchTask, new Promise((resolve) => setTimeout(resolve, 120))]);
       let pending = todo.filter((g) => !g.resolved);
       while (pending.length && !abortRequested) {
         if (run.rounds >= 1) {
@@ -1162,6 +1197,8 @@
         pending = todo.filter((g) => !g.resolved);
       }
 
+      // 等并发搜索扫描收尾，确保统计与缓存完整；中止时会在下一轮询点快速返回。
+      await searchTask;
       // 搜索扫描可能未进入 worker 轮次就完成全部组：结束前统一落盘（中止时也保存已取到的价）
       if (cacheDirty) { savePriceCache(); cacheDirty = false; }
       run.circuit_open = circuitOpen;

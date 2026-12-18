@@ -1011,9 +1011,9 @@ async function run() {
     assert(obStamps.length === 6, '应发出 6 次 orderbook 请求, 实际 ' + obStamps.length);
     const obGaps = obStamps.slice(1).map((t, i) => t - obStamps[i]);
     const obMin = Math.min.apply(null, obGaps);
-    // v1.4：基础间隔 250→200ms（计时器抖动 ±几 ms，阈值取 170ms）
-    assert(obMin >= 170 && obMin < 560,
-      'orderbook 间隔应在 ~200ms 档(提速), 实际最小 ' + obMin + 'ms: ' + JSON.stringify(obGaps));
+    // v1.10：基础间隔 200→150ms，连续成功可降到 70ms 下限（阈值取 45ms 容调度抖动）
+    assert(obMin >= 45 && obMin < 560,
+      'orderbook 间隔应在 150→70ms 提速档, 实际最小 ' + obMin + 'ms: ' + JSON.stringify(obGaps));
 
     // 回退路径：orderbook 全部软失败 → priceoverview，间隔仍须 >=560ms
     const pvStamps = [];
@@ -1071,8 +1071,8 @@ async function run() {
     const after = stamps.slice(SOFT + 1);
     const gaps = after.slice(1).map((t, i) => t - after[i]);
     const first4avg = gaps.slice(0, 4).reduce((a, b) => a + b, 0) / Math.min(4, gaps.length);
-    assert(first4avg >= 175,
-      '软失败不应触发提速，恢复成功后起步间隔应 >=175ms（200ms 档），实际 ' + Math.round(first4avg) + 'ms');
+    assert(first4avg >= 120,
+      '软失败不应触发提速，恢复成功后起步间隔应 >=120ms（150ms 档），实际 ' + Math.round(first4avg) + 'ms');
   });
 
 
@@ -1090,10 +1090,10 @@ async function run() {
     assert(stamps.length === 42, '应发 42 次请求, 实际 ' + stamps.length);
     const gaps = stamps.slice(1).map((t, i) => t - stamps[i]);
     const last8avg = gaps.slice(-8).reduce((a, b) => a + b, 0) / 8;
-    // 基础 200，每 6 次有效成功降 20 → 第 30 次成功起 100ms 下限
-    assert(last8avg < 150, '连续成功后应降到 ~100ms 档, 实际末尾 8 次均值 ' + Math.round(last8avg) + 'ms');
+    // v1.10：基础 150，每 4 次有效成功降 20 → 约第 20 次成功起 70ms 下限
+    assert(last8avg < 110, '连续成功后应降到 ~70ms 档, 实际末尾 8 次均值 ' + Math.round(last8avg) + 'ms');
     const early = gaps.slice(0, 4).reduce((a, b) => a + b, 0) / 4;
-    assert(early >= 180 && early < 320, '起始应保持在 ~200ms 档, 实际 ' + Math.round(early) + 'ms');
+    assert(early >= 130 && early < 280, '起始应保持在 ~150ms 档, 实际 ' + Math.round(early) + 'ms');
   });
 
   await test('v1.5 批量压价：直接降低买家挂牌价，手续费取整不再吞掉压价', async () => {
@@ -1358,7 +1358,7 @@ async function run() {
       orderbookHandler: () => ({ success: true, data: { amtMinSellOrder: '777' } }),
     });
     const items = names.map((n, i) => ({ appid: '730', contextid: '2', name: n, assetid: 'p' + i, lowest: null }));
-    await env.api.fetchPrices(items, 4, null, { searchGapStart: 1, searchGapFloor: 1 });
+    await env.api.fetchPrices(items, 4, null, { searchGapStart: 1, searchGapFloor: 1, searchStopHits: 3 });
     assert(env.state.searchCalls === 2, '第 1 页 5 命中 >3 应翻第 2 页, 实际 ' + env.state.searchCalls);
     assert(env.state.searchUrls[1].indexOf('start=100') !== -1, '第 2 页 start 应为 100');
     assert(env.state.orderbookCalls === 6, '第 2 页仅 1 命中应停扫，剩余 6 件走 orderbook, 实际 ' + env.state.orderbookCalls);
@@ -1366,6 +1366,67 @@ async function run() {
     assert(items.slice(6).every((it) => it.lowest === 777), '后 6 件应为 orderbook 价');
     assert(env.api.lastPriceRun.search_hits === 6 && env.api.lastPriceRun.search_pages === 2,
       '搜索统计应为 6 命中 / 2 页: ' + JSON.stringify(env.api.lastPriceRun));
+  });
+
+  await test('v1.10 搜索低命中页早停：默认阈值下第 1 页 5 命中不再翻页，直接交给 orderbook', async () => {
+    const names = Array.from({ length: 12 }, (_, i) => 'LowHit' + i);
+    const filler = (n) => Array.from({ length: n }, (_, i) => ({ hash_name: 'Filler' + i, sell_price: 1 }));
+    const env = makeEnv({
+      searchHandler: () => ({ success: true, start: 0, pagesize: 100, total_count: 5000,
+        results: names.slice(0, 5).map((nm, i) => ({ hash_name: nm, sell_price: 2000 + i * 10 })).concat(filler(95)) }),
+      orderbookHandler: () => ({ success: true, data: { amtMinSellOrder: '777' } }),
+    });
+    const items = names.map((n, i) => ({ appid: '730', contextid: '2', name: n, assetid: 'lh' + i, lowest: null }));
+    await env.api.fetchPrices(items, 4, null, { searchGapStart: 1, searchGapFloor: 1 });
+    assert(env.state.searchCalls === 1, '低命中页不应继续翻第 2 页, 实际 ' + env.state.searchCalls);
+    assert(env.state.orderbookCalls === 7, '剩余 7 件应直接走 orderbook, 实际 ' + env.state.orderbookCalls);
+    assert(items.slice(0, 5).every((it, i) => it.lowest === 2000 + i * 10), '前 5 件应为搜索价');
+    assert(items.slice(5).every((it) => it.lowest === 777), '后 7 件应为 orderbook 价');
+    assert(env.api.lastPriceRun.search_pages === 1 && env.api.lastPriceRun.search_hits === 5,
+      '搜索统计应为 1 页 / 5 命中: ' + JSON.stringify(env.api.lastPriceRun));
+  });
+
+  await test('v1.10 低产搜索冷却：同分类自动重抓不重复浪费搜索请求', async () => {
+    const names = Array.from({ length: 10 }, (_, i) => 'CoolItem' + i);
+    let failMode = true;
+    const env = makeEnv({
+      searchHandler: () => ({ success: true, start: 0, pagesize: 100, total_count: 5000,
+        results: names.slice(0, 2).map((nm, i) => ({ hash_name: nm, sell_price: 1000 + i })) }),
+      orderbookHandler: () => { if (failMode) throw new Error('net down'); return { success: true, data: { amtMinSellOrder: '777' } }; },
+      priceHandler: () => { if (failMode) throw new Error('net down'); return { success: true, lowest_price: '$7.77' }; },
+    });
+    const items = names.map((n, i) => ({ appid: '730', contextid: '2', name: n, assetid: 'ci' + i, lowest: null }));
+    await env.api.fetchPrices(items, 4, null, { resumeDelays: [0], searchGapStart: 1, searchGapFloor: 1 });
+    assert(env.state.searchCalls === 1, '首次应扫 1 页搜索, 实际 ' + env.state.searchCalls);
+    assert(env.api.lastPriceRun.failed > 0, '网络失败应保留未取到件');
+    failMode = false;
+    await env.api.fetchPrices(items, 4, null, { resumeDelays: [0], searchGapStart: 1, searchGapFloor: 1 });
+    assert(env.state.searchCalls === 1, '低产分类冷却期内不应再次请求搜索, 实际 ' + env.state.searchCalls);
+    assert(items.every((it) => it.lowest > 0), '第二次应补齐全部价格');
+    // 首次抓取含 1 次续抓轮（失败重试 8×2=16 次），第二次网络恢复只补 8 件
+    assert(env.state.orderbookCalls === 24, '两次抓取 orderbook 调用应为 16+8=24, 实际 ' + env.state.orderbookCalls);
+  });
+
+  await test('v1.10 429 宽限：4 并发首波全 429 不立刻停轮，冷却后同轮补齐', async () => {
+    const seen = new Map();
+    const env = makeEnv({
+      headers: { 'Retry-After': '0.001' },
+      orderbookHandler: (url) => {
+        const n = (seen.get(url) || 0) + 1;
+        seen.set(url, n);
+        return n === 1 ? { __httpStatus: 429, body: {} }
+                       : { success: true, data: { amtMinSellOrder: '900' } };
+      },
+    });
+    const items = Array.from({ length: 4 }, (_, i) =>
+      ({ appid: '730', contextid: '2', name: 'Wave' + i, assetid: 'w' + i, lowest: null }));
+    const t0 = Date.now();
+    await env.api.fetchPrices(items, 4, null, { resumeDelays: [5000, 5000, 5000, 5000] });
+    const elapsed = Date.now() - t0;
+    assert(items.every((it) => it.lowest === 900), '4 件应全部重试成功');
+    assert(env.api.lastPriceRun.rounds === 1, '不应因首波 4 个 429 提前结束本轮, 实际轮次 ' +
+      env.api.lastPriceRun.rounds);
+    assert(elapsed < 4500, '不应进入 5s 级续抓冷却, 实际 ' + elapsed + 'ms');
   });
 
   await test('v1.9 搜索分类顺序遵循 priority；results_html 旧格式可兜底解析', async () => {
