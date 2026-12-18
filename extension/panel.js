@@ -462,7 +462,7 @@
   let selling = false;
   let busy = false;
   let statusOk = false;
-  $('ver').textContent = 'v' + ((window.SteamSeller && window.SteamSeller.meta.version) || '1.1.1');
+  $('ver').textContent = 'v' + ((window.SteamSeller && window.SteamSeller.meta.version) || '1.1.3');
 
   // ---- v1.0.8 中英双语 ----
   // 规范：代码里一律写中文源串；L() 按当前语言翻译。静态节点在初始化时记录原文，
@@ -1137,7 +1137,11 @@
   function inventoryHashPair() {
     if (!/\/inventory\/?$/.test(location.pathname || '')) return null;
     const m = /^#(\d+)_(\d+)/.exec(location.hash || '');
-    return m ? [m[1], m[2]] : null;
+    if (m) return [m[1], m[2]];
+    // v1.1.2：手动打开的库存页通常没有 #appid_ctx（用户从 Steam 自己点进库存、
+    // 或以前的旧链接），此前直接 return null 导致自动抓库存不触发、网格空白。
+    // 无 hash 时回退到当前下拉选择，保证任何库存页都能自动抓。
+    return gamePair();
   }
   async function tryAutoFetch() {
     if (!statusOk || busy || selling || !window.SteamSeller) return;
@@ -1163,8 +1167,14 @@
     const key = location.href;
     if (autoGuardKey === key) return;
     autoGuardKey = key;
-    log(L('检测到所选游戏库存页，自动抓取库存；底价将在应用筛选后自动抓取…'));
-    await loadInventory(true);
+    // v1.1.2：库存与底价一起抓，不必等筛选确认。
+    log(L('检测到所选游戏库存页，自动抓取库存并随后抓取底价…'));
+    const ok = await loadInventory(true);
+    // 库存为空（未登录/接口失败）时不进入抓价，避免误报「请先抓库存」
+    if (ok && items.length) {
+      log(L('库存就绪，紧接着自动抓取底价…'));
+      await fetchPrices(true);
+    }
   }
 
   // 抓库存（按钮与库存页自动流程共用）
