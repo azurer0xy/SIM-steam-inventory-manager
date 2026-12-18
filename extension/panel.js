@@ -518,6 +518,8 @@
     ['自动', 'Auto '], ['检测到所选游戏库存页，自动抓取库存；底价将在应用筛选后自动抓取…',
       'Selected game inventory detected. Loading inventory; prices will load after you apply filters…'],
     ['筛选已确认，自动抓取底价…', 'Filters applied, loading prices automatically…'],
+    ['筛选已确认，补抓未取到的底价…', 'Filters applied, fetching missing prices…'],
+    ['再点「抓底价」只补抓剩余物品。', 'Click "Fetch prices" again to fetch the missing ones.'],
     ['筛选已应用：', 'Filters applied: '], ['筛选 ▴', 'Filters ▴'],
     ['已切换为中文', 'Switched to Chinese'], ['已登录 · ', 'Signed in · '],
     ['会话正常', 'Session OK'], ['手续费 ', 'Fee '], ['+ 发行商 ', '+ publisher '],
@@ -526,6 +528,8 @@
     ['费率与账户详情', 'Fees & account details'],
     ['浏览器已有 Steam 登录态（本页全局变量缺失），<br>点下方按钮可直接打开库存页。',
       'Steam session exists in this browser (page globals missing).<br>Use the button below to open the inventory page.'],
+    ['浏览器已有 Steam 登录态（本页全局变量缺失），<br>点此状态卡可打开库存页。',
+      'Steam session exists in this browser (page globals missing).<br>Click this status card to open the inventory page.'],
     ['已熔断：连续错误过多，请刷新页面后重试', 'Circuit open: too many errors. Refresh and retry.'],
     ['未登录：请先在当前页面登录 Steam', 'Not signed in: sign in to Steam first.'],
     ['缺少 sessionid：刷新 Steam 页面后重试（禁止空 sessionid 提交）',
@@ -837,10 +841,15 @@
     $('filterbtn').querySelector('.lbl').textContent = L('筛选');
     renderGrid();
     log('筛选已应用：' + ({ all: '全部物品', case: '仅武器箱', notcase: '排除武器箱' }[$('catfilter').value] || '全部物品'));
-    // v1.0.8：筛选确认后自动抓底价（仅首次；有库存、未抓过、非忙时）
-    if (items.length && !pricesLoaded && !autoPriceDone && !busy && !selling && apiReady()) {
+    // v1.0.8：筛选确认后自动抓底价。
+    // v1.1.0 修复：按钮隐藏后，续抓用尽轮次仍有失败件时，用户再点「应用筛选」
+    // 必须能补抓（引擎命中缓存只请求未取到的），否则失败件永久无入口重试。
+    // 依据物品实际状态判断是否有未取到价的件（不依赖 lastRun，换库存后也准确）
+    const hasPending = items.some((i) => i.sellable !== false && !i.lowest && !i.no_market);
+    const neverFetched = !pricesLoaded && !autoPriceDone;
+    if (items.length && (neverFetched || hasPending) && !busy && !selling && apiReady()) {
       autoPriceDone = true;
-      log(L('筛选已确认，自动抓取底价…'));
+      log(L(!neverFetched && hasPending ? '筛选已确认，补抓未取到的底价…' : '筛选已确认，自动抓取底价…'));
       fetchPrices(true);
     }
   });
@@ -907,7 +916,7 @@
     loginWatchTimer = setInterval(async () => {
       if (Date.now() - started > 180000) {
         stopLoginWatch();
-        log('等待登录超时（3 分钟）。登录完成后点「打开库存页」按钮即可。');
+        log('等待登录超时（3 分钟）。登录完成后点顶部状态卡即可打开库存页。');
         return;
       }
       if (await probeLogin()) {
@@ -915,7 +924,7 @@
         browserLoggedIn = true;
         log('检测到 Steam 会话已就绪，自动打开库存页…');
         if (!openUrlDetect(invUrlFor(appid, ctx))) {
-          log('浏览器拦截了自动开标签：点上方按钮即可打开库存页');
+          log('浏览器拦截了自动开标签：点顶部状态卡即可打开库存页');
           $('loginbtn').textContent = '✓ 已登录：打开库存页';
         }
       }
@@ -1101,9 +1110,11 @@
           if (!ok || selling || busy) return;
           browserLoggedIn = true;
           st.className = 'status';
-          st.innerHTML = L('浏览器已有 Steam 登录态（本页全局变量缺失），<br>点下方按钮可直接打开库存页。');
+          st.innerHTML = L('浏览器已有 Steam 登录态（本页全局变量缺失），<br>点此状态卡可打开库存页。');
           $('loginbtn').textContent = L('打开所选游戏的库存页');
           refreshSell();
+          // 不重走 checkStatus：本页全局变量缺失时引擎仍无法抓库存，重走只会循环探测；
+          // 用户点状态卡打开库存页（新页面有全局变量）后自动流程会正常触发。
         });
       }
     } catch (e) { statusOk = false; st.className = 'status bad'; st.textContent = L('状态读取失败：') + e; }
@@ -1226,11 +1237,11 @@
       // 引擎已自动续抓（失败件冷却后重试），rounds>1 说明经历了多轮
       const roundsTag = run.rounds > 1 ? `（自动续抓 ${run.rounds - 1} 轮）` : '';
       if (run.aborted) {
-        log(`底价已中止：${priced}/${targets.length} 件完成（价格已保存），再点「抓底价」只补抓剩余物品。`);
+        log(`底价已中止：${priced}/${targets.length} 件完成（价格已保存），再点「应用筛选」补抓剩余物品。`);
       } else if (failed) {
         log(`底价结束${roundsTag}：有市场价 ${run.priced || priced} 件 / 无市场数据 ${run.no_market || 0} 件 / ` +
             `仍未取到 ${failed} 件${run.circuit_open ? '（持续限流熔断）' : ''}。` +
-            `已取到的价格已保存；稍等几秒再点「抓底价」只补抓未取到的物品。`);
+            `已取到的价格已保存；稍等几秒再点「应用筛选」补抓未取到的物品。`);
       } else {
         log(`底价完成${roundsTag}：${priced}/${targets.length} 件有市场价` +
             (run.no_market ? `（其中 ${run.no_market} 件市场明确无挂单）` : '') +
