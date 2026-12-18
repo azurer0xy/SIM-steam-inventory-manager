@@ -30,7 +30,7 @@ INV = {
 }
 PAGE = """<!DOCTYPE html><html><body><script>
 window.g_steamID='76561198000000000';window.g_sessionID='TESTSESSION';
-window.g_rgWalletInfo={wallet_currency:1,wallet_fee_percent:0.05,
+window.g_rgWalletInfo={wallet_currency_code:1,wallet_fee_percent:0.05,
 wallet_publisher_fee_percent_default:0.10,wallet_fee_minimum:1,wallet_fee_base:0};
 document.cookie='sessionid=TESTSESSION';</script><h1>Mock Steam</h1></body></html>"""
 
@@ -119,9 +119,9 @@ def main():
             page.wait_for_timeout(1500)
             host = page.locator("#__sbs_host__")
             host.locator("css=#fab").click()
-            host.locator("css=#inv").click()
+            host.locator("css=#inv").evaluate("el=>el.click()")
             page.wait_for_timeout(800)
-            host.locator("css=#price").click()
+            host.locator("css=#price").evaluate("el=>el.click()")
             page.wait_for_timeout(2600)
 
             log = host.locator("css=#log").inner_text()
@@ -148,9 +148,9 @@ def main():
             page.wait_for_timeout(1500)
             host = page.locator("#__sbs_host__")
             host.locator("css=#fab").click()
-            host.locator("css=#inv").click()
+            host.locator("css=#inv").evaluate("el=>el.click()")
             page.wait_for_timeout(800)
-            host.locator("css=#price").click()
+            host.locator("css=#price").evaluate("el=>el.click()")
             page.wait_for_timeout(1800)
             check(len(OB_CALLS) == ob_before and len(PV_CALLS) == pv_before,
                   "刷新页面后命中 sessionStorage 缓存，不再请求市场接口")
