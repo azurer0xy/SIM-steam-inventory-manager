@@ -59,7 +59,7 @@ def main():
         results.append(msg)
 
     with tempfile.TemporaryDirectory(prefix="sbs-v108-") as profile, sync_playwright() as p:
-        kwargs = dict(user_data_dir=profile, headless=False,
+        kwargs = dict(user_data_dir=profile, headless=True,
                       args=[f"--disable-extensions-except={EXT}", f"--load-extension={EXT}", "--no-sandbox"])
         exe = edge_executable()
         if exe:
@@ -128,16 +128,15 @@ def main():
         check("自动抓取库存" in log2 or "Auto" in log2, "库存页自动抓库存")
         check("抓到 1 件可售物品" in log2, "自动抓库存拿到物品")
         check(host2.locator("css=.card").count() == 1, "自动流程渲染卡片")
-        # 开页不应立即抓底价
-        check("底价完成" not in log2 and "Prices done" not in log2, "开页未自动抓底价（延后到筛选确认）")
-        # 展开面板 → 展开抽屉 → 应用筛选 → 自动抓底价
+        # v1.1.3：库存 + 底价一起抓，开页即自动抓底价（不再等筛选）
+        check("底价完成" in log2 or "Prices done" in log2, "开页自动抓底价完成（库存+底价一起抓，v1.1.3）")
+        # 展开面板 → 展开抽屉 → 应用筛选：仅渲染/收起，不重复首次抓价
         host2.locator("css=#fab").click()
         host2.locator("css=#filterbtn").click()
         host2.locator("css=#filterapply").click()
-        page2.wait_for_timeout(2500)
+        page2.wait_for_timeout(1200)
         log2 = host2.locator("css=#log").inner_text()
-        check("筛选已确认，自动抓取底价" in log2 or "loading prices automatically" in log2, "筛选确认触发自动抓底价")
-        check("底价完成" in log2 or "Prices done" in log2, "筛选确认后底价抓完")
+        check("筛选已应用" in log2, "应用筛选正常收起抽屉并渲染")
         check(not errors, "无页面 JS 异常: " + str(errors))
 
         ctx.close()
