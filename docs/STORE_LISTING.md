@@ -1,43 +1,83 @@
 # Microsoft Edge Add-ons 提交信息速查（SIM v1.0.7）
 
-依据：https://learn.microsoft.com/en-us/microsoft-edge/extensions/publish/publish-extension
-入口：https://partner.microsoft.com/dashboard/microsoftedge/public/login?ref=dd
+依据：<https://learn.microsoft.com/en-us/microsoft-edge/extensions/publish/publish-extension>  
+入口：<https://partner.microsoft.com/dashboard/microsoftedge/public/login?ref=dd>  
 （免费注册；支持用 GitHub 账号登录 Partner Center，认证最多 7 个工作日）
 
 提交包：`steam-batch-seller-v1.0.7.zip`（zip 根目录直接是 `manifest.json`、脚本与 `icons/`，**不要**外面再套一层文件夹）。
 
 ---
 
+## Step 0 注册发布者账号（Partner Center）
+
+入口：<https://partner.microsoft.com/dashboard/microsoftedge/public/login?ref=dd>
+
+1. 选「用 GitHub 账号登录」→ 授权 `azurer0xy`（已有 GitHub 登录态）。
+2. 进入 Edge 仪表板后，若提示注册加入 Microsoft Edge program：点 **Enroll now / Register**，免费发布者账号。
+3. 地区：`Hong Kong SAR`（中国香港）；账号类型：`Individual / 个人开发者`。
+4. 发布者信息（用户 2026-12-17 提供，确认）：
+
+| 字段                                      | 填写值                    |
+| --------------------------------------- | ---------------------- |
+| Publisher display name                  | `Azurer0xy`            |
+| Developer name / 联系人                    | `洛琪希`                  |
+| Address / City / Province / Postal code | 按实际情况填写（用户指示「编一个」即可通过） |
+| Phone                                   | `+86 17770562451`      |
+| Email                                   | `azurer0xy@icloud.com` |
+
+> 若 `enrollnow` 页面空白：换 Edge InPrivate / Chrome Incognito，或清缓存后重试；表单是异步渲染，等字段出现后再填。
+
+## Step 1~3 创建扩展并上传包
+
+1. Partner Center 左上角 **Home** → Workspaces 区点 **Edge** 卡 → **Overview** → **Create new extension**。
+2. 到 **Upload package (.zip file)** 页，拖入或浏览选 `steam-batch-seller-v1.0.7.zip`。
+3. 等待验证；有错误先修复再重传。左侧 **Extension overview** 核对信息、**Packages** 返回上传页。
+4. 点 **Continue** → 进入 **Availability**。
+5. manifest 字段自动带入且只读：`name` → Extension name；`description` → Description 起始文案 / Short description。要改需改 manifest 重新打包上传。
+
 ## Step 4 Availability
+
 - Visibility: `Public`
 - Markets: 默认全部市场
 
 ## Step 5 Properties
+
 - Category: `Shopping`（如无该分类则选 `Productivity`）
-- Website: https://github.com/azurer0xy/steam-inventory-manager
-- Support contact: https://github.com/azurer0xy/steam-inventory-manager/issues
+- Website: <https://github.com/azurer0xy/steam-inventory-manager>
+- Support contact: <https://github.com/azurer0xy/steam-inventory-manager/issues>
 - Mature content: 不勾选
 
 ## Step 6 Privacy
 
 **Single Purpose Description**
+
 > To let a Steam user list multiple items from their own Steam Community Market inventory for sale in one controlled batch, using current market prices, entirely inside the steamcommunity.com page with no external service.
 
 **Permission justification**（针对 `*://steamcommunity.com/*`）
+
 > This single host permission is required to inject the content script into steamcommunity.com and to call Steam's same-origin endpoints (/inventory, /market/orderbook, /market/priceoverview, /market/sellitem) using the page's existing session. No other origins, tabs, history, downloads or device capabilities are accessed.
 
 **Are you using remote code?**
+
 > No, I am not using remote code. (Manifest V3; all JS ships inside the package.)
 
 **Data usage**
+
 > 不勾选任何「collect user data」类型；勾选"I certify…"的合规声明（不收集/不传输/不外发任何个人数据，符合 limited-use）。
 
 **Privacy Policy URL**
-> https://github.com/azurer0xy/steam-inventory-manager/blob/main/docs/PRIVACY.md
 
-## Step 7 Store listings（en-US；Description 至少 250 字符）
+> <https://github.com/azurer0xy/steam-inventory-manager/blob/main/docs/PRIVACY.md>
+
+## Step 7 Store listings（en-US / zh-CN；Description 至少 250 字符）
+
+**中文可选的前提**：`manifest.json` 用 `__MSG_extensionName__` / `__MSG_extensionDescription__` + `default_locale: "en"`，包内带 `_locales/en/messages.json` 与 `_locales/zh_CN/messages.json`。v1.0.7 已改造完成 → Partner Center 的 Add a language 下拉会出现 `Chinese (Simplified) / zh-CN`；若只看到英文，说明上传的是旧包（v1.0.6 或无 `_locales` 的包），重新上传 v1.0.7 即可。
+
+- zh-CN 行的 Extension name 与 Short description 由 `_locales/zh_CN/messages.json` 自动带入（只读）；改文案需改 messages.json 并重新打包上传。
+- zh-CN 行 Description 用下方「中文版 Description」；Logo / 截图可在 en-US 行用 **Duplicate this logo / screenshots for all languages** 复制。
 
 **Description（英文，复制到 Description 框）**
+
 ```
 SIM - Steam Inventory Manager is a lightweight, open-source browser extension that helps you list many Steam Community Market items in a few clicks, right from your own inventory page.
 
@@ -58,6 +98,7 @@ Note: listing items on the Steam Community Market requires a Steam account with 
 ```
 
 **Description（中文，可选添加 zh-CN 语言时使用）**
+
 ```
 SIM（Steam Inventory Manager）是一个轻量、开源的浏览器扩展，帮助你在自己的 Steam 库存页里一次性批量上架多件社区市场物品。
 
@@ -76,13 +117,14 @@ SIM 仅在 steamcommunity.com 生效，不含远程代码、统计、遥测或�
 注意：上架需要已开通社区市场权限的 Steam 账号；SIM 不会绕过任何 Steam 限制、交易暂挂或冷却，所有出售都需你点击并确认。
 ```
 
-**Extension logo**：`docs/store-assets/store-logo-300.png`（300x300，1:1）
-**Screenshots（可选，1280x800）**：`docs/store-assets/screenshot-*.png`
+**Extension logo**：`docs/store-assets/store-logo-300.png`（300x300，1:1）  
+**Screenshots（可选，1280x800）**：`docs/store-assets/screenshot-*.png`  
 **Search terms**（≤7 条，每条 ≤30 字符）
+
 ```
 steam inventory
 steam market
-batch sell
+
 bulk listing
 market price
 cs2
@@ -90,6 +132,7 @@ trading
 ```
 
 ## Step 8 Notes for certification（复制到 Notes for certification）
+
 ```
 Thank you for reviewing SIM - Steam Inventory Manager (v1.0.7, Manifest V3, open source).
 
