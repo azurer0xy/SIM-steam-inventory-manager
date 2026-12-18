@@ -34,8 +34,8 @@ No item is listed automatically. Every batch or single-item sale requires an exp
 
 ## Disclosure and third parties
 
-No data is sold, shared, or disclosed to third parties. The extension is open source and its full source can be audited at https://github.com/azurer0xy/steam-inventory-manager.
+No data is sold, shared, or disclosed to third parties. The extension is open source and its full source can be audited at https://github.com/azurer0xy/SIM-steam-inventory-manager.
 
 ## Contact
 
-Questions or requests: open an issue at https://github.com/azurer0xy/steam-inventory-manager/issues.
+Questions or requests: open an issue at https://github.com/azurer0xy/SIM-steam-inventory-manager/issues.
