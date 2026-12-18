@@ -1,0 +1,10 @@
+{
+  "extensionName": {
+    "message": "SIM - Steam 库存管理器",
+    "description": "扩展在浏览器与商店列表中显示的名称。"
+  },
+  "extensionDescription": {
+    "message": "批量上架 Steam 社区市场物品：多选取购、跟随最低价定价、页面内运行，无需后端与 API Key。",
+    "description": "从 manifest 导入商店列表的简短描述。"
+  }
+}
