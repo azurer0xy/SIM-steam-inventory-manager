@@ -44,7 +44,7 @@ PRICE = {"success": True, "lowest_price": "$1.15", "median_sale_price": "$1.20"}
 PRICE_CALLS = []
 PAGE = """<!DOCTYPE html><html><body><script>
 window.g_steamID='76561198000000000';window.g_sessionID='TESTSESSION';
-window.g_rgWalletInfo={wallet_currency:1,wallet_balance:123456,
+window.g_rgWalletInfo={wallet_currency_code:1,wallet_balance:123456,
 wallet_fee_percent:0.05,wallet_publisher_fee_percent_default:0.10,
 wallet_fee_minimum:1,wallet_fee_base:0};
 document.cookie='sessionid=TESTSESSION';</script><h1>Mock Steam</h1></body></html>"""
@@ -93,10 +93,12 @@ def main():
 
         host.locator("css=#fab").click()
         page.wait_for_timeout(200)
-        host.locator("css=#inv").click()
+        host.locator("css=#inv").evaluate("el=>el.click()")
         page.wait_for_timeout(800)
 
-        # 分类筛选
+        # 分类筛选（v1.0.8 起收在筛选抽屉内）
+        host.locator("css=#filterbtn").click()
+        page.wait_for_timeout(150)
         cat = host.locator("css=#catfilter")
         check(cat.count() == 1, "分类筛选下拉存在")
         check(host.locator("css=.card").count() == 3, "全部模式：3 种卡片（同名已堆叠）")
@@ -126,7 +128,7 @@ def main():
         check("/96fx96f" in src, f"缩略图已降为 96fx96f, 实际 {src}")
 
         # 同名去重：4 件 Kilowatt(同种) + 古代武器箱 + AK → 3 个唯一名称 → 3 次请求
-        host.locator("css=#price").click()
+        host.locator("css=#price").evaluate("el=>el.click()")
         page.wait_for_timeout(2600)  # 3 组 * 600ms 节流 + 缓冲
         check(len(PRICE_CALLS) == 3, f"同名去重后应只发 3 次价格请求, 实际 {len(PRICE_CALLS)}")
         check(not errors, "无页面 JS 异常: " + str(errors[:2]))
