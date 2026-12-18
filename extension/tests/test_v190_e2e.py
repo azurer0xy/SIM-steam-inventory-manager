@@ -73,7 +73,7 @@ def main():
         results.append(msg)
 
     with tempfile.TemporaryDirectory(prefix="v190-ext-") as profile, sync_playwright() as p:
-        kwargs = dict(user_data_dir=profile, headless=False,
+        kwargs = dict(user_data_dir=profile, headless=True,
                       args=[f"--disable-extensions-except={EXT}", f"--load-extension={EXT}", "--no-sandbox"])
         edge = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
         if os.name == "nt" and Path(edge).exists():
