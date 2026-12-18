@@ -622,8 +622,8 @@
             <option value="notcase">排除武器箱</option>
           </select>
           <div class="chinline">
-            <label class="mini" for="hideunsellable"><input type="checkbox" id="hideunsellable" checked>隐藏不可售</label>
-            <label class="mini" for="hidepriceless"><input type="checkbox" id="hidepriceless" checked>隐藏无底价</label>
+            <label class="mini" for="hideunsellable"><input type="checkbox" id="hideunsellable" checked><span data-i18n-src="隐藏不可售">隐藏不可售</span></label>
+            <label class="mini" for="hidepriceless"><input type="checkbox" id="hidepriceless" checked><span data-i18n-src="隐藏无底价">隐藏无底价</span></label>
           </div>
           <div class="row hidden" id="customrow">
             <div><label for="appid">appid</label><input id="appid" type="number" value="730" min="1"></div>
@@ -730,7 +730,7 @@
   let autoResumeTimer = null;
   // v1.5：确认上架弹窗上下文（打开时快照，取消/确认后清空）
   let confirmCtx = null;
-  $('ver').textContent = 'v' + ((window.SteamSeller && window.SteamSeller.meta.version) || '1.6');
+  $('ver').textContent = 'v' + ((window.SteamSeller && window.SteamSeller.meta.version) || '1.7');
 
   // ---- v1.0.8 中英双语 ----
   // 规范：代码里一律写中文源串；L() 按当前语言翻译。静态节点在初始化时记录原文，
@@ -828,6 +828,20 @@
     ['售价无效', 'Invalid price'], ['无市场底价', 'No lowest price'],
     ['价格低于最低可上架额', 'Price below minimum'], ['低于设定的最低到手价', 'Below min received'],
     ['挂牌价低于钱包最低价', 'Below wallet minimum'], ['种', 'kinds'], ['选', 'sel'],
+    // v1.7：补全属性/提示与动态文案翻译，消除英文界面残留中文
+    ['库存分类', 'Inventory category'],
+    ['打开 SIM 批量出售面板', 'Open SIM bulk-sell panel'],
+    ['关闭', 'Close'], ['切换语言', 'Switch language'],
+    ['重新抓取当前游戏的库存', 'Reload current inventory'],
+    ['抓取可售物品的市场底价', 'Fetch market lows for sellable items'],
+    ['筛选 / 定价', 'Filters / pricing'],
+    ['按当前定价模式预览全部卡片价格', 'Preview all card prices with current pricing'],
+    ['应用筛选并收起', 'Apply and collapse'],
+    ['检查更新 / Check updates', 'Check updates'],
+    ['点击：打开所选游戏库存页 / 登录 Steam', 'Click: open selected inventory / sign in to Steam'],
+    ['勾选后可一键出售选中物品', 'Select to sell all selected items'],
+    ['Steam 卡牌', 'Steam Cards'],
+    ['仅影响显示', 'Display only'],
   ];
   let lang = (() => { try { return localStorage.getItem('sim_lang') === 'en' ? 'en' : 'zh'; } catch (e) { return 'zh'; } })();
   let logExpanded = false;  // 日志展开态（提前声明，供初始化 applyLang 使用）
@@ -855,17 +869,26 @@
       if (!skip && el.children.length === 0 && el.textContent.trim()) el.dataset.i18nSrc = el.textContent;
       if (el.hasAttribute('title')) el.dataset.i18nTitle = el.getAttribute('title');
       if (el.hasAttribute('placeholder')) el.dataset.i18nPh = el.getAttribute('placeholder');
+      if (el.hasAttribute('aria-label')) el.dataset.i18nAria = el.getAttribute('aria-label');
     });
   }
   function applyLang(skipDynamic) {
     shadow.querySelectorAll('[data-i18n-src]').forEach((el) => { el.textContent = L(el.dataset.i18nSrc); });
     shadow.querySelectorAll('[data-i18n-title]').forEach((el) => { el.title = L(el.dataset.i18nTitle); });
     shadow.querySelectorAll('[data-i18n-ph]').forEach((el) => { el.placeholder = L(el.dataset.i18nPh); });
+    shadow.querySelectorAll('[data-i18n-aria]').forEach((el) => { el.setAttribute('aria-label', L(el.dataset.i18nAria)); });
     $('lang').textContent = lang === 'zh' ? '中' : 'EN';
-    $('lang').title = lang === 'zh' ? '切换到 English / Switch to English' : '切换到中文 / Switch to Chinese';
+    $('lang').title = lang === 'zh' ? 'Switch to English' : 'Switch to Chinese';
+    $('lang').setAttribute('aria-label', T('切换语言', 'Switch language'));
     $('logtoggle').textContent = logExpanded ? L('收起日志 ▴') : L('展开日志 ▾');
     if (inventoryCatalog) renderGameOptions(inventoryCatalog, catalogFallback);
-    if (skipDynamic) return;  // 初始化：只翻静态文案，不触发 checkStatus/自动流程
+    if (skipDynamic) {
+      if (logEl && !logEl.dataset.initLang) {
+        logEl.textContent = L('就绪。');
+        logEl.dataset.initLang = '1';
+      }
+      return;  // 初始化：只翻静态文案，不触发 checkStatus/自动流程
+    }
     // 语言切换后重建动态文案（卡片按钮、出售计数、状态卡）
     renderGrid(); refreshCardButtons(); updateSelUI(); checkStatus();
   }
@@ -883,6 +906,30 @@
   }
   function hideProgress() { $('progress').classList.add('hidden'); $('progressfill').style.width = '0'; }
 
+  // v1.7：引擎错误消息是中文，英文界面下把常见错误/原因转换为英文
+  const ENGINE_ERR_PAIRS = [
+    ['未登录 Steam', 'Not signed in to Steam'],
+    ['库存接口限流（429），请稍后重试', 'Inventory API rate limited (429), please retry later'],
+    ['库存接口返回失败: ', 'Inventory API failed: '],
+    ['库存接口连续错误，已熔断（', 'Inventory API too many errors, circuit open ('],
+    [' 件，库存不完整），请稍后重试', ' items loaded, inventory incomplete), retry later'],
+    ['库存抓取已中止（', 'Inventory fetch aborted ('],
+    [' 件，库存不完整）', ' items loaded, inventory incomplete)'],
+    ['缺少 sessionid：请刷新 Steam 页面并确认已登录', 'Missing sessionid: refresh the Steam page and confirm you are signed in'],
+    ['致命错误(会话/限制): ', 'Fatal error (session/limit): '],
+    ['已中止，未继续重试: ', 'Aborted, not retried: '],
+    ['已中止，未提交', 'Aborted, not submitted'],
+    ['连续错误过多，已熔断；刷新页面或稍后重试', 'Too many errors; circuit open. Refresh or retry later.'],
+    ['触发限流（429）', 'Rate limited (429)'],
+    ['响应不是 JSON', 'Response is not JSON'],
+  ];
+  function humanErr(e) {
+    const raw = String(e && e.message != null ? e.message : (e == null ? '' : e));
+    if (lang === 'zh') return raw;
+    let out = raw;
+    ENGINE_ERR_PAIRS.forEach(([zh, en]) => { out = out.split(zh).join(en); });
+    return L(out);
+  }
   function log(msg) {
     logEl.textContent += '\n' + L(msg);
     logEl.scrollTop = logEl.scrollHeight;
@@ -993,7 +1040,8 @@
     const grid = $('grid');
     const shown = shownItems();
     const hiddenTotal = items.length - shown.length;
-    $('hidetip').textContent = hiddenTotal ? L(`已自动隐藏 ${hiddenTotal} 件`) : '';
+    $('hidetip').textContent = hiddenTotal
+      ? T(`已自动隐藏 ${hiddenTotal} 件`, `Auto-hidden ${hiddenTotal} item(s)`) : '';
     // 即使无物品也要清空旧卡片 DOM，避免售出后残留
     if (!shown.length) {
       grid.innerHTML = '';
@@ -1043,13 +1091,13 @@
       const qtyRow = (!noPrice && stackCount > 1)
         ? `<div class="qtyrow"><input type="number" class="qty" data-i="${idx}" ` +
           `min="1" max="${stackCount}" value="${qty}"${busy || selling ? ' disabled' : ''}>` +
-          `<span class="qtymax">/ ${stackCount} 件</span></div>`
+          `<span class="qtymax">${esc(T(`/ ${stackCount} 件`, `/ ${stackCount} total`))}</span></div>`
         : '';
       const isSel = selected.has(s.key);
       const lock = busy || selling ? ' disabled' : '';
       return `<div class="card${noPrice ? ' no-price' : ''}${isSel ? ' sel' : ''}">
         <div class="wearbar"></div>
-        <label class="chkwrap" title="勾选后可一键出售选中物品">
+        <label class="chkwrap" title="${esc(T('勾选后可一键出售选中物品', 'Select to sell all selected items'))}">
           <input type="checkbox" class="chk" data-i="${idx}"${isSel ? ' checked' : ''}${lock}>
         </label>
         ${stackTag}
@@ -1132,6 +1180,9 @@
     lang = lang === 'zh' ? 'en' : 'zh';
     try { localStorage.setItem('sim_lang', lang); } catch (e) { /* 忽略 */ }
     applyLang();
+    const ub = $('updatebar');
+    if (ub) { ub.classList.add('hidden'); ub.textContent = ''; }
+    clearLog();
     log(lang === 'zh' ? '已切换为中文' : 'Switched to English');
   });
   $('filterbtn').addEventListener('click', () => {
@@ -1231,7 +1282,7 @@
         log(T('检测到 Steam 会话已就绪，自动打开库存页…', 'Steam session detected, opening the inventory page…'));
         if (!openUrlDetect(invUrlFor(appid, ctx))) {
           log(T('浏览器拦截了自动开标签：点顶部状态卡即可打开库存页', 'Browser blocked the auto tab: click the status card to open the inventory page'));
-          $('loginbtn').textContent = '✓ 已登录：打开库存页';
+          $('loginbtn').textContent = T('✓ 已登录：打开库存页', '✓ Signed in: Open inventory');
         }
       }
     }, 2500);
@@ -1253,19 +1304,19 @@
     }
     stopLoginWatch();
     log(T('本页登录态读取不全，正在探测浏览器登录态…', 'Page globals incomplete, probing browser sign-in…'));
-    $('loginbtn').textContent = '探测登录态…';
+    $('loginbtn').textContent = T('探测登录态…', 'Detecting session…');
     if (await probeLogin()) {
       // 浏览器早已登录（此前多被误判成未登录）：一次点击直达库存，不再绕登录页
       browserLoggedIn = true;
       log(T('浏览器已有 Steam 登录态，直接打开库存页（无需再登录）', 'Steam session already active in this browser, opening inventory directly (no need to sign in again)'));
-      $('loginbtn').textContent = '打开所选游戏的库存页';
+      $('loginbtn').textContent = T('打开所选游戏的库存页', 'Open inventory page');
       openUrl(invUrl);
       return;
     }
     const loginUrl = 'https://steamcommunity.com/login/home/?goto=' + encodeURIComponent(invUrl);
     log(T('新标签打开 Steam 登录页（登录后自动回库存并自动开库存页，无需再点第二次）…', 'Opening the Steam sign-in page in a new tab (it returns to the inventory and auto-loads it after sign-in)…'));
     openUrl(loginUrl);
-    $('loginbtn').textContent = '等待登录中…';
+    $('loginbtn').textContent = T('等待登录中…', 'Waiting for sign-in…');
     startLoginWatch(appid, ctx);
   });
   // 状态卡点击 = 原登录按钮动作（v1.0.8：按钮隐藏，界面更简洁）
@@ -1379,30 +1430,35 @@
           `https://api.github.com/repos/azurer0xy/SIM-steam-inventory-manager/tags?per_page=1&t=${ts}`, 8000);
         if (!r.ok) throw new Error('HTTP ' + r.status);
         const tags = await r.json();
-        if (!Array.isArray(tags) || !tags.length) throw new Error('无版本标签');
+        if (!Array.isArray(tags) || !tags.length) throw new Error(T('无版本标签', 'No version tags'));
         data = tags[0];
       }
       const tag = String(data.tag_name || data.name || '');
       const latest = parseVer(tag);
-      if (!latest) throw new Error('无法解析版本号：' + tag);
+      if (!latest) throw new Error(T('无法解析版本号：', 'Cannot parse version: ') + tag);
       const link = String(data.html_url ||
         'https://github.com/azurer0xy/SIM-steam-inventory-manager/releases');
       const cmp = cmpVer(latest, cur);
       if (cmp > 0) {
         bar.className = 'updatebar new';
-        bar.innerHTML = `发现新版本 <b>${esc(tag)}</b>（当前 v${esc(cur.join('.'))}） · ` +
-          `<a href="${esc(link)}" target="_blank" rel="noopener noreferrer">查看更新 →</a>`;
+        bar.innerHTML = T(
+          `发现新版本 <b>${esc(tag)}</b>（当前 v${esc(cur.join('.'))}） · ` +
+            `<a href="${esc(link)}" target="_blank" rel="noopener noreferrer">查看更新 →</a>`,
+          `New version <b>${esc(tag)}</b> (current v${esc(cur.join('.'))}) · ` +
+            `<a href="${esc(link)}" target="_blank" rel="noopener noreferrer">View update →</a>`);
         log(T(`检查更新：发现新版本 ${tag}`, `Update check: new version ${tag}`));
       } else {
         bar.className = 'updatebar';
-        bar.innerHTML = `已是最新版本 <b>v${esc(cur.join('.'))}</b>`;
+        bar.innerHTML = T(`已是最新版本 <b>v${esc(cur.join('.'))}</b>`,
+          `Up to date: <b>v${esc(cur.join('.'))}</b>`);
         log(T('检查更新：已是最新版本', 'Update check: already up to date'));
       }
     } catch (e) {
       bar.className = 'updatebar bad';
-      bar.innerHTML = `检查失败：${esc(String(e && e.message || e))} · ` +
+      bar.innerHTML = T(`检查失败：${esc(String(e && e.message || e))} · `,
+        `Check failed: ${esc(String(e && e.message || e))} · `) +
         `<a href="https://github.com/azurer0xy/SIM-steam-inventory-manager/releases" ` +
-        `target="_blank" rel="noopener noreferrer">手动查看</a>`;
+        `target="_blank" rel="noopener noreferrer">${esc(T('手动查看', 'View manually'))}</a>`;
       log(T('检查更新失败：', 'Update check failed: ') + e);
     } finally {
       $('upd').disabled = false;
@@ -1412,7 +1468,7 @@
   $('upd').addEventListener('click', async () => {
     $('updatebar').classList.remove('hidden');
     $('updatebar').className = 'updatebar';
-    $('updatebar').textContent = '正在检查更新…';
+    $('updatebar').textContent = T('正在检查更新…', 'Checking for updates…');
     $('upd').disabled = true;
     await checkUpdate();
   });
@@ -1449,7 +1505,7 @@
               `<div class="sub"><span class="dot" title="${esc(L('会话正常'))}"></span>` +
                 `<span>${esc(L('已登录'))}</span>` +
                 `<span class="wallet">${balText}</span></div></div>` +
-            `<span class="fee" title="${esc(L('费率与账户详情'))}：${feeTip}">%</span>` +
+            `<span class="fee" title="${esc(L('费率与账户详情'))}${T('：', ': ')}${feeTip}">%</span>` +
           `</div>`;
         st.title = `${esc(L('已登录'))} · ${esc(d.currency || m.currency_name)}${bal != null ? ' · ' + esc(L('余额 ')) + esc(bal) : ''}`;
         // 头像加载失败 -> 显示首字母占位（用 JS 绑定，避免 inline 事件在 CSP 下失效）
@@ -1479,7 +1535,7 @@
           // 用户点状态卡打开库存页（新页面有全局变量）后自动流程会正常触发。
         });
       }
-    } catch (e) { statusOk = false; st.className = 'status bad'; st.textContent = T('状态读取失败：', 'Status read failed: ') + e; }
+    } catch (e) { statusOk = false; st.className = 'status bad'; st.textContent = T('状态读取失败：', 'Status read failed: ') + humanErr(e); }
     $('loginbtn').textContent = L(statusOk ? '打开所选游戏的库存页'
       : (browserLoggedIn ? '打开所选游戏的库存页' : '去 Steam 登录'));
     if (statusOk) { try { await ensureCatalog(); } catch (e) { /* 回退预设 */ } }
@@ -1619,7 +1675,7 @@
         log(T(`提示：物品带有令牌重置后的历史冷却标记（${hiddenInfo.coolDownDays} 天），已按 SEE 规则视为可上架，不阻挡出售`,
           `Note: items carry a legacy trade-hold marker from a token reset (${hiddenInfo.coolDownDays} days); following SEE rules they are treated as listable and not blocked.`));
       }
-    } catch (e) { ok = false; log(T('库存失败：', 'Inventory failed: ') + e); }
+    } catch (e) { ok = false; log(T('库存失败：', 'Inventory failed: ') + humanErr(e)); }
     hideProgress();
     busy = false; renderGrid(); refreshSell();
     // v1.3：忙碌期间若有 hashchange，收尾时补触发自动流程（同 URL 由 autoGuardKey 拦截）。
@@ -1752,7 +1808,7 @@
       if (auto && !run.aborted && failed > 0 && !abortAutoResume) {
         scheduleAutoResume();
       }
-    } catch (e) { log(T('底价失败：', 'Price fetch failed: ') + e); }
+    } catch (e) { log(T('底价失败：', 'Price fetch failed: ') + humanErr(e)); }
     hideProgress();
     $('price').textContent = L('抓底价');
     busy = false; renderGrid(); refreshSell();
@@ -2015,14 +2071,14 @@
     try {
       const o = Object.assign({}, sellOpts);
       o.onProgress = (d, t, rec) => log(`${d}/${t} ${rec.name || ''} ` +
-        (rec.ok ? T('成功', 'ok') : T('失败：', 'failed: ') + (rec.error || '')));
+        (rec.ok ? T('成功', 'ok') : T('失败：', 'failed: ') + humanErr(rec.error || '')));
       const rep = await window.SteamSeller.sell(chosen, o);
       log(T(`完成：成功 ${rep.success} / 失败 ${rep.failed} / 跳过 ${rep.skipped}` + (rep.aborted ? '（已中止）' : ''),
         `Done: ${rep.success} succeeded / ${rep.failed} failed / ${rep.skipped} skipped` + (rep.aborted ? ' (aborted)' : '')));
       // 出售成功的物品从列表移除，避免重复上架
       const okIds = new Set(rep.results.filter((r) => r.ok).map((r) => String(r.assetid)));
       if (okIds.size) { items = items.filter((it) => !okIds.has(String(it.assetid))); removed = true; }
-    } catch (e) { log(T('出售异常：', 'Sell error: ') + e); }
+    } catch (e) { log(T('出售异常：', 'Sell error: ') + humanErr(e)); }
     selling = false; refreshSell();
     if (removed) renderGrid(); else refreshCardButtons();
     // v1.4：出售期间若有 hashchange（切换了库存游戏），收尾后补触发自动流程。
@@ -2138,7 +2194,7 @@
     // v1.1.5：用户主动停止即放弃后续自动补抓，避免"点了停止又悄悄继续抓"。
     abortAutoResume = true;
     if (autoResumeTimer) { clearTimeout(autoResumeTimer); autoResumeTimer = null; }
-    if (window.SteamSeller) { window.SteamSeller.stop(); log('已发送停止请求…'); }
+    if (window.SteamSeller) { window.SteamSeller.stop(); log(T('已发送停止请求…', 'Stop requested…')); }
   });
 
   ensureCatalog().catch(() => {});
