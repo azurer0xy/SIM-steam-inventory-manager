@@ -22,7 +22,7 @@ def page_html(logged_in):
     sid = "76561198000000000" if logged_in else "0"
     return f"""<!DOCTYPE html><html><body><script>
 window.g_steamID='{sid}';window.g_sessionID='TESTSESSION';
-window.g_rgWalletInfo={{wallet_currency:1,wallet_fee_percent:0.05,
+window.g_rgWalletInfo={{wallet_currency_code:1,wallet_fee_percent:0.05,
 wallet_publisher_fee_percent_default:0.10,wallet_fee_minimum:1,wallet_fee_base:0}};
 document.cookie='sessionid=TESTSESSION';</script><h1>Mock Steam</h1></body></html>"""
 
@@ -73,15 +73,17 @@ def run_case(p, logged_in, appid="730", ctx="2"):
         btn = host.locator("css=#loginbtn")
 
         label = "打开所选游戏的库存页" if logged_in else "去 Steam 登录"
-        check(btn.count() == 1 and label in btn.inner_text(), f"按钮文案随登录态变化：{label}")
+        check(btn.count() == 1 and label in btn.text_content(), f"按钮文案随登录态变化：{label}")
 
         if appid != "730" or ctx != "2":
+            host.locator("css=#filterbtn").click()  # v1.0.8 自定义字段在筛选抽屉内
+            page.wait_for_timeout(150)
             host.locator("css=#game").select_option("custom")
             host.locator("css=#appid").fill(appid)
             host.locator("css=#ctx").fill(ctx)
 
         original_url = page.url
-        btn.click()
+        btn.evaluate("el=>el.click()")
         page.wait_for_timeout(400)
         opens = page.evaluate("window.__sbsOpenArgs")
         check(len(opens) == 1, f"应恰好打开一个新标签, 实际 {len(opens)}")
