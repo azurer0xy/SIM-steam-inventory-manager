@@ -329,7 +329,7 @@
 
   const api = {
     meta: {
-      version: '1.1.0',
+      version: '1.1.1',
       currency_code: currencyCode,
       currency_name: currencyName,
       price_unit: priceUnit,
@@ -375,10 +375,32 @@
       const assets = [], descriptions = [];
       const seenPages = new Set();
       let start = null;
+      // Steam 库存接口有反重放保护：同一 URL 短时间内被请求两次会返回
+      // HTTP 500 {"success":false,"error":"The request is a duplicate and the action
+      // has already occurred in the past, ignored this time (29)"}。
+      // 库存页自身加载 + 面板自动抓取几乎同时发同一个 URL，极易撞车 —— 这是
+      // 「打开库存页后网格为空」的真实根因。两处修复：
+      //   1) 每次请求带随机 cache-buster，使插件 URL 与页面自身 URL 不同；
+      //   2) 万一仍撞 duplicate，换 buster 退避重试（不累加风控熔断计数）。
+      // 分页参数 start_assetid 保留在 & 之后，Steam 忽略未知 query，兼容既有 mock。
+      const invFetch = async () => {
+        const urlFor = () => {
+          const buster = `x=1&_=${Date.now()}${randInt(0, 999999)}`;
+          return `/inventory/${sid}/${appid}/${contextid}?${buster}` +
+            (start ? `&start_assetid=${encodeURIComponent(start)}` : '');
+        };
+        for (let attempt = 0; attempt < 4; attempt++) {
+          const data = await jsonFetch(urlFor());
+          const dup = data && data.success === false &&
+            /duplicate|ignored this time/i.test(String(data.error || data.message || ''));
+          if (!dup) return data;
+          if (abortRequested) return data;
+          await sleepInterruptible(400 + attempt * 600 + randInt(0, 300));
+        }
+        return jsonFetch(urlFor());
+      };
       for (let page = 0; page < 50 && !abortRequested && !circuitOpen; page++) {
-        const url = `/inventory/${sid}/${appid}/${contextid}` +
-          (start ? `?start_assetid=${encodeURIComponent(start)}` : '');
-        const data = await jsonFetch(url);
+        const data = await invFetch();
         if (!data || !data.success) throw new Error('库存接口返回失败: ' + JSON.stringify(data));
         (data.descriptions || []).forEach((d) => descriptions.push(d));
         (data.assets || []).forEach((a) => assets.push(a));
