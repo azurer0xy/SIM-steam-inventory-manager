@@ -43,8 +43,8 @@
 ## Step 5 Properties
 
 - Category: `Shopping`（如无该分类则选 `Productivity`）
-- Website: <https://github.com/azurer0xy/steam-inventory-manager>
-- Support contact: <https://github.com/azurer0xy/steam-inventory-manager/issues>
+- Website: <https://github.com/azurer0xy/SIM-steam-inventory-manager>
+- Support contact: <https://github.com/azurer0xy/SIM-steam-inventory-manager/issues>
 - Mature content: 不勾选
 
 ## Step 6 Privacy
@@ -67,7 +67,7 @@
 
 **Privacy Policy URL**
 
-> <https://github.com/azurer0xy/steam-inventory-manager/blob/main/docs/PRIVACY.md>
+> <https://github.com/azurer0xy/SIM-steam-inventory-manager/blob/main/docs/PRIVACY.md>
 
 ## Step 7 Store listings（en-US / zh-CN；Description 至少 250 字符）
 
@@ -92,7 +92,7 @@ What it does:
 
 SIM only activates on steamcommunity.com. It contains no remote code, no analytics, no telemetry and no advertising. Price data is cached locally in sessionStorage for at most five minutes and is discarded when the tab closes. See the privacy policy for full details.
 
-Source code and issue tracker: https://github.com/azurer0xy/steam-inventory-manager
+Source code and issue tracker: https://github.com/azurer0xy/SIM-steam-inventory-manager
 
 Note: listing items on the Steam Community Market requires a Steam account with Community Market access enabled. SIM does not bypass any Steam restriction, trade hold or cooldown, and never lists an item without your click and confirmation.
 ```
@@ -113,7 +113,7 @@ SIM 不需要后端或桥接程序：面板直接注入 steamcommunity.com 页�
 
 SIM 仅在 steamcommunity.com 生效，不含远程代码、统计、遥测或广告。价格缓存只存在 sessionStorage 中，最长 5 分钟，关闭标签页即清除。
 
-源码与问题反馈：https://github.com/azurer0xy/steam-inventory-manager
+源码与问题反馈：https://github.com/azurer0xy/SIM-steam-inventory-manager
 注意：上架需要已开通社区市场权限的 Steam 账号；SIM 不会绕过任何 Steam 限制、交易暂挂或冷却，所有出售都需你点击并确认。
 ```
 
@@ -149,6 +149,6 @@ Scope and safety notes:
 - There is no remotely hosted code: all JS is inside the package (Manifest V3). No analytics, telemetry, advertising or background network activity.
 - Only price data is cached locally in sessionStorage with a 5-minute TTL; it is cleared when the tab closes.
 - Nothing is listed automatically: every sale needs an explicit click plus confirmation. Listing requests are serial with a safety delay. The extension does not bypass Steam market restrictions, trade holds or cooldowns.
-- Source, changelog, privacy policy and issue tracker: https://github.com/azurer0xy/steam-inventory-manager ; https://github.com/azurer0xy/steam-inventory-manager/blob/main/docs/PRIVACY.md
+- Source, changelog, privacy policy and issue tracker: https://github.com/azurer0xy/SIM-steam-inventory-manager ; https://github.com/azurer0xy/SIM-steam-inventory-manager/blob/main/docs/PRIVACY.md
 - Verified with 49 engine stress tests, 11 simulation scenarios, 9 real-browser e2e suites, and 3 rounds of real listings on a live Steam account.
 ```
