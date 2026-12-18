@@ -2,7 +2,7 @@
 
 > A browser extension that sells Steam inventory items in bulk. The engine runs **inside** `steamcommunity.com` pages, so same-origin requests carry your existing login — **no backend, no proxy, no API key, no desktop app**. Just your own browser on your home network.
 
-![version](https://img.shields.io/badge/version-1.5-blue)
+![version](https://img.shields.io/badge/version-1.6-blue)
 ![platform](https://img.shields.io/badge/platform-Chrome%20%7C%20Edge%20%7C%20Firefox-7289da)
 ![manifest](https://img.shields.io/badge/manifest-V3-orange)
 
@@ -15,6 +15,7 @@
 | Capability | Details |
 |---|---|
 | **Auto inventory load** | Open the selected game's inventory page and the first step — inventory fetching — runs automatically. Unsellable / untradable items are hidden and counted by reason. |
+| **Real inventory categories** | Reads Steam's `g_rgAppContextData` (or fetches the inventory HTML same-origin) and lists only categories you actually own (`asset_count > 0`); switching a category re-fetches its inventory and prices immediately. |
 | **Auto prices after filtering** | Confirm the filter drawer and market prices are fetched automatically. A progress bar keeps you informed the whole time. |
 | **Market price engine** | `/market/orderbook` two-layer parsing as primary, `priceoverview` as fallback; identical names fetched once; request failures are never misread as "no market price". |
 | **Prices never lost, never stale** | Fetched prices are written to `sessionStorage` immediately and survive refresh; 5-minute TTL, expired prices are re-fetched at latest value. |

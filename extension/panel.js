@@ -21,6 +21,154 @@
     '440_2': ['440', '2', 'TF2'],
     '753_6': ['753', '6', 'Steam 卡牌'],
   };
+  // v1.6：库存分类自动发现。优先读 Steam 库存页全局 g_rgAppContextData，
+  // 找不到时同源抓一次库存页 HTML 解析，只展示用户真实拥有（asset_count>0）的分类；
+  // 全部失败才回退到旧预设清单，保证老测试/异常页面仍可使用。
+  const GAME_LABELS = {
+    '730_2': ['CS2', 'CS2'],
+    '570_2': ['Dota 2', 'Dota 2'],
+    '440_2': ['TF2', 'TF2'],
+    '753_6': ['Steam 卡牌', 'Steam Cards'],
+  };
+  let inventoryCatalog = null;
+  let catalogPromise = null;
+  let catalogFallback = false;
+
+  function gameLabelByKey(key) {
+    const known = GAME_LABELS[key];
+    if (known) return lang === 'zh' ? known[0] : known[1];
+    if (inventoryCatalog) {
+      const e = inventoryCatalog.find((x) => x.key === key);
+      if (e && e.label) return e.label;
+    }
+    if (GAMES[key]) return GAMES[key][2];
+    return key;
+  }
+
+  function parseInventoryCatalog(data) {
+    const out = [];
+    if (!data || typeof data !== 'object') return out;
+    try {
+      Object.keys(data).forEach((appKey) => {
+        const app = data[appKey];
+        if (!app || typeof app !== 'object') return;
+        const appid = String(app.appid || appKey);
+        if (!/^\d+$/.test(appid)) return;
+        const appName = String(app.name || '').trim() || appid;
+        const ctxs = app.rgContexts || {};
+        Object.keys(ctxs).forEach((ctxKey) => {
+          const c = ctxs[ctxKey] || {};
+          const ctx = String(c.id || ctxKey);
+          if (!/^\d+$/.test(ctx)) return;
+          let count = null;
+          if (typeof c.asset_count === 'number') count = c.asset_count;
+          else if (c.asset_count != null && isFinite(Number(c.asset_count))) count = Number(c.asset_count);
+          if (count != null && count <= 0) return;
+          const key = appid + '_' + ctx;
+          const ctxName = String(c.name || '').trim();
+          let label = appName;
+          if (ctxName && ctxName.toLowerCase() !== 'inventory' && ctxName.toLowerCase() !== appName.toLowerCase()) {
+            label = appName + ' · ' + ctxName;
+          }
+          out.push({ appid: appid, ctx: ctx, key: key, name: appName, label: label, count: count });
+        });
+      });
+    } catch (e) { /* 忽略损坏数据 */ }
+    out.sort((a, b) => {
+      const diff = (b.count == null ? -1 : b.count) - (a.count == null ? -1 : a.count);
+      return diff || String(a.label).localeCompare(String(b.label));
+    });
+    return out;
+  }
+
+  function parseCatalogFromHtml(html) {
+    if (!html) return null;
+    const m = /g_rgAppContextData\s*=\s*(\{[\s\S]*?\})\s*;/.exec(html);
+    if (!m) return null;
+    try { return JSON.parse(m[1]); } catch (e) { return null; }
+  }
+
+  function syncCustomRow() {
+    const row = $('customrow');
+    const sel = $('game');
+    if (row && sel) row.classList.toggle('hidden', sel.value !== 'custom');
+  }
+
+  function renderGameOptions(list, allowCustom) {
+    const sel = $('game');
+    if (!sel) return;
+    const prev = sel.value;
+    let desired = prev;
+    if (!list.some((e) => e.key === desired)) {
+      let hp = '';
+      if (/\/inventory\/?$/.test(location.pathname || '')) {
+        const m = /^#(\d+)_(\d+)/.exec(location.hash || '');
+        if (m) hp = m[1] + '_' + m[2];
+      }
+      if (hp && list.some((e) => e.key === hp)) desired = hp;
+      else desired = list.length ? list[0].key : '';
+      if (prev === 'custom' && allowCustom) desired = 'custom';
+    }
+    sel.innerHTML = '';
+    list.forEach((e) => {
+      const o = document.createElement('option');
+      o.value = e.key;
+      const label = gameLabelByKey(e.key);
+      o.textContent = (typeof e.count === 'number' && e.count > 0) ? `${label} (${e.count})` : label;
+      sel.appendChild(o);
+    });
+    if (allowCustom) {
+      const o = document.createElement('option');
+      o.value = 'custom';
+      o.textContent = L('自定义 appid / contextid');
+      sel.appendChild(o);
+    }
+    if (desired) sel.value = desired;
+    sel.disabled = busy || selling || !sel.value;
+    syncCustomRow();
+  }
+
+  async function ensureCatalog(force) {
+    if (inventoryCatalog && !force) return inventoryCatalog;
+    if (catalogPromise && !force) return catalogPromise;
+    const p = (async () => {
+      let data = null;
+      try {
+        if (window.g_rgAppContextData && typeof window.g_rgAppContextData === 'object') {
+          data = window.g_rgAppContextData;
+        }
+      } catch (e) { /* 忽略 */ }
+      if (!data) {
+        const urls = [];
+        const sid = window.g_steamID;
+        if (sid) urls.push('/profiles/' + sid + '/inventory/');
+        urls.push('/my/inventory/');
+        for (const u of urls) {
+          try {
+            const r = await fetch(u, { credentials: 'same-origin', cache: 'no-store' });
+            if (!r || !r.ok) continue;
+            data = parseCatalogFromHtml(await r.text());
+            if (data) break;
+          } catch (e) { /* 尝试下一个地址 */ }
+        }
+      }
+      let list = parseInventoryCatalog(data);
+      let fallback = false;
+      if (!list.length) {
+        fallback = true;
+        list = Object.keys(GAMES).map((k) => ({
+          appid: GAMES[k][0], ctx: GAMES[k][1], key: k,
+          name: GAMES[k][2], label: GAMES[k][2], count: null,
+        }));
+      }
+      inventoryCatalog = list;
+      catalogFallback = fallback;
+      renderGameOptions(list, fallback);
+      return list;
+    })();
+    catalogPromise = p;
+    try { return await p; } finally { if (catalogPromise === p) catalogPromise = null; }
+  }
 
   function esc(v) {
     return String(v == null ? '' : v).replace(/[&<>"']/g,
@@ -323,6 +471,7 @@
         border:1px solid #417a9b; border-radius:3px; }
       .hd .lang:hover { background:rgba(102,192,244,.24); color:#fff; }
       .quick { display:flex; align-items:center; gap:7px; margin:8px 0 2px; }
+      .quick #game { flex:1; min-width:0; }
       .quick button { flex:0 0 auto; padding:7px 11px; font-size:12.5px; }
       .quick .filterbtn { display:flex; align-items:center; gap:5px; }
       .quick .filterbtn .ico { font-size:14px; line-height:1; }
@@ -449,12 +598,8 @@
         <div class="updatebar hidden" id="updatebar"></div>
 
         <div class="quick">
-          <select id="game" title="游戏 / 库存来源">
-            <option value="730_2">CS2</option>
-            <option value="570_2">Dota 2</option>
-            <option value="440_2">TF2</option>
-            <option value="753_6">Steam 卡牌</option>
-            <option value="custom">自定义 appid / contextid</option>
+          <select id="game" title="库存分类">
+            <option value="">检测库存分类…</option>
           </select>
           <!-- v1.0.8：抓库存/抓底价已并入自动流程（开库存页自动抓库存、应用筛选自动抓底价）。
                保留隐藏按钮仅供引擎内部与自动化测试调用，主界面不再展示。 -->
@@ -470,7 +615,7 @@
 
         <div class="drawer hidden" id="drawer">
           <div class="dttl"><span>筛选与定价</span><button class="logtoggle" id="drawerclose">收起 ×</button></div>
-          <label for="catfilter">分类筛选（仅影响展示）</label>
+          <label for="catfilter">分类</label>
           <select id="catfilter">
             <option value="all">全部物品</option>
             <option value="case">仅武器箱</option>
@@ -502,7 +647,7 @@
             <button class="act" id="preview" title="按当前定价模式预览全部卡片价格">预览定价</button>
             <button class="act" id="filterapply" title="应用筛选并收起">应用筛选</button>
           </div>
-          <div class="tip">筛选只影响展示，不影响出售集合。确认后自动收起。</div>
+          <div class="tip">仅影响显示，自动收起。</div>
         </div>
         <div class="pricebar" id="pricebar">
           <span class="pbl" data-i18n-src="压价">压价</span>
@@ -585,7 +730,7 @@
   let autoResumeTimer = null;
   // v1.5：确认上架弹窗上下文（打开时快照，取消/确认后清空）
   let confirmCtx = null;
-  $('ver').textContent = 'v' + ((window.SteamSeller && window.SteamSeller.meta.version) || '1.5');
+  $('ver').textContent = 'v' + ((window.SteamSeller && window.SteamSeller.meta.version) || '1.6');
 
   // ---- v1.0.8 中英双语 ----
   // 规范：代码里一律写中文源串；L() 按当前语言翻译。静态节点在初始化时记录原文，
@@ -597,6 +742,9 @@
     ['✓ 已登录：打开库存页', '✓ Signed in: Open inventory'], ['等待登录中…', 'Waiting for sign-in…'],
     ['抓库存', 'Load inventory'], ['抓底价', 'Fetch prices'],     ['筛选 ▾', 'Filters ▾'], ['筛选', 'Filters'],
     ['筛选与定价', 'Filters & pricing'], ['收起 ×', 'Collapse ×'], ['应用筛选', 'Apply'],
+    ['分类', 'Category'], ['检测库存分类…', 'Detecting inventories…'],
+    ['自定义 appid / contextid', 'Custom appid / contextid'],
+    ['仅影响显示，自动收起。', 'Display only; closes on apply.'],
     ['分类筛选（仅影响展示）', 'Category (display only)'], ['全部物品', 'All items'],
     ['仅武器箱', 'Cases only'], ['排除武器箱', 'Exclude cases'],
     ['隐藏不可售', 'Hide unsellable'], ['隐藏无底价', 'Hide no-price'],
@@ -716,6 +864,7 @@
     $('lang').textContent = lang === 'zh' ? '中' : 'EN';
     $('lang').title = lang === 'zh' ? '切换到 English / Switch to English' : '切换到中文 / Switch to Chinese';
     $('logtoggle').textContent = logExpanded ? L('收起日志 ▴') : L('展开日志 ▾');
+    if (inventoryCatalog) renderGameOptions(inventoryCatalog, catalogFallback);
     if (skipDynamic) return;  // 初始化：只翻静态文案，不触发 checkStatus/自动流程
     // 语言切换后重建动态文案（卡片按钮、出售计数、状态卡）
     renderGrid(); refreshCardButtons(); updateSelUI(); checkStatus();
@@ -946,6 +1095,10 @@
     $('stop').disabled = !(busy || selling);
     $('inv').disabled = busy || selling;
     $('price').disabled = busy || selling;
+    const gs = $('game');
+    if (gs) gs.disabled = busy || selling || !gs.value;
+    if ($('appid')) $('appid').disabled = busy || selling;
+    if ($('ctx')) $('ctx').disabled = busy || selling;
     refreshCardButtons();
     // 多选勾选框与一键出售按钮同步锁定态
     $('grid').querySelectorAll('.chk').forEach((c) => { c.disabled = busy || selling; });
@@ -1006,7 +1159,7 @@
       fetchPrices(true);
     }
   });
-  $('game').addEventListener('change', () => $('customrow').classList.toggle('hidden', $('game').value !== 'custom'));
+  $('game').addEventListener('change', onGameChange);
   $('catfilter').addEventListener('change', () => {
     renderGrid();
     const v = $('catfilter').value;
@@ -1329,14 +1482,38 @@
     } catch (e) { statusOk = false; st.className = 'status bad'; st.textContent = T('状态读取失败：', 'Status read failed: ') + e; }
     $('loginbtn').textContent = L(statusOk ? '打开所选游戏的库存页'
       : (browserLoggedIn ? '打开所选游戏的库存页' : '去 Steam 登录'));
+    if (statusOk) { try { await ensureCatalog(); } catch (e) { /* 回退预设 */ } }
     refreshSell();
     if (statusOk) tryAutoFetch();
   }
 
   function gamePair() {
     const v = $('game').value;
-    return v === 'custom' ? [String(Number($('appid').value) || 730), String(Number($('ctx').value) || 2)]
-                          : GAMES[v] || GAMES['730_2'];
+    if (v === 'custom') {
+      return [String(Number($('appid').value) || 730), String(Number($('ctx').value) || 2)];
+    }
+    const m = /^(\d+)_(\d+)$/.exec(v);
+    if (m) return [m[1], m[2]];
+    if (inventoryCatalog && inventoryCatalog.length) {
+      return [inventoryCatalog[0].appid, inventoryCatalog[0].ctx];
+    }
+    const first = Object.keys(GAMES)[0];
+    return [GAMES[first][0], GAMES[first][1]];
+  }
+
+  // v1.6：主界面切换库存分类时立即重抓库存并自动抓底价（不再只切显隐）。
+  async function onGameChange() {
+    syncCustomRow();
+    const v = $('game').value;
+    if (v === 'custom' || !/^\d+_\d+$/.test(v)) return;
+    if (!statusOk || busy || selling || !apiReady()) return;
+    if (/\/inventory\/?$/.test(location.pathname || '')) {
+      try { history.replaceState(null, '', location.pathname + location.search + '#' + v); } catch (e) { /* 忽略 */ }
+    }
+    autoGuardKey = location.href;
+    log(T(`切换库存：${gameLabelByKey(v)}…`, `Switching inventory: ${gameLabelByKey(v)}…`));
+    const ok = await loadInventory(true);
+    if (ok && items.length) await fetchPrices(true);
   }
 
   // ---- v1.0.8 打开所选游戏库存页自动抓库存 + 底价 ----
@@ -1356,22 +1533,37 @@
     if (!statusOk || busy || selling || !window.SteamSeller) return;
     const pair = inventoryHashPair();
     if (!pair) return;
+    try { await ensureCatalog(); } catch (e) { /* 回退预设 */ }
     // v1.1.1：以 URL hash 的 appid_ctx 为准（popup 选择游戏后打开的库存页即带此 hash）。
-    // 若下拉与 hash 不一致，自动把下拉同步到 hash 对应游戏再抓 —— 否则 popup 选了
-    // 非默认游戏时面板会因「下拉不匹配」直接放弃自动抓取，网格空白。
+    // v1.6：实际库存分类里没有该 hash 时，自动切到用户真实拥有的第一个分类并同步地址，
+    // 避免下拉停留在不存在的游戏（例如没有 Dota 库存却选中 Dota）。
     const [appid, ctx] = pair;
     const hashKey = appid + '_' + ctx;
-    if (GAMES[hashKey]) {
-      if ($('game').value !== hashKey) {
-        $('game').value = hashKey;
-        $('game').dispatchEvent(new Event('change'));
-        log(L('已按库存页地址切换到 ') + GAMES[hashKey][2]);
+    const sel = $('game');
+    sel.disabled = false;
+    if (inventoryCatalog) renderGameOptions(inventoryCatalog, catalogFallback);
+    const hasOption = Array.from(sel.options).some((o) => o.value === hashKey);
+    if (hasOption) {
+      if (sel.value !== hashKey) {
+        sel.value = hashKey;
+        syncCustomRow();
+        log(L('已按库存页地址切换到 ') + gameLabelByKey(hashKey));
       }
-    } else if ($('game').value !== 'custom') {
-      // hash 游戏不在预设清单（自定义 appid）：尝试填自定义字段
+    } else if (!catalogFallback && inventoryCatalog && inventoryCatalog.length) {
+      const chosenKey = inventoryCatalog[0].key;
+      if (sel.value !== chosenKey) { sel.value = chosenKey; syncCustomRow(); }
+      log(T(`未发现 ${appid}/${ctx} 库存，已切换到 ${gameLabelByKey(chosenKey)}`,
+        `No ${appid}/${ctx} inventory found; switched to ${gameLabelByKey(chosenKey)}`));
+      if (/\/inventory\/?$/.test(location.pathname || '')) {
+        try { history.replaceState(null, '', location.pathname + location.search + '#' + chosenKey); } catch (e) { /* 忽略 */ }
+      }
+    } else if (sel.value !== 'custom') {
+      // 回退预设清单里也没有该 hash：走自定义 appid/contextid
       $('appid').value = appid; $('ctx').value = ctx;
-      $('game').value = 'custom';
-      $('game').dispatchEvent(new Event('change'));
+      sel.value = 'custom';
+      syncCustomRow();
+    } else {
+      $('appid').value = appid; $('ctx').value = ctx;
     }
     const key = location.href;
     if (autoGuardKey === key) return;
@@ -1404,8 +1596,9 @@
     pricesLoaded = false;
     autoPriceDone = false;
     showProgress(L('读取中'), null);
-    log(T(`${auto ? '自动' : ''}抓取库存 ${appid}/${ctx}…（自动翻页，自动隐藏不可售物品）`,
-      `${auto ? 'Auto ' : ''}loading inventory ${appid}/${ctx}… (auto-paging, unsellable items hidden)`));
+    const invLabel = gameLabelByKey(appid + '_' + ctx);
+    log(T(`${auto ? '自动' : ''}抓取库存 ${invLabel}…（自动翻页，自动隐藏不可售物品）`,
+      `${auto ? 'Auto ' : ''}loading inventory ${invLabel}… (auto-paging, unsellable items hidden)`));
     let ok = true;
     try {
       items = await window.SteamSeller.loadInventory(appid, ctx, (n) => {
@@ -1948,5 +2141,6 @@
     if (window.SteamSeller) { window.SteamSeller.stop(); log('已发送停止请求…'); }
   });
 
+  ensureCatalog().catch(() => {});
   checkStatus();
 })();
