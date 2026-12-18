@@ -34,7 +34,7 @@ SELL_REQUESTS = []
 IMG_REQS = []
 PAGE = """<!DOCTYPE html><html><body><script>
 window.g_steamID='76561198000000000';window.g_sessionID='TESTSESSION';
-window.g_rgWalletInfo={wallet_currency:1,wallet_fee_percent:0.05,
+window.g_rgWalletInfo={wallet_currency_code:1,wallet_fee_percent:0.05,
 wallet_publisher_fee_percent_default:0.10,wallet_fee_minimum:1,wallet_fee_base:0};
 document.cookie='sessionid=TESTSESSION';</script><h1>Mock Steam</h1></body></html>"""
 
@@ -89,7 +89,7 @@ def main():
         host.locator("css=#fab").click()
         page.wait_for_timeout(200)
 
-        host.locator("css=#inv").click()
+        host.locator("css=#inv").evaluate("el=>el.click()")
         page.wait_for_timeout(700)
         check(host.locator("css=.card").count() == 2, "3 件物品堆叠为 2 张卡片")
         check(host.locator("css=.card .stack").first.inner_text() == "×2", "第一张卡显示 ×2")
@@ -97,7 +97,7 @@ def main():
         check("本种无底价" in host.locator("css=.card .sellone").first.inner_text(),
               "抓底价前单种出售按钮禁用并显示无底价")
 
-        host.locator("css=#price").click()
+        host.locator("css=#price").evaluate("el=>el.click()")
         page.wait_for_timeout(2600)
         check(host.locator("css=#sellsel").is_disabled(), "未勾选时「一键出售选中」禁用")
         check(host.locator("css=.card .sellone").first.is_enabled(), "抓底价后单种出售按钮启用")
@@ -114,7 +114,8 @@ def main():
         # 因此两种状态都视为正确；关键是真实 URL 必须是 96px 缩略图。
         check("/96fx96f" in (data_src or src), "真实图片 URL 为 96px 缩略图")
         check(first_img.get_attribute("decoding") == "async", "图片使用异步解码")
-        check(first_img.get_attribute("loading") in ("lazy", "eager"), "图片使用原生懒加载属性（首屏 8 张 eager 属 v1.0.4 预期）")
+        check(first_img.get_attribute("loading") in ("lazy", "eager"),
+              "图片使用原生懒加载属性（首屏 8 张为 eager 提速）")
         check(IMG_REQS and all("/96fx96f" in u for u in IMG_REQS),
               "实际只请求 96px 缩略图，无 360fx360f 大图: " + str(IMG_REQS[:2]))
 
