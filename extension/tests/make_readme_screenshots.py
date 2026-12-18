@@ -17,7 +17,7 @@ REPO = ROOT.parent
 OUT = REPO / "docs" / "screenshots"
 OUT.mkdir(parents=True, exist_ok=True)
 EXT = str(ROOT)
-TARGET_W = 480
+TARGET_W = 520
 
 
 def desc(cid, name, icon, wear=None, fee=0.10):
@@ -102,12 +102,12 @@ def handler(route):
     return route.fulfill(status=200, content_type="text/html", body=PAGE)
 
 
-def compact_save(src, dst):
+def compact_save(src, dst, max_w=TARGET_W):
     dst = Path(str(dst) + ".png") if not Path(dst).suffix else Path(dst)
     im = Image.open(src)
-    if im.width > TARGET_W:
-        h = round(im.height * TARGET_W / im.width)
-        im = im.resize((TARGET_W, h), Image.LANCZOS)
+    if im.width > max_w:
+        h = round(im.height * max_w / im.width)
+        im = im.resize((max_w, h), Image.LANCZOS)
     im.save(dst, optimize=True)
     src.unlink()
 
@@ -197,6 +197,36 @@ def run_language(ctx, lang):
     page.close()
 
 
+POPUP_CATALOG = """<script>window.g_rgAppContextData = {
+  "730": {"appid": 730, "name": "Counter-Strike 2",
+          "rgContexts": {"2": {"id": "2", "name": "Inventory", "asset_count": 15}}},
+  "753": {"appid": 753, "name": "Steam Trading Cards",
+          "rgContexts": {"6": {"id": "6", "name": "Steam Trading Cards", "asset_count": 6}}}
+};</script>"""
+
+
+def shot_popup(lang):
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        pg = browser.new_page(viewport={"width": 330, "height": 300}, device_scale_factor=2)
+        locale_js = "zh-CN" if lang == "zh" else "en-US"
+        pg.add_init_script(f"""(() => {{
+          Object.defineProperty(navigator, 'language', {{ get: () => '{locale_js}' }});
+          window.chrome = {{ runtime: {{ getManifest: () => ({{version:'1.3', version_name:'1.3 Beta'}}) }} }};
+          window.fetch = () => Promise.resolve({{
+            ok: true,
+            text: () => Promise.resolve(`{POPUP_CATALOG}`)
+          }});
+        }})();""")
+        pg.goto((ROOT / "popup.html").as_uri(), wait_until="load")
+        pg.wait_for_timeout(300)
+        tmp = OUT / (".tmp-popup-" + lang + ".png")
+        pg.screenshot(path=str(tmp), full_page=True)
+        compact_save(tmp, OUT / ("popup" + ("" if lang == "zh" else "_en") + ".png"), max_w=330)
+        print("shot popup", lang)
+        browser.close()
+
+
 def main():
     with sync_playwright() as p:
         for lang in ("zh", "en"):
@@ -208,6 +238,8 @@ def main():
                           "--no-sandbox"])
                 run_language(ctx, lang)
                 ctx.close()
+    shot_popup("zh")
+    shot_popup("en")
 
 
 if __name__ == "__main__":

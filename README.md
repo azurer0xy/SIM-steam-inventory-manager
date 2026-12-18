@@ -24,6 +24,8 @@ A quick look at the three main surfaces. Click an image to open the full-size ve
 
 **Toolbar popup**: pick a game category and open its inventory page in one click; the panel then loads inventory and prices automatically.
 
+<img src="docs/screenshots/popup_en.png" width="170" alt="SIM toolbar popup">
+
 ## Highlights
 
 - **Real inventory categories** — lists only categories you actually own; switching category reloads inventory and prices.
@@ -38,7 +40,7 @@ A quick look at the three main surfaces. Click an image to open the full-size ve
 
 1. Open `chrome://extensions` (Edge: `edge://extensions`), enable **Developer mode**, click **Load unpacked**, and select the `extension/` folder.
    - Firefox: `about:debugging` → **Load Temporary Add-on** → choose `manifest.json` (recent Firefox required for MV3 `world: MAIN`).
-2. Open [Steam Community Market](https://steamcommunity.com/market/) and sign in, then click the round **S** button at the bottom-right.
+2. Open [Steam Community Market](https://steamcommunity.com/market/) and sign in, then click the square **S** button at the bottom-right.
 3. Choose a game / real inventory category → the inventory loads automatically → confirm filters to fetch prices → check pricing → sell selected items or one stack.
 
 > If the panel does not appear after the first load, refresh the Steam page.
@@ -53,10 +55,10 @@ A quick look at the three main surfaces. Click an image to open the full-size ve
 ## Tests
 
 ```bash
-node extension/tests/engine_stress_test.js   # 68 engine stress / boundary cases
+node extension/tests/engine_stress_test.js   # 69 engine stress / boundary cases
 node extension/tests/simulation_test.js      # 11 real-scenario simulations
 python3 extension/tests/test_update_e2e.py   # update checker: metadata / fallbacks / pre-release warnings
-# Full E2E suite (18 files): load the unpacked extension in Chromium with mocked Steam
+# Full E2E suite (19 files): load the unpacked extension in Chromium with mocked Steam
 ```
 
 See [`extension/README.md`](extension/README.md) for full features and parameters, [`OPTIMIZATION_REPORT.md`](OPTIMIZATION_REPORT.md) for engineering notes, and [`docs/PRIVACY.md`](docs/PRIVACY.md) for privacy.
@@ -93,6 +95,8 @@ See [`extension/README.md`](extension/README.md) for full features and parameter
 
 **工具栏弹窗**：选择游戏分类并一键打开库存页，面板随后自动抓取库存与底价。
 
+<img src="docs/screenshots/popup.png" width="170" alt="SIM 工具栏弹窗">
+
 ### 核心功能
 
 - **真实库存分类** —— 只列出你实际拥有的分类；切换分类自动重抓库存与底价
@@ -107,7 +111,7 @@ See [`extension/README.md`](extension/README.md) for full features and parameter
 
 1. 打开 `chrome://extensions`（Edge 为 `edge://extensions`），开启「开发者模式」，点「加载已解压的扩展程序」并选择 `extension/` 目录
    - Firefox：`about:debugging` →「临时载入附加组件」→ 选择 `manifest.json`（MV3 `world: MAIN` 需较新版本）
-2. 打开 [Steam 社区市场](https://steamcommunity.com/market/) 并登录，点击右下角圆形 **S** 按钮打开面板
+2. 打开 [Steam 社区市场](https://steamcommunity.com/market/) 并登录，点击右下角方形 **S** 按钮打开面板
 3. 选择游戏 / 真实库存分类 → 自动抓取库存 → 确认筛选并抓取底价 → 检查定价 → 出售选中物品或单个堆叠
 
 > 首次加载后若面板未出现，刷新 Steam 页面即可。

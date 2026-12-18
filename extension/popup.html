@@ -4,37 +4,49 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <style>
-    body { margin:0; width:310px;
-           font-family:-apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
-                       "Hiragino Sans GB", "Microsoft YaHei", Roboto, sans-serif;
+    :root { color-scheme: dark; }
+    body { margin:0; width:330px;
+           font-family:"Motiva Sans","Segoe UI","PingFang SC","Hiragino Sans GB",
+                       "Microsoft YaHei",Roboto,Arial,sans-serif;
            -webkit-font-smoothing:antialiased;
-           background:#1b2838; color:#c7d5e0; padding:0; }
-    .hd { display:flex; align-items:center; padding:12px 14px;
-          background:linear-gradient(to right, #171a21, #1b2838 55%, #24384d);
-          border-bottom:1px solid #000; box-shadow:inset 0 -1px 0 rgba(102,192,244,.25); }
-    h3 { margin:0; color:#fff; font-size:14px; font-weight:400; letter-spacing:.4px; }
-    .ver { font-size:10px; color:#66c0f4; margin-left:7px; font-weight:400; }
-    .content { padding:14px; }
-    p { font-size:12px; line-height:1.65; color:#8f98a0; margin:0 0 10px; }
+           background:linear-gradient(180deg,#1b2838 0%,#182534 100%);
+           color:#c7d5e0; padding:0; }
+    .hd { display:flex; align-items:center; padding:10px 14px;
+          background:#171a21; border-bottom:1px solid #000;
+          box-shadow:inset 0 -2px 0 rgba(102,192,244,.26); }
+    .hd img { width:22px; height:22px; border-radius:2px; border:1px solid #66c0f4;
+              background:#16202d; margin-right:8px; }
+    h3 { margin:0; color:#fff; font-size:15px; font-weight:600; letter-spacing:.4px; }
+    .ver { font-size:10.5px; color:#66c0f4; margin-left:6px; font-weight:400; }
+    .content { padding:12px 14px 13px; }
+    p { font-size:12px; line-height:1.6; color:#9fb0bd; margin:0 0 9px; }
     .dot { color:#66c0f4; }
-    label { display:block; font-size:11px; color:#8f98a0; margin:12px 0 6px; }
-    select { width:100%; box-sizing:border-box; padding:8px 9px; font-size:12px;
-             color:#c7d5e0; background:#2a475e; border:1px solid #1a3b56; border-radius:2px; outline:none; }
+    label { display:block; font-size:11px; color:#8fb8d4; font-weight:600;
+            letter-spacing:.2px; margin:10px 0 5px; }
+    select { width:100%; box-sizing:border-box; padding:7px 8px; font-size:12.5px;
+             color:#c7d5e0; background:#16202d; border:1px solid #2a475e;
+             border-radius:2px; outline:none; box-shadow:inset 0 1px 3px rgba(0,0,0,.45);
+             font-family:inherit; }
+    select:focus { border-color:#66c0f4; box-shadow:inset 0 1px 3px rgba(0,0,0,.45),
+                   0 0 0 1px rgba(102,192,244,.35); }
     button.btn { display:block; width:100%; box-sizing:border-box; text-align:center;
-            margin-top:14px; padding:11px; border:0; border-radius:2px; cursor:pointer;
-            background:linear-gradient(to bottom, #67c1f5 5%, #417a9b 95%);
-            color:#fff; font-size:13px; font-weight:700;
-            text-shadow:0 1px 1px rgba(0,0,0,.45);
-            box-shadow:inset 0 1px 0 rgba(255,255,255,.28), 0 1px 2px rgba(0,0,0,.45); }
-    button.btn:hover { filter:brightness(1.15); }
-    button.btn:active { filter:brightness(.88); }
-    .tip { font-size:11px; color:#d8b25a; line-height:1.6; margin:12px 0 0;
-           padding:8px 10px; background:rgba(216,178,90,.07); border-left:2px solid #d8b25a; }
-    .ft { margin-top:12px; font-size:10px; color:#5c7e96; text-align:center; }
+            margin-top:11px; padding:10px; border:1px solid #3d5211; border-radius:2px;
+            cursor:pointer;
+            background:linear-gradient(to bottom, #a4d007 5%, #536d09 95%);
+            color:#fff; font-size:13px; font-weight:700; font-family:inherit;
+            text-shadow:0 1px 1px rgba(0,0,0,.55);
+            box-shadow:inset 0 1px 0 rgba(255,255,255,.18), 0 1px 2px rgba(0,0,0,.45); }
+    button.btn:hover { filter:brightness(1.1); }
+    button.btn:active { filter:brightness(.9); transform:translateY(1px); }
+    .tip { font-size:11px; color:#d8b25a; line-height:1.55; margin:10px 0 0;
+           padding:8px 9px; background:rgba(216,178,90,.07);
+           border-left:2px solid #d8b25a; border-radius:1px; }
+    .ft { margin-top:10px; padding-top:8px; border-top:1px solid #223247;
+          font-size:10px; color:#5c7182; text-align:center; letter-spacing:.25px; }
   </style>
 </head>
 <body>
-  <div class="hd"><img src="icons/icon32.png" width="20" height="20" alt="" style="border-radius:5px;margin-right:8px;vertical-align:middle"><h3>SIM <span class="ver" id="ver"></span></h3></div>
+  <div class="hd"><img src="icons/icon32.png" width="22" height="22" alt=""><h3>SIM <span class="ver" id="ver"></span></h3></div>
   <div class="content">
     <p id="intro">选择在 <span class="dot">steamcommunity.com</span> 打开的游戏库存，面板自动抓库存并接着抓底价（筛选只影响展示）。</p>
     <label for="game" id="gamelabel">游戏库存</label>
