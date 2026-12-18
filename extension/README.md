@@ -11,8 +11,8 @@
 - 延续 v1.0.7 的货币显示修复（读 `wallet_currency`，不再固定 UAH）。
 
 **v1.0.6**：为 Edge 商店上架做的合规优化（不影响功能）：manifest 短描述改英文、补 `short_name` / `homepage_url`，
-新增 [隐私政策](https://github.com/azurer0xy/steam-inventory-manager/blob/main/docs/PRIVACY.md)、
-[商店提交文案速查](https://github.com/azurer0xy/steam-inventory-manager/blob/main/docs/STORE_LISTING.md)
+新增 [隐私政策](https://github.com/azurer0xy/SIM-steam-inventory-manager/blob/main/docs/PRIVACY.md)、
+[商店提交文案速查](https://github.com/azurer0xy/SIM-steam-inventory-manager/blob/main/docs/STORE_LISTING.md)
 与 300×300 logo / 1280×800 商店截图。提交包为扁平 zip（`manifest.json` 在根目录）。
 
 **v1.0.5**：底价提速（orderbook 权威 0 挂单免兜底 / 自适应间隔 / 可视卡片优先 / 渐进渲染 + 进度显示）；
