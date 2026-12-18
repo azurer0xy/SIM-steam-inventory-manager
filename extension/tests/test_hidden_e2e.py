@@ -35,7 +35,7 @@ INV = {
 }
 PAGE = """<!DOCTYPE html><html><body><script>
 window.g_steamID='76561198000000000';window.g_sessionID='TESTSESSION';
-window.g_rgWalletInfo={wallet_currency:1,wallet_fee_percent:0.05,
+window.g_rgWalletInfo={wallet_currency_code:1,wallet_fee_percent:0.05,
 wallet_publisher_fee_percent_default:0.10,wallet_fee_minimum:1,wallet_fee_base:0};
 document.cookie='sessionid=TESTSESSION';</script><h1>Mock Steam</h1></body></html>"""
 
@@ -86,6 +86,8 @@ def main():
         host = page.locator("#__sbs_host__")
         host.locator("css=#fab").click()
         page.wait_for_timeout(200)
+        host.locator("css=#filterbtn").evaluate("el=>el.click()")  # v1.0.9：展开抽屉以操作定价/开关
+        page.wait_for_timeout(120)
 
         toggle = host.locator("css=#hideunsellable")
         price_toggle = host.locator("css=#hidepriceless")
@@ -93,7 +95,7 @@ def main():
               price_toggle.count() == 1 and price_toggle.is_checked(),
               "两个隐藏开关（不可售 / 无底价）均存在且默认开启")
 
-        host.locator("css=#inv").click()
+        host.locator("css=#inv").evaluate("el=>el.click()")
         page.wait_for_timeout(800)
         log = host.locator("css=#log").inner_text()
         check("抓到 3 件可售物品" in log, "restriction 残留物品不被误杀：3 件可上架")
@@ -104,7 +106,7 @@ def main():
               "冷却提示仅作说明，不再声称无法上架（真实上架 success:true）")
         check(host.locator("css=.card").count() == 3, "未抓底价前显示 3 件可售卡（避免误导）")
 
-        host.locator("css=#price").click()
+        host.locator("css=#price").evaluate("el=>el.click()")
         page.wait_for_timeout(3200)  # 3 件 * 600ms 节流
         log = host.locator("css=#log").inner_text()
         check("2/3 件有市场价" in log, "抓底价：2 件有价（含 restriction 物品）/ 1 件无价")
