@@ -3,6 +3,8 @@
 > Price and bulk-sell your Steam inventory from a compact panel inside `steamcommunity.com`.
 > Same-origin requests reuse your browser login — **no backend, no proxy, no API key, no desktop app**.
 
+**Install from Microsoft Edge Add-ons:** [English](https://microsoftedge.microsoft.com/addons/detail/lhpdegggfikmhhimiecllojedddpldbf?hl=en-US) · [简体中文](https://microsoftedge.microsoft.com/addons/detail/lhpdegggfikmhhimiecllojedddpldbf?hl=zh-CN)
+
 ![version](https://img.shields.io/badge/version-1.3_stable-brightgreen)
 ![platform](https://img.shields.io/badge/platform-Chrome%20%7C%20Edge%20%7C%20Firefox-7289da)
 ![manifest](https://img.shields.io/badge/manifest-V3-orange)
@@ -78,6 +80,8 @@ See [`extension/README.md`](extension/README.md) for full features and parameter
 
 > 在 `steamcommunity.com` 页面内用紧凑面板抓底价、批量出售 Steam 库存。
 > 同源请求直接复用浏览器登录态 —— **无后端、无代理、无 API Key、无桌面程序**。
+
+**Microsoft Edge 加载项安装：** [简体中文](https://microsoftedge.microsoft.com/addons/detail/lhpdegggfikmhhimiecllojedddpldbf?hl=zh-CN) · [English](https://microsoftedge.microsoft.com/addons/detail/lhpdegggfikmhhimiecllojedddpldbf?hl=en-US)
 
 [English](#sim--steam-inventory-manager) · **简体中文**
 
