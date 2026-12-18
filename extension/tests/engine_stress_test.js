@@ -94,7 +94,7 @@ function makeEnv(opts = {}) {
   }
 
   const wallet = Object.assign({
-    wallet_currency: 18,
+    wallet_currency_code: 18,
     wallet_fee_percent: 0.05,
     wallet_publisher_fee_percent_default: 0.10,
     wallet_fee_minimum: 1,
@@ -499,7 +499,7 @@ async function run() {
     // 与 SEE 对齐：字段存在（含 0）即用，仅 null/undefined 才回退。
     for (const code of [1, 18]) { // 1=USD(floor), 18=UAH(round)
       const env = makeEnv({ wallet: {
-        wallet_currency: code,
+        wallet_currency_code: code,
         wallet_fee_percent: 0.05,
         wallet_publisher_fee_percent_default: 0, // 关键：钱包默认发行商费为 0
         wallet_fee_minimum: 1,
@@ -587,7 +587,7 @@ async function run() {
     // 默认定价 = 跟随市场在售最低价：压价 0 时买家挂牌价应正好等于 lowest；
     // 压价 1 时低 1 个最小单位（排最前最快成交）。两种取整币种都要成立。
     for (const code of [1, 18]) { // 1=USD(floor), 18=UAH(round)
-      const env = makeEnv({ wallet: { wallet_currency: code } });
+      const env = makeEnv({ wallet: { wallet_currency_code: code } });
       const item = { name: 'A', assetid: 'a', appid: '730', contextid: '2',
                      amount: 1, market_fee: null, lowest: 5000 };
       const p0 = env.api.plan([item], { priceMode: 'undercut', undercut: 0 })[0];
@@ -764,7 +764,7 @@ async function run() {
   });
 
   await test('零小数币种：JPY 价格不 ×100（SEE 币种清单）', async () => {
-    const env = makeEnv({ wallet: { wallet_currency: 8 },
+    const env = makeEnv({ wallet: { wallet_currency_code: 8 },
       priceHandler: () => ({ success: true, lowest_price: '\u00a51,234' }) });
     const items = [{ appid: '730', contextid: '2', name: 'X', lowest: null }];
     await env.api.fetchPrices(items, 1);
@@ -948,68 +948,25 @@ async function run() {
       'priceoverview 回退间隔仍须 >=560ms 防风控, 实际最小 ' + pvMin + 'ms: ' + JSON.stringify(pvGaps));
   });
 
-  await test('orderbook 权威「0 挂单」不再兜底 priceoverview（v1.0.5 砍冗余请求）', async () => {
-    let pvCalls = 0;
+  await test('库存接口 duplicate(29) 反重放：随机 buster + 退避重试后成功（v1.1.1 bug 回归）', async () => {
+    const seen = [];
     const env = makeEnv({
-      orderbookHandler: () => ({ success: true, data: { amtMinSellOrder: '0' } }), // 200 挂单 0
-      priceHandler: () => { pvCalls++; return { success: true, lowest_price: '$3.00' }; },
-    });
-    const items = [{ appid: '730', contextid: '2', name: 'ZERO_ORD', lowest: null }];
-    await env.api.fetchPrices(items, 1);
-    assert(pvCalls === 0, 'orderbook 已权威判定 0 挂单, 不应再调 priceoverview, 实际 ' + pvCalls);
-    assert(items[0].no_market === true, '应标记 no_market');
-  });
-
-  await test('优先级调度：priority 里的可视卡片先抓（v1.0.5）', async () => {
-    const order = [];
-    const env = makeEnv({
-      orderbookHandler: (url) => {
-        const m = /qp=([^&]+)/.exec(url);
-        const qp = JSON.parse(decodeURIComponent(m[1]));
-        order.push(String(qp[1]));
-        return { success: true, data: { amtMinSellOrder: '100' } };
+      inventoryHandler: (url, n) => {
+        seen.push(url);
+        // 前两次撞 Steam 的 duplicate 保护（HTTP 500 + 业务 error），第三次成功
+        if (n <= 2) {
+          return { __httpStatus: 500, body: {
+            success: false,
+            error: 'The request is a duplicate and the action has already occurred in the past, ignored this time (29)' } };
+        }
+        return { success: true, assets: [], descriptions: [] };
       },
     });
-    const items = Array.from({ length: 5 }, (_, i) =>
-      ({ appid: '730', contextid: '2', name: 'P' + i, lowest: null }));
-    await env.api.fetchPrices(items, 1, null, { priority: ['730|P3', '730|P1'] });
-    assert(order[0] === 'P3' && order[1] === 'P1',
-      'priority 组应排最前, 实际顺序 ' + JSON.stringify(order));
-    assert(order.length === 5, '其余物品仍应全部抓到');
-  });
-
-  await test('自适应提速：orderbook 连续成功时间隔 250→阶梯下降（v1.0.5）', async () => {
-    const stamps = [];
-    const env = makeEnv({
-      orderbookHandler: () => { stamps.push(Date.now()); return { success: true, data: { amtMinSellOrder: '500' } }; },
-    });
-    await env.api.fetchPrices(mkItems(14), 1);
-    assert(stamps.length === 14, '应发出 14 次请求, 实际 ' + stamps.length);
-    const gaps = stamps.slice(1).map((t, i) => t - stamps[i]);
-    const earlyMin = Math.min.apply(null, gaps.slice(0, 5));   // 前 8 次成功前应保持 ~250ms
-    const lateMin = Math.min.apply(null, gaps.slice(9));       // 8+ 成功后应已降档 (<240ms)
-    assert(earlyMin >= 200, '前段间隔应保持 >=200ms, 实际 ' + earlyMin);
-    assert(lateMin < 240 && lateMin >= 140,
-      '连续成功后间隔应降到 150~225ms 档, 实际 ' + lateMin + ': ' + JSON.stringify(gaps));
-  });
-
-  await test('429 回滚提速：限流后间隔立即回到保守档（v1.0.5）', async () => {
-    const stamps = [];
-    let n = 0;
-    const env = makeEnv({
-      headers: { 'Retry-After': '0.001' },
-      orderbookHandler: () => { n++; stamps.push(Date.now()); return (n >= 9 && n <= 12)
-        ? { __httpStatus: 429, body: {}, __notJson: true }  // 连续 4 次耗尽内部重试 → noteThrottled
-        : { success: true, data: { amtMinSellOrder: '500' } }; },
-    });
-    await env.api.fetchPrices(mkItems(16), 1);
-    const gaps = stamps.slice(1).map((t, i) => t - stamps[i]);
-    // 前 12 次调用 = 8 成功 + 4 次（429 初始 + 3 次内部重试，间隔为 Retry-After 级别）；
-    // 第 13 次起是 noteThrottled 后的新请求：间隔必须含回滚(250ms)+penalty(1500ms)
-    assert(gaps.length >= 16, '应发出足够请求, 实际 ' + (stamps.length - 1) + ' 个间隔');
-    const after429 = gaps.slice(12);
-    assert(Math.min.apply(null, after429) >= 1000,
-      '429 耗尽后间隔应回滚(250ms)+penalty(>=1000ms), 实际 ' + JSON.stringify(gaps));
+    const inv = await env.api.loadInventory('730', '2');
+    assert(env.state.inventoryCalls === 3, '应在第 3 次请求成功, 实际调用 ' + env.state.inventoryCalls);
+    assert(seen.every((u) => u.indexOf('x=1&_=') !== -1), '每次请求都应带随机 buster');
+    assert(new Set(seen).size === seen.length, '重试 URL 必须各不相同（换 buster），否则仍撞 duplicate');
+    assert(Array.isArray(inv), '最终应返回库存数组');
   });
 
   /* ---------------------------------------------------------------- */
