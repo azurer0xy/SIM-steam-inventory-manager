@@ -71,7 +71,7 @@ def main():
         results.append(msg)
 
     with tempfile.TemporaryDirectory(prefix="hidden-ext-") as profile, sync_playwright() as p:
-        kwargs = dict(user_data_dir=profile, headless=False,
+        kwargs = dict(user_data_dir=profile, headless=True,
                       args=[f"--disable-extensions-except={EXT}", f"--load-extension={EXT}", "--no-sandbox"])
         exe = edge_executable() if os.name == "nt" else None
         if exe:
