@@ -462,7 +462,7 @@
   let selling = false;
   let busy = false;
   let statusOk = false;
-  $('ver').textContent = 'v' + ((window.SteamSeller && window.SteamSeller.meta.version) || '1.1.0');
+  $('ver').textContent = 'v' + ((window.SteamSeller && window.SteamSeller.meta.version) || '1.1.1');
 
   // ---- v1.0.8 中英双语 ----
   // 规范：代码里一律写中文源串；L() 按当前语言翻译。静态节点在初始化时记录原文，
@@ -1143,8 +1143,23 @@
     if (!statusOk || busy || selling || !window.SteamSeller) return;
     const pair = inventoryHashPair();
     if (!pair) return;
-    const [appid, ctx] = gamePair();
-    if (pair[0] !== appid || pair[1] !== ctx) return;
+    // v1.1.1：以 URL hash 的 appid_ctx 为准（popup 选择游戏后打开的库存页即带此 hash）。
+    // 若下拉与 hash 不一致，自动把下拉同步到 hash 对应游戏再抓 —— 否则 popup 选了
+    // 非默认游戏时面板会因「下拉不匹配」直接放弃自动抓取，网格空白。
+    const [appid, ctx] = pair;
+    const hashKey = appid + '_' + ctx;
+    if (GAMES[hashKey]) {
+      if ($('game').value !== hashKey) {
+        $('game').value = hashKey;
+        $('game').dispatchEvent(new Event('change'));
+        log(L('已按库存页地址切换到 ') + GAMES[hashKey][2]);
+      }
+    } else if ($('game').value !== 'custom') {
+      // hash 游戏不在预设清单（自定义 appid）：尝试填自定义字段
+      $('appid').value = appid; $('ctx').value = ctx;
+      $('game').value = 'custom';
+      $('game').dispatchEvent(new Event('change'));
+    }
     const key = location.href;
     if (autoGuardKey === key) return;
     autoGuardKey = key;
