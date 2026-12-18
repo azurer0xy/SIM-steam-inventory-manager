@@ -14,7 +14,7 @@ AVATAR_DATA = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr
 PAGE_INJECT = f"""<!DOCTYPE html><html><body><script>
 window.g_steamID='76561198000000000'; window.g_sessionID='TESTSESSION';
 window.g_sbsAccountName='Azurer0xy'; window.g_sbsAccountAvatar='{AVATAR_DATA}';
-window.g_rgWalletInfo={{wallet_currency:1,wallet_fee_percent:0.05,
+window.g_rgWalletInfo={{wallet_currency_code:1,wallet_fee_percent:0.05,
   wallet_publisher_fee_percent_default:0.10,wallet_fee_minimum:1,wallet_fee_base:0}};
 document.cookie='sessionid=TESTSESSION';
 </script><h1>Mock</h1></body></html>"""
@@ -23,7 +23,7 @@ document.cookie='sessionid=TESTSESSION';
 PAGE_FAIL = """<!DOCTYPE html><html><body><script>
 window.g_steamID='76561198000000000'; window.g_sessionID='TESTSESSION';
 window.g_sbsAccountName='FallbackUser'; window.g_sbsAccountAvatar='https://127.0.0.1:9/none.png';
-window.g_rgWalletInfo={wallet_currency:1,wallet_fee_percent:0.05,
+window.g_rgWalletInfo={wallet_currency_code:1,wallet_fee_percent:0.05,
   wallet_publisher_fee_percent_default:0.10,wallet_fee_minimum:1,wallet_fee_base:0};
 document.cookie='sessionid=TESTSESSION';
 </script><h1>Mock</h1></body></html>"""
@@ -33,7 +33,7 @@ PAGE_DOM = """<!DOCTYPE html><html><body>
 <div class="user_avatar"><img src="https://avatars.example.com/me.jpg"><span class="username">DomUser</span></div>
 <script>
 window.g_steamID='76561198000000000'; window.g_sessionID='TESTSESSION';
-window.g_rgWalletInfo={wallet_currency:1,wallet_fee_percent:0.05,
+window.g_rgWalletInfo={wallet_currency_code:1,wallet_fee_percent:0.05,
   wallet_publisher_fee_percent_default:0.10,wallet_fee_minimum:1,wallet_fee_base:0};
 document.cookie='sessionid=TESTSESSION';
 </script><h1>Mock</h1></body></html>"""
@@ -65,7 +65,7 @@ def main():
     with sync_playwright() as p:
         for name, html, expect_name, has_img, expect_fallback in scenarios:
             with tempfile.TemporaryDirectory(prefix="sbs-acct-") as profile:
-                kwargs = dict(user_data_dir=profile, headless=False,
+                kwargs = dict(user_data_dir=profile, headless=True,
                               args=[f"--disable-extensions-except={EXT}",
                                     f"--load-extension={EXT}", "--no-sandbox"])
                 edge = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
