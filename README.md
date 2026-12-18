@@ -1,4 +1,4 @@
-# SIM — Steam Inventory Manager
+# SIM - Steam Inventory Manager
 
 > A browser extension that sells Steam inventory items in bulk. The engine runs **inside** `steamcommunity.com` pages, so same-origin requests carry your existing login — **no backend, no proxy, no API key, no desktop app**. Just your own browser on your home network.
 
@@ -31,15 +31,15 @@
 
 Item grid with market prices (stack badge `×N`, unit price, wear tags, wallet balance):
 
-![Item grid and prices](docs/screenshots/panel_items_prices.png)
+![Item grid and prices](docs/screenshots/panel_items_prices_en.png)
 
 "Cases only" category filter (non-case items hidden automatically):
 
-![Cases-only filter](docs/screenshots/panel_cases_filter.png)
+![Cases-only filter](docs/screenshots/panel_cases_filter_en.png)
 
 Serial listing with live log of successfully submitted sell requests:
 
-![Successful sell requests](docs/screenshots/panel_sell_success.png)
+![Successful sell requests](docs/screenshots/panel_sell_success_en.png)
 
 ### Why a browser extension
 
@@ -119,7 +119,7 @@ Engine coverage: price parsing (4 localized formats), orderbook two-layer/single
 
 ## 简体中文
 
-# SIM — Steam 库存管理器
+# SIM - Steam 库存管理器
 
 > 批量出售 Steam 库存的浏览器扩展。引擎直接注入 `steamcommunity.com` 页面内运行，同源请求自带登录态 —— **无后端、无代理、无 API Key、无桌面程序**，就用你自己浏览器的家庭网络。
 
