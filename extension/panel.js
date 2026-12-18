@@ -419,11 +419,11 @@
         <div class="sum" id="sum" style="display:none"></div>
 
         <div id="pickarea" class="hidden">
-          <div class="hd2"><span class="hd2-ico">▦</span> 待售物品</div>
+          <div class="hd2"><span class="hd2-ico">▦</span> <span data-i18n-src="待售物品">待售物品</span></div>
           <div class="invbar">
-            <span class="cnt"><span class="stat-pill"><b id="kindcnt">0</b> 种</span>
-              <span class="stat-pill"><b id="itemcnt">0</b> 件</span>
-              <span class="stat-pill sel"><b class="selc" id="selcnt">0</b> 选</span></span>
+            <span class="cnt"><span class="stat-pill"><b id="kindcnt">0</b> <span data-i18n-src="种">种</span></span>
+              <span class="stat-pill"><b id="itemcnt">0</b> <span data-i18n-src="件">件</span></span>
+              <span class="stat-pill sel"><b class="selc" id="selcnt">0</b> <span data-i18n-src="选">选</span></span></span>
             <span class="selops">
               <span class="hide" id="hidetip"></span>
               <button id="selall" type="button" title="全选">✓</button>
@@ -435,7 +435,7 @@
 
         <div class="sellzone">
           <div class="row">
-            <button class="act sell" id="sellsel" disabled>出售选中 · <span id="sellcnt">0</span></button>
+            <button class="act sell" id="sellsel" disabled><span data-i18n-src="出售选中">出售选中</span> · <span id="sellcnt">0</span></button>
             <button class="act stop" id="stop" disabled title="停止">■</button>
           </div>
         </div>
@@ -450,7 +450,7 @@
 
   const $ = (id) => shadow.getElementById(id);
   const logEl = $('log');
-  const REPO = 'azurer0xy/steam-inventory-manager';
+  const REPO = 'azurer0xy/SIM-steam-inventory-manager';
   const RELEASES_URL = 'https://github.com/' + REPO + '/releases';
   let items = [];
   let stacks = [];               // 堆叠后的展示数据（每组含 items[] 与 count）
@@ -483,6 +483,7 @@
     ['筛选只影响展示，不影响出售集合。确认后自动收起。',
       'Filters affect display only, never the sell set. The drawer closes on apply.'],
     ['待售物品（同种已堆叠）', 'Items for sale (stacked)'],
+    ['待售物品', 'Items'], ['出售选中', 'Sell selected'],
     ['一键出售选中（', 'Sell selected ('], ['停止', 'Stop'], ['件）', ' items)'],
     ['展开日志 ▾', 'Show log ▾'], ['收起日志 ▴', 'Hide log ▴'], ['就绪。', 'Ready.'],
     ['读取中', 'Loading'], ['计算中', 'Computing'], ['待处理', 'Pending'],
@@ -531,6 +532,7 @@
       'Missing sessionid: refresh Steam and retry (empty sessionid is never submitted).'],
   ];
   let lang = (() => { try { return localStorage.getItem('sim_lang') === 'en' ? 'en' : 'zh'; } catch (e) { return 'zh'; } })();
+  let logExpanded = false;  // 日志展开态（提前声明，供初始化 applyLang 使用）
   function L(s) {
     const str = String(s == null ? '' : s);
     if (lang === 'zh') return str;
@@ -551,17 +553,19 @@
       if (el.hasAttribute('placeholder')) el.dataset.i18nPh = el.getAttribute('placeholder');
     });
   }
-  function applyLang() {
+  function applyLang(skipDynamic) {
     shadow.querySelectorAll('[data-i18n-src]').forEach((el) => { el.textContent = L(el.dataset.i18nSrc); });
     shadow.querySelectorAll('[data-i18n-title]').forEach((el) => { el.title = L(el.dataset.i18nTitle); });
     shadow.querySelectorAll('[data-i18n-ph]').forEach((el) => { el.placeholder = L(el.dataset.i18nPh); });
     $('lang').textContent = lang === 'zh' ? '中' : 'EN';
     $('lang').title = lang === 'zh' ? '切换到 English / Switch to English' : '切换到中文 / Switch to Chinese';
     $('logtoggle').textContent = logExpanded ? L('收起日志 ▴') : L('展开日志 ▾');
+    if (skipDynamic) return;  // 初始化：只翻静态文案，不触发 checkStatus/自动流程
     // 语言切换后重建动态文案（卡片按钮、出售计数、状态卡）
     renderGrid(); refreshCardButtons(); updateSelUI(); checkStatus();
   }
   recordI18n();
+  applyLang(true);  // 页面以 en 首次打开时静态文案也要是英文（v1.1.0）
 
   // ---- v1.0.8 进度条 ----
   function showProgress(label, pct) {
@@ -808,7 +812,6 @@
   // 折叠/展开
   $('fab').addEventListener('click', () => $('panel').classList.toggle('open'));
   $('x').addEventListener('click', () => $('panel').classList.remove('open'));
-  let logExpanded = false;
   $('logtoggle').addEventListener('click', () => {
     logExpanded = !logExpanded;
     logEl.style.maxHeight = logExpanded ? '180px' : '54px';
@@ -997,12 +1000,12 @@
     try {
       try {
         const r = await getWithTimeout(
-          `https://api.github.com/repos/azurer0xy/steam-inventory-manager/releases/latest?t=${ts}`, 8000);
+          `https://api.github.com/repos/azurer0xy/SIM-steam-inventory-manager/releases/latest?t=${ts}`, 8000);
         if (!r.ok) throw new Error('HTTP ' + r.status);
         data = await r.json();
       } catch (e1) {
         const r = await getWithTimeout(
-          `https://api.github.com/repos/azurer0xy/steam-inventory-manager/tags?per_page=1&t=${ts}`, 8000);
+          `https://api.github.com/repos/azurer0xy/SIM-steam-inventory-manager/tags?per_page=1&t=${ts}`, 8000);
         if (!r.ok) throw new Error('HTTP ' + r.status);
         const tags = await r.json();
         if (!Array.isArray(tags) || !tags.length) throw new Error('无版本标签');
@@ -1012,7 +1015,7 @@
       const latest = parseVer(tag);
       if (!latest) throw new Error('无法解析版本号：' + tag);
       const link = String(data.html_url ||
-        'https://github.com/azurer0xy/steam-inventory-manager/releases');
+        'https://github.com/azurer0xy/SIM-steam-inventory-manager/releases');
       const cmp = cmpVer(latest, cur);
       if (cmp > 0) {
         bar.className = 'updatebar new';
@@ -1027,7 +1030,7 @@
     } catch (e) {
       bar.className = 'updatebar bad';
       bar.innerHTML = `检查失败：${esc(String(e && e.message || e))} · ` +
-        `<a href="https://github.com/azurer0xy/steam-inventory-manager/releases" ` +
+        `<a href="https://github.com/azurer0xy/SIM-steam-inventory-manager/releases" ` +
         `target="_blank" rel="noopener noreferrer">手动查看</a>`;
       log('检查更新失败：' + e);
     } finally {
