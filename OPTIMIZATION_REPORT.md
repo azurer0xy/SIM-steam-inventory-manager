@@ -325,3 +325,30 @@ v1.0.8 起把手动的「抓底价」按钮 `#price` 隐藏，自动化流程 `t
 - `simulation_test.js`：**11/11** 通过
 - 全部 17 个 e2e（含 v1.8 新增）：全部通过
 - 已知边界：Steam 页面结构/接口若改版，目录发现仍会按设计回退预设；极旧接口若返回缺失 `marketable` 字段将按可售处理（与既有注释/规则一致）。
+
+
+## 十九、第十二轮（v1.9）：部分接入批量搜索扫描（提速 + 减少手动操作）
+
+### 问题根因
+
+- v1.8 逐件 orderbook 路径稳定，但库存较多时仍需每件 1 次请求、约 100–200ms 间隔；冷门物品与多分类库存抓完耗时较长。
+- 上传的 `price-search-batch.js`（v4.0.0）四段流水线思路可借鉴，但直接替换有四类风险：欧区千分位解析回退、`no_market` 不清理旧价、400 次硬预算导致抓不全、搜索非 JSON/429 当整轮失效，且逐件精确搜索与单通道 0.7–2.4s 间隔会明显拖慢速度。
+
+### 改动
+
+| 层级 | 改动 |
+|------|------|
+| 批量搜索扫描 | 接入 `/market/search/render/?norender=1&sort_column=popular&sort_dir=desc`，仅对同一 `appid` 待抓组数 ≥8 的分类启用；第 1 页立即请求，最多 8 页，页间自适应 1200ms→700ms；结构化 `results[]` 优先，旧响应兼容 `results_html`；名称支持 NFC/空白/大小写归一匹配 |
+| 命中与停止策略 | 搜索行 `sell_price > 0` 才落价并同步写 `sessionStorage`；单页新增命中 ≤3 或剩余 ≤3 立即停扫，剩余交回 orderbook；不根据搜索无命中/0 挂单判 `no_market`，不保留旧价（沿用 `clearPendingGroup`） |
+| 异常降级 | 搜索非 JSON / 非 success / 结构异常只关闭本次扫描；搜索 403 不直接判整轮登录失效；搜索 429 立即返回，不阻塞 orderbook、不熔断、不误判无市场价 |
+| 优先级与中止 | 多分类按 `priority` 最小序号排序先扫；搜索请求在途时点停止不再应用该页结果、不翻页；结束时统一落盘已取到的搜索价 |
+| 兼容性 | 不接入逐件精确搜索、不引入 400 请求硬上限、不忽略现有并发/节流/自动续抓；小分类保持原 orderbook 快速链路；`lastPriceRun` 增加 `search_pages` / `search_hits`，面板提示同步为“批量搜索优先 / orderbook 自适应提速” |
+| 版本/测试 | manifest / engine meta / panel fallback → **1.9**；`engine_stress_test.js` 61→68 项；新增 `test_v19_search_scan_e2e.py` 12 项；旧 e2e 版本断言同步 |
+
+### 验证
+
+- `engine_stress_test.js`：**68/68** 通过（新增搜索全命中、小分类跳过、非 JSON 降级、搜索 429 回退、多页低命中停止、priority 顺序与 results_html、在途 stop 7 项）
+- `simulation_test.js`：**11/11** 通过
+- 全部 18 个 e2e（含新增 `test_v19_search_scan_e2e.py`）：全部通过
+- 新 e2e 实测：10 件同分类物品自动抓价无需手动点击；搜索 1 页命中 8 件、仅剩余 2 件请求 orderbook、priceoverview 0 次，最终 10/10 有价、0 失败
+- 已知边界：搜索端点若改版/被风控，自动回退原逐件链路；搜索页单页命中很少时只消耗 1 次请求即停扫，不追求翻完全部热门页。

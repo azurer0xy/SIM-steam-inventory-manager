@@ -2,7 +2,7 @@
 
 > A browser extension that sells Steam inventory items in bulk. The engine runs **inside** `steamcommunity.com` pages, so same-origin requests carry your existing login — **no backend, no proxy, no API key, no desktop app**. Just your own browser on your home network.
 
-![version](https://img.shields.io/badge/version-1.8-blue)
+![version](https://img.shields.io/badge/version-1.9-blue)
 ![platform](https://img.shields.io/badge/platform-Chrome%20%7C%20Edge%20%7C%20Firefox-7289da)
 ![manifest](https://img.shields.io/badge/manifest-V3-orange)
 
@@ -17,9 +17,9 @@
 | **Auto inventory load** | Open the selected game's inventory page and the first step — inventory fetching — runs automatically. Unsellable / untradable items are hidden and counted by reason. |
 | **Real inventory categories** | Reads Steam's `g_rgAppContextData` (or fetches the inventory HTML same-origin) and lists only categories you actually own (`asset_count > 0`); switching a category re-fetches its inventory and prices immediately. |
 | **Auto prices after filtering** | Confirm the filter drawer and market prices are fetched automatically. A progress bar keeps you informed the whole time. |
-| **Market price engine** | `/market/orderbook` two-layer parsing as primary, `priceoverview` as fallback; identical names fetched once; request failures are never misread as "no market price". |
+| **Market price engine** | v1.9 bulk search scan first for categories with ≥8 pending stacks (up to 100 items/page, low-hit stop); remaining items use two-layer `/market/orderbook` with `priceoverview` fallback. Identical names fetched once; search/request failures are never misread as "no market price". |
 | **Prices never lost, never stale** | Fetched prices are written to `sessionStorage` immediately and survive refresh; 5-minute TTL, expired prices are re-fetched at latest value. |
-| **Auto resume** | Items not fetched in one pass are retried after a cooldown (15s → 25s → 40s → 60s), stoppable anytime; re-running only fetches the missing ones. |
+| **Auto resume** | Items not fetched in one pass are retried after cooldown rounds (8s → 12s → 16s → 24s, up to 4 rounds), stoppable anytime; re-running only fetches the missing ones. |
 | **Bulk listing** | Tick multiple cards and "sell selected", or sell a single kind; per-card custom quantity; everything is submitted one item at a time with randomized intervals. |
 | **Follow the market** | Lists at the lowest current asking price by default (undercut 0); adjustable undercut and minimum received; fee model matches SEE. |
 | **Item grid** | Same name + same wear merged into `×N` cards with wear bar, tags, unit price and wallet balance; thumbnails lazy-load in viewport. |
@@ -64,7 +64,7 @@ Serial listing with live log of successfully submitted sell requests:
 
 1. **Login**: click the button under the status card to open Steam in a new tab (does not replace the current page); when logged in with the inventory URL, it jumps back automatically.
 2. **Inventory (automatic)**: opening the selected game's inventory page fetches the inventory; historical `market_marketable_restriction` cooldown days from a token reset are not treated as a ban (real `/market/sellitem/` still allows listing).
-3. **Prices (automatic after filters)**: confirm the filter drawer to fetch prices. An authoritative `0 listings` from orderbook means no market price and skips the fallback request; rate limits back off automatically. Hide/filter switches affect display only, never the sell set.
+3. **Prices (automatic after filters)**: confirm the filter drawer to fetch prices. Categories with ≥8 pending stacks first scan Steam's popular market list in bulk (100/page, stops early on low hits); leftovers fall back to the parallel orderbook path. An authoritative `0 listings` from orderbook means no market price and skips the fallback request; rate limits back off automatically. Hide/filter switches affect display only, never the sell set.
 4. **Pricing**: undercut 0 follows the lowest asking price; undercut 1 goes one minimal unit lower to rank first and sell faster; minimum received blocks sales below a threshold.
 5. **Selling**: tick multiple cards for bulk sell, or sell a single kind; stacked cards accept a quantity. The engine submits serially (1.2–1.8 s interval), removes sold cards, and can be stopped anytime.
 
@@ -133,9 +133,9 @@ Engine coverage: price parsing (4 localized formats), orderbook two-layer/single
 |---|---|
 | **自动抓库存** | 打开所选游戏的库存页即自动执行第一步抓库存；自动隐藏不可售/不可交易物品并按原因统计 |
 | **筛选后自动抓底价** | 确认筛选抽屉后自动抓市场底价；全程进度条，随时掌握抓取进度 |
-| **抓市场底价** | `/market/orderbook` 双层解析为主、`priceoverview` 兜底；同名只抓一次；请求失败绝不误判为「无市场价」 |
+| **抓市场底价** | v1.9 起同一分类 ≥8 种待抓物品先批量扫描热门列表（每页 100 件、低命中早停），剩余物品走 `/market/orderbook` 双层解析并回退 `priceoverview`；同名只抓一次；搜索/请求失败绝不误判为「无市场价」 |
 | **底价不丢不旧** | 已抓价格实时写入 `sessionStorage`，刷新不丢；5 分钟 TTL，过期自动重抓最新价 |
-| **自动续抓** | 一次抓不完冷却后续抓剩余（15s→25s→40s→60s），可随时停止；再抓只补未取到的 |
+| **自动续抓** | 一次抓不完按冷却轮续抓剩余（8s→12s→16s→24s，最多 4 轮），可随时停止；再抓只补未取到的 |
 | **多选批量上架** | 勾选多卡「一键出售选中」，或单卡「出售本种」；每卡自定义数量；全程逐件串行 + 随机间隔 |
 | **跟随市场定价** | 默认按市场在售最低价挂牌（压价 0），可调压价与最低到手价；手续费算法对齐 SEE |
 | **物品网格** | 同名同磨损合并 `×N` 卡片，展示磨损条/标签/单价/钱包余额，缩略图视口懒加载 |
@@ -180,7 +180,7 @@ Engine coverage: price parsing (4 localized formats), orderbook two-layer/single
 
 1. **登录**：点状态卡下方按钮在新标签打开 Steam（不替换当前页）；未登录时 `goto` 携带库存 URL，登录后自动回跳
 2. **抓库存（自动）**：打开所选游戏库存页即抓取；令牌重置带来的 `market_marketable_restriction` 历史天数不作为禁售判据（实测 `/market/sellitem/` 仍放行）
-3. **抓底价（筛选确认后自动）**：点「应用筛选」触发；orderbook 权威 `0 挂单` 直接判定无市场价、免兜底请求；限流自动退避。隐藏开关只影响展示，不影响出售集合
+3. **抓底价（筛选确认后自动）**：点「应用筛选」或进入库存页后自动触发；同一分类 ≥8 种待抓物品先用热门搜索列表批量命中，低命中立即停扫并把剩余交给 orderbook；orderbook 权威 `0 挂单` 直接判定无市场价、免兜底请求；搜索/限流异常均自动回退或退避。隐藏开关只影响展示，不影响出售集合
 4. **定价**：压价 0 跟随市场在售最低价；压价 1 低 1 个最小单位排最前、成交更快；低于最低到手价不卖
 5. **出售**：勾选多卡一键出售，或单卡出售；堆叠卡可设「出售数量」。引擎逐件串行上架（间隔 1.2–1.8 秒），售出卡片自动移除，随时可「停止」
 

@@ -208,12 +208,13 @@
   // 提速约 2.4×，同时回退路径维持原节流强度与风控保护。
   // 429 自适应退避（penalty，见 fetchPrices）在两者之上统一叠加。
   // v1.4：orderbook 基础间隔 250→200ms，连续有效成功可降到 100ms；遇到 429 立即回滚 200ms。
-  const PRICE_GAP_MS = { orderbook: 200, priceoverview: 600 };
+  // v1.9：新增 search 端点用于批量扫描热门列表；orderbook 仍是逐件主路径。
+  const PRICE_GAP_MS = { search: 1200, orderbook: 200, priceoverview: 600 };
   // 每端点独立的"上次请求开始时刻"，保证同一端点相邻请求间隔稳定、不扎堆。
-  const lastFetchAt = { orderbook: 0, priceoverview: 0 };
+  const lastFetchAt = { search: 0, orderbook: 0, priceoverview: 0 };
   // v1.4：429 的 Retry-After 冷却窗口（按端点），冷却期间该端点所有 worker 的槽位自动顺延，
   // 不需要 worker 各自 sleep 阻塞。
-  const endpointBlockedUntil = { orderbook: 0, priceoverview: 0 };
+  const endpointBlockedUntil = { search: 0, orderbook: 0, priceoverview: 0 };
   // v1.4：熔断只针对 400/401/403（会话失效/无权限等错误）；429 是限流，单独走
   // 「退避 + 队尾重试」，不再把 429 当成熔断错误（旧版一次 lookup 内 4 次 429 就
   // 打满 5 次错误触发熔断，导致整批提前终止、绝大多数物品抓不到价）。
@@ -346,6 +347,118 @@
     return isNaN(val) ? 0 : Math.round(val * priceUnit); // 转最小单位
   }
 
+  // ===== v1.9：批量搜索扫描（只提速，不取代 orderbook/priceoverview 兜底）=====
+  const SEARCH_PAGE_SIZE = 100;
+  function decodeHtmlEntities(str) {
+    const NAMED = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
+    return String(str == null ? '' : str)
+      .replace(/&#x([0-9a-f]+);/gi, (m, h) => {
+        try { return String.fromCodePoint(parseInt(h, 16)); } catch (e) { return m; }
+      })
+      .replace(/&#(\d+);/g, (m, d) => {
+        try { return String.fromCodePoint(parseInt(d, 10)); } catch (e) { return m; }
+      })
+      .replace(/&([a-z]+);/gi, (m, n) => {
+        const k = String(n).toLowerCase();
+        return NAMED[k] != null ? NAMED[k] : m;
+      });
+  }
+  function safeDecodeUriPart(str) {
+    try { return decodeURIComponent(String(str).replace(/\+/g, ' ')); }
+    catch (e) { return String(str); }
+  }
+  // 仅用于搜索结果名称匹配兜底（NFC / 空白 / 大小写差异）；真正行情仍以原名为准。
+  function normMarketName(str) {
+    let t = String(str == null ? '' : str);
+    try { if (t.normalize) t = t.normalize('NFC'); } catch (e) { /* ignore */ }
+    return t.replace(/\s+/g, ' ').trim().toLowerCase();
+  }
+  // 搜索结果优先读结构化 results[]；旧响应/降级时才解析 results_html。
+  function parseSearchHtml(html) {
+    const rows = [];
+    if (!html) return rows;
+    if (typeof DOMParser !== 'undefined') {
+      try {
+        const doc = new DOMParser().parseFromString(String(html), 'text/html');
+        const links = doc.querySelectorAll('a.market_listing_row_link');
+        for (let i = 0; i < links.length; i++) {
+          const a = links[i];
+          let hash = a.getAttribute('data-hash-name') || '';
+          if (!hash) {
+            const id = a.getAttribute('id') || '';
+            const mi = /^resultlink_[^_]+_(.+)$/.exec(id);
+            if (mi) hash = safeDecodeUriPart(mi[1]);
+          }
+          if (!hash) {
+            const href = a.getAttribute('href') || '';
+            const mh = /\/market\/listings\/[^/]+\/([^/?#]+)/.exec(href);
+            if (mh) hash = safeDecodeUriPart(mh[1]);
+          }
+          if (!hash) continue;
+          const feeEl = a.querySelector('.market_listing_price_with_fee') ||
+                        a.querySelector('.market_listing_their_price .market_listing_price') ||
+                        a.querySelector('.market_listing_price');
+          const priceText = feeEl ? String(feeEl.textContent || '').trim() : '';
+          rows.push({ hash_name: decodeHtmlEntities(hash), sell_price: parsePrice(priceText) });
+        }
+        if (rows.length) return rows;
+      } catch (e) { /* 回退正则 */ }
+    }
+    const blocks = String(html).split(/<a\b(?=[^>]*class="[^"]*market_listing_row_link)/i).slice(1);
+    for (let i = 0; i < blocks.length; i++) {
+      const block = blocks[i].split(/<\/a>/i)[0] || blocks[i];
+      const headEnd = block.indexOf('>');
+      const attrStr = headEnd > 0 ? block.slice(0, headEnd) : block.slice(0, 600);
+      let hash = '';
+      const m1 = /data-hash-name="([^"]*)"/i.exec(attrStr);
+      if (m1) hash = m1[1];
+      if (!hash) {
+        const m2 = /id="resultlink_[^_]+_([^"]+)"/i.exec(attrStr);
+        if (m2) hash = safeDecodeUriPart(m2[1]);
+      }
+      if (!hash) {
+        const m3 = /href="[^"]*\/market\/listings\/[^/]+\/([^"?#]+)/i.exec(attrStr);
+        if (m3) hash = safeDecodeUriPart(m3[1]);
+      }
+      if (!hash) continue;
+      const pm = /class="[^"]*market_listing_price_with_fee[^"]*"[^>]*>([\s\S]*?)<\/span>/i.exec(block) ||
+                 /class="[^"]*market_listing_price[^"]*"[^>]*>([\s\S]*?)<\/span>/i.exec(block);
+      const priceText = pm ? decodeHtmlEntities(pm[1].replace(/<[^>]*>/g, '')).trim() : '';
+      rows.push({ hash_name: decodeHtmlEntities(hash), sell_price: parsePrice(priceText) });
+    }
+    return rows;
+  }
+  // 统一成 { total_count, start, pagesize, rows:[{hash_name, sell_price}] }；
+  // 返回 null 表示搜索端点不可用/结构异常 —— 只关闭搜索扫描并回退 orderbook，不判登录失效。
+  function parseSearchBody(body) {
+    if (!body || typeof body !== 'object') return null;
+    if (!(body.success === true || body.success === 1)) return null;
+    const out = {
+      total_count: Math.max(0, parseInt(body.total_count, 10) || 0),
+      start: Math.max(0, parseInt(body.start, 10) || 0),
+      pagesize: Math.max(0, parseInt(body.pagesize, 10) || 0),
+      rows: [],
+    };
+    if (Array.isArray(body.results)) {
+      for (let i = 0; i < body.results.length; i++) {
+        const r = body.results[i] || {};
+        const hash = String(r.hash_name || r.name || '');
+        if (!hash) continue;
+        let price = Number(r.sell_price);
+        price = isFinite(price) && price > 0 ? Math.round(price) : 0;
+        if (!price && r.sell_price_text) price = parsePrice(r.sell_price_text);
+        out.rows.push({ hash_name: hash, sell_price: price });
+      }
+      return out;
+    }
+    if (typeof body.results_html === 'string') {
+      out.rows = parseSearchHtml(body.results_html);
+      return out;
+    }
+    if (out.total_count === 0) return out;
+    return null;
+  }
+
   // 中止标志：由外壳设置 window.SteamSeller.stop() 中断正在进行的批量出售
   let abortRequested = false;
 
@@ -405,7 +518,7 @@
 
   const api = {
     meta: {
-      version: '1.8',
+      version: '1.9',
       currency_code: currencyCode,
       currency_name: currencyName,
       price_unit: priceUnit,
@@ -435,8 +548,8 @@
     reset() {
       abortRequested = false; circuitOpen = false; errorStreak = 0;
       onRateLimited = null;
-      lastFetchAt.orderbook = 0; lastFetchAt.priceoverview = 0;
-      endpointBlockedUntil.orderbook = 0; endpointBlockedUntil.priceoverview = 0;
+      lastFetchAt.search = 0; lastFetchAt.orderbook = 0; lastFetchAt.priceoverview = 0;
+      endpointBlockedUntil.search = 0; endpointBlockedUntil.orderbook = 0; endpointBlockedUntil.priceoverview = 0;
       // 清掉本轮可变状态，但恢复 SEE 风格 session 缓存：
       // 面板每次「抓库存」都会 reset，若直接清空 memo，刷新页面后的缓存就永远命中不到。
       priceMemo.clear();
@@ -602,11 +715,28 @@
       errorStreak = 0; circuitOpen = false; abortRequested = false;
       // 新一轮重置各端点节流锚点（时间戳机制下即便不重置也会自然过期；
       // 显式归零让"用户重新点抓底价"总是从即时首发开始）。续抓轮在同一调用内不重置。
-      lastFetchAt.orderbook = 0; lastFetchAt.priceoverview = 0;
-      endpointBlockedUntil.orderbook = 0; endpointBlockedUntil.priceoverview = 0;
+      lastFetchAt.search = 0; lastFetchAt.orderbook = 0; lastFetchAt.priceoverview = 0;
+      endpointBlockedUntil.search = 0; endpointBlockedUntil.orderbook = 0; endpointBlockedUntil.priceoverview = 0;
       // 运行统计供面板如实播报：最终按组状态汇总（跨续抓轮去重，不重复计数）
       const run = { total, done: 0, priced: 0, no_market: 0, failed: 0,
-                    circuit_open: false, aborted: false, rounds: 0 };
+                    circuit_open: false, aborted: false, rounds: 0,
+                    search_pages: 0, search_hits: 0 };
+      const pickSearchNum = (v, d, min) => {
+        const n = Number(v);
+        return isFinite(n) ? Math.max(min, n) : d;
+      };
+      // 搜索扫描只对“物品组数足够多”的分类启用：小分类 1-2 件直接走 orderbook 更快。
+      // 一页新增命中 <= stopHits 或剩余 <= stopHits 就停，剩余交给并发 orderbook，不浪费翻页间隔。
+      const searchCfg = {
+        enabled: opts.searchScan !== false,
+        minGroups: pickSearchNum(opts.searchMinGroups, 8, 1),
+        maxPages: pickSearchNum(opts.searchPages, 8, 1),
+        stopHits: pickSearchNum(opts.searchStopHits, 3, 0),
+        gapStart: pickSearchNum(opts.searchGapStart, PRICE_GAP_MS.search, 0),
+        gapFloor: pickSearchNum(opts.searchGapFloor, 700, 0),
+        gapStep: pickSearchNum(opts.searchGapStep, 200, 0),
+        rampEvery: pickSearchNum(opts.searchRampEvery, 2, 1),
+      };
 
       // 按 appid|名称 去重分组：members 共享同一次查询结果
       const groups = [];
@@ -660,8 +790,8 @@
 
       // 优先级调度（v1.0.5）：面板传入当前可视/已选卡片对应的组 key，
       // 这些组排到队列最前 —— 首屏几秒内出价，其余继续后台抓。
+      const prioIdx = new Map();
       if (Array.isArray(opts.priority) && opts.priority.length) {
-        const prioIdx = new Map();
         opts.priority.forEach((k, i) => { if (!prioIdx.has(String(k))) prioIdx.set(String(k), i); });
         todo.sort((a, b) =>
           (prioIdx.has(a.key) ? prioIdx.get(a.key) : prioIdx.size + 1) -
@@ -677,6 +807,7 @@
       const PENALTY_MAX_MS = 900;
       const PENALTY_DECAY_PER_S = 100;
       const rlState = {
+        search: { pen: 0, raisedAt: 0, decidedAt: 0 },
         orderbook: { pen: 0, raisedAt: 0, decidedAt: 0 },
         priceoverview: { pen: 0, raisedAt: 0, decidedAt: 0 },
       };
@@ -694,11 +825,14 @@
         }
       }
       function decayPenalty(now) {
+        decayOne(rlState.search, now);
         decayOne(rlState.orderbook, now);
         decayOne(rlState.priceoverview, now);
       }
 
-      const gap = { orderbook: PRICE_GAP_MS.orderbook, priceoverview: PRICE_GAP_MS.priceoverview };
+      const gap = { search: searchCfg.gapStart,
+                    orderbook: PRICE_GAP_MS.orderbook, priceoverview: PRICE_GAP_MS.priceoverview };
+      let searchStreak = 0;
       const OB_GAP_FLOOR_MS = 100, OB_GAP_STEP_MS = 20, OB_GAP_RAMP_EVERY = 6;
       let obStreak = 0;
       function noteOrderbookOk() {
@@ -722,6 +856,10 @@
         if (endpoint && Object.prototype.hasOwnProperty.call(endpointBlockedUntil, endpoint)) {
           endpointBlockedUntil[endpoint] = Math.max(
             endpointBlockedUntil[endpoint], now + (Number(raMs) || 0));
+        }
+        if (!endpoint || endpoint === 'search') {
+          gap.search = searchCfg.gapStart;
+          searchStreak = 0;
         }
         if (!endpoint || endpoint === 'orderbook') {
           gap.orderbook = PRICE_GAP_MS.orderbook;
@@ -752,6 +890,98 @@
           }
           lastFetchAt[endpoint] = now;
           return;
+        }
+      }
+
+      // ===== v1.9 批量搜索扫描 =====
+      // 热门列表一页最多 100 件，命中即写价并落缓存；任何搜索异常只降级回原逐件链路。
+      // 关键约束：绝不根据搜索“没命中/0 挂单”判 no_market，也不保留旧价（clearPendingGroup 已先清）。
+      async function searchScan() {
+        if (!searchCfg.enabled) return;
+        const byApp = new Map();
+        todo.forEach((g) => {
+          if (g.resolved) return;
+          const appid = String(g.ref.appid);
+          let arr = byApp.get(appid);
+          if (!arr) { arr = []; byApp.set(appid, arr); }
+          arr.push(g);
+        });
+        const targets = [];
+        byApp.forEach((list, appid) => {
+          if (list.length < searchCfg.minGroups) return;
+          let best = 1e9;
+          list.forEach((g) => {
+            const p = prioIdx.get(g.key);
+            if (p != null && p < best) best = p;
+          });
+          targets.push({ appid, list, best });
+        });
+        // 可视/已选卡片所在分类先扫，避免多分类时首屏等待
+        targets.sort((a, b) => a.best - b.best);
+
+        for (let ti = 0; ti < targets.length; ti++) {
+          if (abortRequested || circuitOpen) return;
+          const appid = targets[ti].appid;
+          const needed = new Map();
+          const neededNorm = new Map();
+          targets[ti].list.forEach((g) => {
+            if (g.resolved) return;
+            const gname = String(g.ref.name || '');
+            if (!gname) return;
+            needed.set(gname, g);
+            const nk = normMarketName(gname);
+            if (!neededNorm.has(nk)) neededNorm.set(nk, g);
+          });
+          let start = 0;
+          for (let page = 0; page < searchCfg.maxPages && needed.size > 0; page++) {
+            if (abortRequested || circuitOpen) return;
+            await throttleSlot('search');
+            if (abortRequested || circuitOpen) return;
+            const url = '/market/search/render/?query=&start=' + start +
+                        '&count=' + SEARCH_PAGE_SIZE + '&search_descriptions=0' +
+                        '&sort_column=popular&sort_dir=desc&appid=' + encodeURIComponent(appid) +
+                        '&norender=1';
+            let r;
+            try {
+              r = await jsonFetch(url, { headers: { 'X-Requested-With': 'XMLHttpRequest' } }, 'search');
+            } catch (e) { return; }
+            // 搜索请求在途时用户点停止：不再应用这一页结果，也不再翻页/落缓存
+            if (abortRequested || circuitOpen) return;
+            if (!r || r.__rateLimited || r.__circuit) return;
+            const parsed = parseSearchBody(r);
+            if (!parsed) return; // 非 JSON / 非 success / 结构异常：回退 orderbook，不判登录失效
+            run.search_pages++;
+            searchStreak++;
+            if (searchStreak % searchCfg.rampEvery === 0 && gap.search > searchCfg.gapFloor) {
+              gap.search = Math.max(searchCfg.gapFloor, gap.search - searchCfg.gapStep);
+            }
+            let hits = 0;
+            for (let ri = 0; ri < parsed.rows.length; ri++) {
+              const row = parsed.rows[ri];
+              if (!row.hash_name || !(row.sell_price > 0)) continue;
+              const g = needed.get(row.hash_name) || neededNorm.get(normMarketName(row.hash_name));
+              if (!g || g.resolved) continue;
+              const val = { lowest: row.sell_price, buy_price: 0 };
+              writeMemo(g.key, val);
+              cacheDirty = true;
+              applyGroup(g, val);
+              g.resolved = true; g.state = 'priced';
+              done += g.members.length;
+              run.search_hits += g.members.length;
+              hits++;
+              const gname = String(g.ref.name || '');
+              needed.delete(gname);
+              neededNorm.delete(normMarketName(gname));
+              if (onProgress) onProgress(done, total, g.ref);
+            }
+            if (!needed.size) break;
+            const pageSize = parsed.pagesize > 0 ? parsed.pagesize : SEARCH_PAGE_SIZE;
+            const got = parsed.rows.length;
+            if (got < pageSize || (parsed.total_count > 0 && start + pageSize >= parsed.total_count)) break;
+            // 命中太少或剩余太少：继续翻页的收益不如交给 orderbook 并发抓取
+            if (hits <= searchCfg.stopHits || needed.size <= searchCfg.stopHits) break;
+            start += pageSize;
+          }
         }
       }
 
@@ -905,7 +1135,8 @@
       // 避免上一轮累计的退避把恢复阶段拖慢；面板侧还有 3 次自动补抓兜底。
       const resumeDelays = (Array.isArray(opts.resumeDelays) && opts.resumeDelays.length)
         ? opts.resumeDelays.map(Number) : [8000, 12000, 16000, 24000];
-      let pending = todo;
+      await searchScan();
+      let pending = todo.filter((g) => !g.resolved);
       while (pending.length && !abortRequested) {
         if (run.rounds >= 1) {
           const delay = resumeDelays[run.rounds - 1];
@@ -924,6 +1155,8 @@
         pending = todo.filter((g) => !g.resolved);
       }
 
+      // 搜索扫描可能未进入 worker 轮次就完成全部组：结束前统一落盘（中止时也保存已取到的价）
+      if (cacheDirty) { savePriceCache(); cacheDirty = false; }
       run.circuit_open = circuitOpen;
       run.aborted = abortRequested;
       // 最终统计按组状态汇总：续抓轮里先失败后成功的组只计成功，不重复计数

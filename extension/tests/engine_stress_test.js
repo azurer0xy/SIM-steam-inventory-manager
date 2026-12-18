@@ -35,12 +35,17 @@ function makeEnv(opts = {}) {
   const state = {
     sellCalls: [],          // 每次 sellitem 提交的 body
     priceCalls: 0,
+    orderbookCalls: 0,
+    searchCalls: 0,
+    searchUrls: [],
+    searchHeaders: [],
     inventoryCalls: 0,
     sellHandler: opts.sellHandler || null,   // (body, n) -> response 对象
     priceHandler: opts.priceHandler || null, // (url, n) -> response 对象（可含 __httpStatus）
     inventoryResponse: opts.inventoryResponse || null,
     inventoryHandler: opts.inventoryHandler || null,   // (url, n) -> 分页响应
     orderbookHandler: opts.orderbookHandler || null,   // (url) -> orderbook 响应
+    searchHandler: opts.searchHandler || null,         // (url, n) -> search/render 响应
     headers: opts.headers || {},             // 模拟 Retry-After 等响应头
   };
 
@@ -50,8 +55,8 @@ function makeEnv(opts = {}) {
       status: status,
       headers: { get: (k) => (state.headers[k] != null ? state.headers[k] : null) },
       json: async () => {
-        // 模拟真实 429 响应体不是 JSON 的情况
-        if (status === 429 && obj && obj.__notJson) {
+        // 模拟风控/错误页返回 HTML（任意状态码都可能不是 JSON）
+        if (obj && obj.__notJson) {
           throw new Error('Unexpected token < in JSON at position 0');
         }
         return obj;
@@ -71,7 +76,15 @@ function makeEnv(opts = {}) {
         : { success: true };
       return makeResponse(r && r.__httpStatus ? r.body : r, r && r.__httpStatus);
     }
+    if (url.indexOf('/market/search/render/') !== -1) {
+      state.searchCalls++;
+      state.searchUrls.push(url);
+      if (options && options.headers) state.searchHeaders.push(options.headers);
+      const r = state.searchHandler ? state.searchHandler(url, state.searchCalls) : { success: false };
+      return makeResponse(r && r.__httpStatus ? r.body : r, r && r.__httpStatus);
+    }
     if (url.indexOf('/market/orderbook/') !== -1) {
+      state.orderbookCalls++;
       // 默认无数据 -> 引擎回退 priceoverview；可用 orderbookHandler 覆盖测主路径
       const r = state.orderbookHandler ? state.orderbookHandler(url) : { success: false };
       return makeResponse(r && r.__httpStatus ? r.body : r, r && r.__httpStatus);
@@ -1238,6 +1251,158 @@ async function run() {
     const env = makeEnv();
     const r2 = await env.api.cancel('');
     assert(r2.success === false && /listingId/.test(r2.message || ''), '缺 listingId 应直接拒绝, 实际 ' + JSON.stringify(r2));
+  });
+
+  await test('v1.9 批量搜索扫描：一页命中全部物品，覆盖旧价/旧 no_market，不再请求 orderbook', async () => {
+    const names = Array.from({ length: 10 }, (_, i) => 'ScanItem' + i);
+    let progress = 0;
+    const env = makeEnv({
+      searchHandler: () => ({
+        success: true, start: 0, pagesize: 100, total_count: 10,
+        results: names.map((n, i) => ({ hash_name: n, sell_price: 1000 + i * 100, sell_listings: 3 })),
+      }),
+    });
+    const items = names.map((n, i) => ({
+      appid: '730', contextid: '2', name: n, assetid: 's' + i,
+      lowest: 9999, buy_price: 888, no_market: true,
+    }));
+    await env.api.fetchPrices(items, 4, (d) => { if (d > progress) progress = d; },
+      { searchGapStart: 1, searchGapFloor: 1 });
+    assert(env.state.searchCalls === 1, '应只扫 1 页, 实际 ' + env.state.searchCalls);
+    assert(env.state.orderbookCalls === 0 && env.state.priceCalls === 0,
+      '搜索命中后不应再请求 orderbook/priceoverview');
+    assert(items.every((it, i) => it.lowest === 1000 + i * 100 && it.no_market === false && it.buy_price === null),
+      '搜索价格应写回整组并清理旧价/旧无价标记: ' + JSON.stringify(items[0]));
+    const run = env.api.lastPriceRun;
+    assert(run.search_pages === 1 && run.search_hits === 10 && run.priced === 10 && run.failed === 0,
+      '统计应记录搜索页/命中并全部计价: ' + JSON.stringify(run));
+    assert(progress === 10, 'onProgress 应回调到 10, 实际 ' + progress);
+    assert(env.state.searchUrls[0].indexOf('sort_column=popular') !== -1 &&
+      env.state.searchUrls[0].indexOf('count=100') !== -1 &&
+      env.state.searchUrls[0].indexOf('norender=1') !== -1,
+      '搜索 URL 参数应正确: ' + env.state.searchUrls[0]);
+    assert(env.state.searchHeaders[0] && env.state.searchHeaders[0]['X-Requested-With'] === 'XMLHttpRequest',
+      '搜索请求应带 X-Requested-With 头');
+    const saved = env.sandbox.sessionStorage.getItem('__sbs_price_cache__');
+    assert(saved && saved.indexOf('ScanItem0') !== -1, '搜索命中价格应写入 sessionStorage 缓存');
+  });
+
+  await test('v1.9 小分类跳过搜索扫描：7 组 < 8 直接走 orderbook', async () => {
+    const env = makeEnv({
+      searchHandler: () => { throw new Error('小分类不应搜索'); },
+      orderbookHandler: () => ({ success: true, data: { amtMinSellOrder: '777' } }),
+    });
+    const items = mkItems(7);
+    await env.api.fetchPrices(items, 4, null, { searchGapStart: 1, searchGapFloor: 1 });
+    assert(env.state.searchCalls === 0, '小分类不应发搜索请求');
+    assert(env.state.orderbookCalls === 7, '7 件均应走 orderbook, 实际 ' + env.state.orderbookCalls);
+    assert(items.every((it) => it.lowest === 777), 'orderbook 价格应正确');
+  });
+
+  await test('v1.9 搜索返回非 JSON：只关闭搜索并回退 orderbook，不判整轮失效', async () => {
+    const env = makeEnv({
+      searchHandler: () => ({ __notJson: true }),
+      orderbookHandler: () => ({ success: true, data: { amtMinSellOrder: '888' } }),
+    });
+    const items = mkItems(8).concat(mkItems(8).map((it, i) => Object.assign({}, it,
+      { name: 'Other' + i, assetid: 'b' + i, appid: '570' })));
+    await env.api.fetchPrices(items, 4, null, { searchGapStart: 1, searchGapFloor: 1 });
+    assert(env.state.searchCalls === 1, '首个分类非 JSON 后应关闭扫描，不再扫其他分类, 实际 ' + env.state.searchCalls);
+    assert(env.state.orderbookCalls === 16, '16 件应全部回退 orderbook, 实际 ' + env.state.orderbookCalls);
+    assert(items.every((it) => it.lowest === 888 && it.no_market !== true), '回退后应全部拿到价格');
+    const run = env.api.lastPriceRun;
+    assert(run.priced === 16 && run.failed === 0 && run.search_pages === 0,
+      '非 JSON 不应算搜索页/失败: ' + JSON.stringify(run));
+  });
+
+  await test('v1.9 搜索 429：立即回退 orderbook，不阻塞、不熔断、不误判 no_market', async () => {
+    const env = makeEnv({
+      searchHandler: () => ({ __httpStatus: 429, body: {} }),
+      orderbookHandler: () => ({ success: true, data: { amtMinSellOrder: '666' } }),
+    });
+    const items = mkItems(8);
+    const t0 = Date.now();
+    await env.api.fetchPrices(items, 4, null, { searchGapStart: 1, searchGapFloor: 1 });
+    const elapsed = Date.now() - t0;
+    assert(env.state.searchCalls === 1, '搜索 429 后不应反复重试搜索, 实际 ' + env.state.searchCalls);
+    assert(env.state.orderbookCalls === 8, '应立即回退 orderbook 处理 8 件, 实际 ' + env.state.orderbookCalls);
+    assert(items.every((it) => it.lowest === 666 && it.no_market !== true), 'orderbook 应补齐全部价格');
+    assert(env.api.lastPriceRun.circuit_open === false, '搜索 429 不应熔断');
+    assert(elapsed < 5000, '不应等待搜索冷却阻塞 orderbook, 实际 ' + elapsed + 'ms');
+  });
+
+  await test('v1.9 搜索多页：命中多继续翻页，低命中页停扫并把剩余交回 orderbook', async () => {
+    const names = Array.from({ length: 12 }, (_, i) => 'PItem' + i);
+    const filler = (n) => Array.from({ length: n }, (_, i) => ({ hash_name: 'Filler' + i, sell_price: 1 }));
+    const env = makeEnv({
+      searchHandler: (url, n) => {
+        if (n === 1) {
+          return { success: true, start: 0, pagesize: 100, total_count: 5000,
+            results: names.slice(0, 5).map((nm, i) => ({ hash_name: nm, sell_price: 2000 + i * 10 }))
+              .concat(filler(95)) };
+        }
+        return { success: true, start: 100, pagesize: 100, total_count: 5000,
+          results: [{ hash_name: names[5], sell_price: 2050 }].concat(filler(99)) };
+      },
+      orderbookHandler: () => ({ success: true, data: { amtMinSellOrder: '777' } }),
+    });
+    const items = names.map((n, i) => ({ appid: '730', contextid: '2', name: n, assetid: 'p' + i, lowest: null }));
+    await env.api.fetchPrices(items, 4, null, { searchGapStart: 1, searchGapFloor: 1 });
+    assert(env.state.searchCalls === 2, '第 1 页 5 命中 >3 应翻第 2 页, 实际 ' + env.state.searchCalls);
+    assert(env.state.searchUrls[1].indexOf('start=100') !== -1, '第 2 页 start 应为 100');
+    assert(env.state.orderbookCalls === 6, '第 2 页仅 1 命中应停扫，剩余 6 件走 orderbook, 实际 ' + env.state.orderbookCalls);
+    assert(items.slice(0, 6).every((it, i) => it.lowest === (i < 5 ? 2000 + i * 10 : 2050)), '前 6 件应为搜索价');
+    assert(items.slice(6).every((it) => it.lowest === 777), '后 6 件应为 orderbook 价');
+    assert(env.api.lastPriceRun.search_hits === 6 && env.api.lastPriceRun.search_pages === 2,
+      '搜索统计应为 6 命中 / 2 页: ' + JSON.stringify(env.api.lastPriceRun));
+  });
+
+  await test('v1.9 搜索分类顺序遵循 priority；results_html 旧格式可兜底解析', async () => {
+    const env = makeEnv({
+      searchHandler: (url, n) => {
+        if (url.indexOf('appid=570') !== -1 && n === 1) {
+          return { success: true, start: 0, pagesize: 100, total_count: 8,
+            results: Array.from({ length: 8 }, (_, i) => ({ hash_name: 'B' + i, sell_price: 500 + i })) };
+        }
+        return { success: true, start: 0, pagesize: 1, total_count: 8,
+          results_html: '<a class="market_listing_row_link" data-hash-name="A0" href="/market/listings/730/A0">' +
+            '<span class="market_listing_price_with_fee">$12.34</span></a>' };
+      },
+      orderbookHandler: () => ({ success: true, data: { amtMinSellOrder: '321' } }),
+    });
+    const items = Array.from({ length: 8 }, (_, i) => ({ appid: '730', contextid: '2', name: 'A' + i, assetid: 'a' + i, lowest: null }))
+      .concat(Array.from({ length: 8 }, (_, i) => ({ appid: '570', contextid: '2', name: 'B' + i, assetid: 'b' + i, lowest: null })));
+    await env.api.fetchPrices(items, 4, null, {
+      searchGapStart: 1, searchGapFloor: 1, priority: ['570|B0'],
+    });
+    assert(env.state.searchCalls === 2, '两个分类均满足阈值，应各扫 1 页');
+    assert(env.state.searchUrls[0].indexOf('appid=570') !== -1, 'priority 所在分类应最先扫描');
+    assert(env.state.searchUrls[1].indexOf('appid=730') !== -1, '另一分类随后扫描');
+    assert(items[8].lowest === 500, 'appid 570 组应由 results[] 命中 500');
+    assert(items[0].lowest === 1234, 'results_html 旧格式应解析出 $12.34=1234, 实际 ' + items[0].lowest);
+    assert(env.state.orderbookCalls === 7, 'results_html 仅命中 1 件，剩余 7 件走 orderbook, 实际 ' + env.state.orderbookCalls);
+  });
+
+  /* ---------------------------------------------------------------- */
+  await test('v1.9 搜索请求在途时 stop()：不应用该页结果、不翻页、不自动续抓', async () => {
+    let apiRef = null;
+    const names = Array.from({ length: 8 }, (_, i) => 'StopSearch' + i);
+    const env = makeEnv({
+      searchHandler: () => {
+        if (apiRef) apiRef.stop();
+        return { success: true, start: 0, pagesize: 100, total_count: 8,
+          results: names.map((n) => ({ hash_name: n, sell_price: 1234 })) };
+      },
+      orderbookHandler: () => { throw new Error('stop 后不应再走 orderbook'); },
+    });
+    apiRef = env.api;
+    const items = names.map((n, i) => ({ appid: '730', contextid: '2', name: n, assetid: 'st' + i, lowest: null }));
+    await env.api.fetchPrices(items, 4, null, { searchGapStart: 1, searchGapFloor: 1 });
+    assert(env.state.searchCalls === 1, '只应发出 1 次搜索请求, 实际 ' + env.state.searchCalls);
+    assert(env.state.orderbookCalls === 0 && env.state.priceCalls === 0, 'stop 后不应再走逐件链路');
+    assert(items.every((it) => it.lowest == null && it.no_market !== true), '在途页结果不应落价');
+    assert(env.api.lastPriceRun.aborted === true && env.api.lastPriceRun.search_pages === 0,
+      '应记录中止且未计入搜索页: ' + JSON.stringify(env.api.lastPriceRun));
   });
 
   /* ---------------------------------------------------------------- */

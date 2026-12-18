@@ -82,7 +82,7 @@ def main():
         results.append(msg)
 
     manifest = json.loads((ROOT / "manifest.json").read_text(encoding="utf-8"))
-    check(manifest["version"] == "1.8", "manifest 版本为 1.8: " + manifest["version"])
+    check(manifest["version"] == "1.9", "manifest 版本为 1.9: " + manifest["version"])
 
     with tempfile.TemporaryDirectory(prefix="sbs-v17-") as profile, sync_playwright() as p:
         kwargs = dict(user_data_dir=profile, headless=True,

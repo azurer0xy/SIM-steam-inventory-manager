@@ -732,7 +732,7 @@
   let autoResumeTimer = null;
   // v1.5：确认上架弹窗上下文（打开时快照，取消/确认后清空）
   let confirmCtx = null;
-  $('ver').textContent = 'v' + ((window.SteamSeller && window.SteamSeller.meta.version) || '1.8');
+  $('ver').textContent = 'v' + ((window.SteamSeller && window.SteamSeller.meta.version) || '1.9');
 
   // ---- v1.0.8 中英双语 ----
   // 规范：代码里一律写中文源串；L() 按当前语言翻译。静态节点在初始化时记录原文，
@@ -1815,8 +1815,8 @@
     const targets = items.filter((i) => i.sellable !== false);
     // 优先级：当前展示（可视筛选后）的种先抓 —— 首屏卡片几秒内出价
     const prioKeys = Array.from(new Set(shownItems().map((i) => String(i.appid) + '|' + i.name)));
-    log(T(`抓取 ${targets.length} 件底价…（同名去重 / orderbook 200ms→100ms 自适应提速 / 并发 4，可视卡片优先，可点停止中止）`,
-      `Fetching prices for ${targets.length} items… (same-name dedupe / adaptive 200ms→100ms orderbook pace / 4 workers, visible cards first, Stop to abort)`));
+    log(T(`抓取 ${targets.length} 件底价…（批量搜索优先 / orderbook 自适应提速 / 可视卡片优先，可停止）`,
+      `Fetching prices for ${targets.length} items… (bulk search first / adaptive orderbook pace / visible cards first, Stop to abort)`));
     let last = 0;
     $('price').textContent = T('抓底价 ', 'Fetching ') + '0/' + targets.length;
     showProgress(L('抓取 ') + L('件底价…'), 0);
