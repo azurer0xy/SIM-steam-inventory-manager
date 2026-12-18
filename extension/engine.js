@@ -329,7 +329,7 @@
 
   const api = {
     meta: {
-      version: '1.1.4',
+      version: '1.2',
       currency_code: currencyCode,
       currency_name: currencyName,
       price_unit: priceUnit,

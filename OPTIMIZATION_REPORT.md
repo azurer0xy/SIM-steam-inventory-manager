@@ -1,4 +1,4 @@
-# SIM 抓取优化报告（v1.0.1 → v1.1.4 Beta）
+# SIM 抓取优化报告（v1.0.1 → v1.2）
 
 针对 `azurer0xy/steam-inventory-manager`（SIM）的**底价抓取**与**图片抓取**策略/速度优化，已完成三轮"分析 → 修复 → 优化 → 重复测试"全流程。
 
@@ -148,7 +148,7 @@
 
 - `extension/engine.js` —— 分级节流、缓存批量落盘、TTL 分层、续抓冷却、penalty 竞态修复、**软失败误计提速 bug 修复**、版本号
 - `extension/panel.js` —— 图片 CDN 失败回退、回退 bug 修复、双 CDN 预热、首屏 eager 加载、**可见续抓按钮 + 自动化补抓兜底**
-- `extension/manifest.json` —— 版本号（**1.1.4 Beta**，续抓修复并入此 beta 版发布）
+- `extension/manifest.json` —— 版本号（**1.2 正式版**；续抓修复先在 v1.1.4 Beta 验证，后随 v1.2 转正）
 - `extension/tests/engine_stress_test.js` —— 新增分级节流、TTL 分层、**软失败不提速**回归测试
 
 ## 十二、第五轮：修复"自动化后抓不全无法续抓"（并入 v1.1.4 Beta）
@@ -182,4 +182,4 @@ v1.0.8 起把手动的「抓底价」按钮 `#price` 隐藏，自动化流程 `t
 | 面板加载验证（真实 Chromium） | **5/5**：无 JS 异常、按钮正确注入、版本号 1.1.4 |
 | 语法检查 | 全部 OK |
 
-> 本轮修复已并入 **v1.1.4 Beta** 发布，覆盖原 v1.1.4 beta 附件。稳定版仍为 v1.1.3。
+> 本轮修复先在 **v1.1.4 Beta** 验证，现已随 **v1.2 正式版**发布（prerelease=false，成为 latest 稳定版）。
