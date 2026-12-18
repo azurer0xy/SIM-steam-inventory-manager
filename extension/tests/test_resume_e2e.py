@@ -60,7 +60,7 @@ def main():
         assert cond, msg
         results.append(msg)
     with tempfile.TemporaryDirectory(prefix="sbs-resume-") as profile, sync_playwright() as p:
-        kwargs = dict(user_data_dir=profile, headless=False,
+        kwargs = dict(user_data_dir=profile, headless=True,
                       args=[f"--disable-extensions-except={EXT}", f"--load-extension={EXT}", "--no-sandbox"])
         exe = edge_executable()
         if exe: kwargs["executable_path"] = exe
@@ -69,26 +69,38 @@ def main():
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.route("**/*", handler)
+        # v1.1.3：开页即自动抓库存 + 底价，包装必须在页面加载前注入（page.evaluate 太晚）。
+        # 拦截 window.SteamSeller 赋值，把续抓冷却压到 100ms×4，避免等默认 60s（不改产品代码）。
+        page.add_init_script("""(function () {
+          var _s;
+          Object.defineProperty(window, 'SteamSeller', {
+            configurable: true,
+            get: function () { return _s; },
+            set: function (v) {
+              _s = v;
+              if (v && v.fetchPrices) {
+                var orig = v.fetchPrices.bind(v);
+                v.fetchPrices = function (items, c, p, o) {
+                  return orig(items, c, p, Object.assign({}, o, { resumeDelays: [100,100,100,100] }));
+                };
+              }
+            }
+          });
+        })();""")
         page.goto("https://steamcommunity.com/my/inventory/#730_2", wait_until="domcontentloaded", timeout=30000)
-        page.wait_for_timeout(2500)
-        # 把续抓冷却压到 100ms×4，避免测试等 60s（仅测试内包装，不改产品代码）
-        page.evaluate("""() => {
-          const s = window.SteamSeller;
-          const orig = s.fetchPrices.bind(s);
-          s.fetchPrices = (items, concurrent, onProgress, opts) =>
-            orig(items, concurrent, onProgress, Object.assign({}, opts, {resumeDelays:[100,100,100,100]}));
-        }""")
+        page.wait_for_timeout(4000)
         host = page.locator("#__sbs_host__")
         host.locator("css=#fab").click()
         page.wait_for_timeout(300)
         # 开库存页自动抓库存
         check("抓到 1 件可售物品" in host.locator("css=#log").inner_text(), "自动抓库存")
-        # 应用筛选 → 自动抓底价（首轮全部失败）
-        host.locator("css=#filterbtn").evaluate("el=>el.click()")
-        host.locator("css=#filterapply").evaluate("el=>el.click()")
-        host.locator("css=#log").wait_for(state="attached")
-        page.wait_for_timeout(5000)
-        log = host.locator("css=#log").inner_text()
+        # 开页即自动抓底价（首轮全部失败 → 续抓用尽）。轮询等日志出现，避免固定等待不够
+        log = ""
+        for _ in range(30):
+            log = host.locator("css=#log").inner_text()
+            if "仍未取到" in log or "底价结束" in log:
+                break
+            page.wait_for_timeout(500)
         check("仍未取到" in log or "底价结束" in log, "续抓轮次用尽后日志提示失败件")
         check(host.locator("css=.card .sellone").first.is_disabled(), "失败件出售按钮禁用")
         # 关键：再点「应用筛选」应能补抓（按钮已隐藏，这是唯一入口）
