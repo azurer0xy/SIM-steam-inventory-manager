@@ -969,6 +969,32 @@ async function run() {
     assert(Array.isArray(inv), '最终应返回库存数组');
   });
 
+  await test('orderbook 限流软失败不计入提速：连续软失败后恢复成功仍从 ~250ms 起步（v1.1.4 bug 回归）', async () => {
+    // bug：旧实现在 HTTP 层用 `!d || !d.__httpStatus` 判定提速成功，把 success:false
+    // 软失败（HTTP 200 的限流软信号）也算成成功，导致间隔一路降到 150ms —— 越限流越快。
+    // 修复后仅有效业务应答计入，故大量软失败后切到成功仍应从 250ms 档起步。
+    const stamps = [];
+    let obN = 0;
+    const SOFT = 40;
+    const env = makeEnv({
+      orderbookHandler: () => {
+        obN++;
+        stamps.push(Date.now());
+        return obN <= SOFT ? { success: false } : { success: true, data: { amtMinSellOrder: '1000' } };
+      },
+      priceHandler: () => ({ success: true, lowest_price: '$10.00' }),
+    });
+    const items = mkItems(SOFT + 12);
+    items.forEach((it, i) => { it.lowest = null; it.name = 'SP_' + i; });
+    await env.api.fetchPrices(items, 1, null, { resumeDelays: [1] });
+    // 切换后的有效成功阶段（obN > SOFT）的 orderbook 间隔
+    const after = stamps.slice(SOFT + 1);
+    const gaps = after.slice(1).map((t, i) => t - after[i]);
+    const first4avg = gaps.slice(0, 4).reduce((a, b) => a + b, 0) / Math.min(4, gaps.length);
+    assert(first4avg >= 225,
+      '软失败不应触发提速，恢复成功后起步间隔应 >=225ms（250ms 档），实际 ' + Math.round(first4avg) + 'ms');
+  });
+
   /* ---------------------------------------------------------------- */
   const failed = results.filter((r) => !r.ok);
   console.log('\n=== 结果：' + (results.length - failed.length) + '/' + results.length + ' 通过 ===');

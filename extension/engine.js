@@ -329,7 +329,7 @@
 
   const api = {
     meta: {
-      version: '1.1.3',
+      version: '1.1.4',
       currency_code: currencyCode,
       currency_name: currencyName,
       price_unit: priceUnit,
@@ -561,7 +561,9 @@
       function noteThrottled() {
         penalty = Math.min(penalty + 1500, 5000);
         penaltyRaisedAt = Date.now();
-        // 限流即回滚提速：间隔立即回到保守档，连续成功计数清零
+        // 限流即回滚提速：间隔立即回到保守档，连续成功计数清零。
+        // 实测 429 的 jsonFetch 内部 Retry-After 等待（约 2s）会让 penalty 在冷却窗口内
+        // 自然衰减，恢复阶段从 250ms 档重新爬坡即可，这里保持保守不再放宽。
         gap.orderbook = PRICE_GAP_MS.orderbook; obStreak = 0;
       }
       function noteSuccess(nowTs) {
@@ -616,14 +618,18 @@
           const qp = JSON.stringify([isNaN(appidForQp) ? item.appid : appidForQp, item.name]);
           const d = await jsonFetch('/market/orderbook/?q=Load&qp=' + encodeURIComponent(qp));
           if (d && d.__httpStatus === 429) noteThrottled();
-          // 200 正常应答才计入提速连续成功（无 __httpStatus 即 HTTP 200；熔断短路/4xx 不计）
-          else if (!d || !d.__httpStatus) noteOrderbookOk();
+          // 提速连续成功只在「orderbook 真正有效应答」时累加（v1.1.4 bug 修复）：
+          // 旧实现在 HTTP 层用 `!d || !d.__httpStatus` 判定，把 success:false 的限流软失败、
+          // 熔断短路(__circuit/__httpStatus:0)、空响应都算成成功 —— 限流时反而加速，
+          // 与注释「200 正常应答才计入」矛盾，越撞限流越快。改为在下方业务解析
+          // 确认有效应答（d.success 且 node 存在且内层 success!==false）后才 noteOrderbookOk。
           // SEE buildOrderBook 读的是 response.data.data（jQuery /ajax 对 orderbook
           // 会再包一层），但不同 Steam 端点版本也可能只有一层 data —— 两种都支持，
           // 之前的 bug 就是只读了一层导致主路径永远失败、静默回退 priceoverview。
           const node = d && d.data && d.data.data ? d.data.data : (d && d.data);
           // SEE buildOrderBook 同时校验内层 success；内层明示失败时不当作有效底价。
           if (d && d.success && node && node.success !== false) {
+            noteOrderbookOk(); // 仅有效业务应答计入提速阶梯
             const low = parseInt(node.amtMinSellOrder != null ? node.amtMinSellOrder
               : node.lowest_sell_order, 10);
             if (!isNaN(low) && low > 0) {
