@@ -189,8 +189,42 @@ def main():
             }""")
         page.wait_for_timeout(300)
         shot("panel_sell_success.png", to_top=False)
-        print("shot3 ok, sell requests:", len(SELL_REQUESTS))
+        print("shot3 ok (zh), sell requests:", len(SELL_REQUESTS))
         print("log tail:", log_text[-300:])
+
+        # ===== 英文截图：切 localStorage 语言后重载，重走同样流程 =====
+        page.evaluate("localStorage.setItem('sim_lang','en')")
+        page.goto("https://steamcommunity.com/market/", wait_until="domcontentloaded", timeout=30000)
+        page.wait_for_timeout(1500)
+        host = page.locator("#__sbs_host__")
+        host.locator("css=#fab").click()
+        page.wait_for_timeout(300)
+        host.locator("css=#inv").evaluate("el=>el.click()")
+        page.wait_for_timeout(900)
+        host.locator("css=#price").evaluate("el=>el.click()")
+        page.wait_for_timeout(7000)
+        shot("panel_items_prices_en.png")
+        print("shot1 ok (en)")
+        host.locator("css=#catfilter").evaluate("el=>{el.value='case';el.dispatchEvent(new Event('change',{bubbles:true}))}")
+        page.wait_for_timeout(700)
+        shot("panel_cases_filter_en.png")
+        host.locator("css=#catfilter").evaluate("el=>{el.value='all';el.dispatchEvent(new Event('change',{bubbles:true}))}")
+        page.wait_for_timeout(400)
+        print("shot2 ok (en)")
+        host.locator("css=.card .sellone").first.click()
+        page.wait_for_timeout(10000)
+        page.evaluate(
+            """() => {
+              const h = document.querySelector('#__sbs_host__');
+              const p = h.shadowRoot.querySelector('.panel');
+              p.scrollTop = p.scrollHeight;
+              const b = h.shadowRoot.querySelector('.body') ||
+                        h.shadowRoot.querySelector('.panel > div:last-child');
+              if (b) b.scrollTop = b.scrollHeight;
+            }""")
+        page.wait_for_timeout(300)
+        shot("panel_sell_success_en.png", to_top=False)
+        print("shot3 ok (en), total sell requests:", len(SELL_REQUESTS))
         ctx.close()
 
 
