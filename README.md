@@ -2,11 +2,13 @@
 
 > A browser extension that sells Steam inventory items in bulk. The engine runs **inside** `steamcommunity.com` pages, so same-origin requests carry your existing login — **no backend, no proxy, no API key, no desktop app**. Just your own browser on your home network.
 
-![version](https://img.shields.io/badge/version-1.9-blue)
+![version](https://img.shields.io/badge/version-1.3_Beta-yellow)
 ![platform](https://img.shields.io/badge/platform-Chrome%20%7C%20Edge%20%7C%20Firefox-7289da)
 ![manifest](https://img.shields.io/badge/manifest-V3-orange)
 
 **English** · [简体中文](#简体中文)
+
+> **⚠️ v1.3 Beta pre-release: this build may be unstable or not work properly. Most users should keep using the [v1.2 stable release](https://github.com/azurer0xy/SIM-steam-inventory-manager/releases/tag/v1.2).**
 
 ---
 
@@ -17,14 +19,14 @@
 | **Auto inventory load** | Open the selected game's inventory page and the first step — inventory fetching — runs automatically. Unsellable / untradable items are hidden and counted by reason. |
 | **Real inventory categories** | Reads Steam's `g_rgAppContextData` (or fetches the inventory HTML same-origin) and lists only categories you actually own (`asset_count > 0`); switching a category re-fetches its inventory and prices immediately. |
 | **Auto prices after filtering** | Confirm the filter drawer and market prices are fetched automatically. A progress bar keeps you informed the whole time. |
-| **Market price engine** | v1.9 bulk search scan first for categories with ≥8 pending stacks (up to 100 items/page, low-hit stop); remaining items use two-layer `/market/orderbook` with `priceoverview` fallback. Identical names fetched once; search/request failures are never misread as "no market price". |
+| **Market price engine** | Bulk search scan first for categories with ≥8 pending stacks (up to 100 items/page, low-hit stop); remaining items use two-layer `/market/orderbook` with `priceoverview` fallback. Identical names fetched once; search/request failures are never misread as "no market price". |
 | **Prices never lost, never stale** | Fetched prices are written to `sessionStorage` immediately and survive refresh; 5-minute TTL, expired prices are re-fetched at latest value. |
 | **Auto resume** | Items not fetched in one pass are retried after cooldown rounds (8s → 12s → 16s → 24s, up to 4 rounds), stoppable anytime; re-running only fetches the missing ones. |
 | **Bulk listing** | Tick multiple cards and "sell selected", or sell a single kind; per-card custom quantity; everything is submitted one item at a time with randomized intervals. |
 | **Follow the market** | Lists at the lowest current asking price by default (undercut 0); adjustable undercut and minimum received; fee model matches SEE. |
 | **Item grid** | Same name + same wear merged into `×N` cards with wear bar, tags, unit price and wallet balance; thumbnails lazy-load in viewport. |
 | **Bilingual UI** | Switch between English and 中文 in-panel; preference persists in `localStorage`. |
-| **Filters & extras** | "Cases only / exclude cases / all", account avatar & name, steamid, currency fee rules, and a GitHub update check. |
+| **Filters & extras** | "Cases only / exclude cases / all", account avatar & name, steamid, currency fee rules, and a GitHub update check with pre-release warnings. |
 
 > Selling is irreversible. Every sell action is triggered by your own click, with an in-panel confirmation and a "preview pricing" step to verify first.
 
@@ -97,7 +99,7 @@ See [`extension/README.md`](extension/README.md) for full feature and parameter 
 ### Tests
 
 ```bash
-node extension/tests/engine_stress_test.js        # engine stress / boundary (49 cases)
+node extension/tests/engine_stress_test.js        # engine stress / boundary (68 cases)
 node extension/tests/simulation_test.js           # real-scenario simulation (11 scenarios)
 python3 extension/tests/test_e2e.py               # E2E: load extension + mock Steam
 python3 extension/tests/test_v108_e2e.py          # E2E: i18n / drawer / progress / auto flow
@@ -123,6 +125,8 @@ Engine coverage: price parsing (4 localized formats), orderbook two-layer/single
 
 # SIM - Steam 库存管理器
 
+> **⚠️ v1.3 Beta 预发行版：可能不稳定或无法正常使用，普通用户请继续使用 [v1.2 正式版](https://github.com/azurer0xy/SIM-steam-inventory-manager/releases/tag/v1.2)。**
+
 > 批量出售 Steam 库存的浏览器扩展。引擎直接注入 `steamcommunity.com` 页面内运行，同源请求自带登录态 —— **无后端、无代理、无 API Key、无桌面程序**，就用你自己浏览器的家庭网络。
 
 [English](#sim--steam-inventory-manager) · **简体中文**
@@ -133,14 +137,14 @@ Engine coverage: price parsing (4 localized formats), orderbook two-layer/single
 |---|---|
 | **自动抓库存** | 打开所选游戏的库存页即自动执行第一步抓库存；自动隐藏不可售/不可交易物品并按原因统计 |
 | **筛选后自动抓底价** | 确认筛选抽屉后自动抓市场底价；全程进度条，随时掌握抓取进度 |
-| **抓市场底价** | v1.9 起同一分类 ≥8 种待抓物品先批量扫描热门列表（每页 100 件、低命中早停），剩余物品走 `/market/orderbook` 双层解析并回退 `priceoverview`；同名只抓一次；搜索/请求失败绝不误判为「无市场价」 |
+| **抓市场底价** | 同一分类 ≥8 种待抓物品先批量扫描热门列表（每页 100 件、低命中早停），剩余物品走 `/market/orderbook` 双层解析并回退 `priceoverview`；同名只抓一次；搜索/请求失败绝不误判为「无市场价」 |
 | **底价不丢不旧** | 已抓价格实时写入 `sessionStorage`，刷新不丢；5 分钟 TTL，过期自动重抓最新价 |
 | **自动续抓** | 一次抓不完按冷却轮续抓剩余（8s→12s→16s→24s，最多 4 轮），可随时停止；再抓只补未取到的 |
 | **多选批量上架** | 勾选多卡「一键出售选中」，或单卡「出售本种」；每卡自定义数量；全程逐件串行 + 随机间隔 |
 | **跟随市场定价** | 默认按市场在售最低价挂牌（压价 0），可调压价与最低到手价；手续费算法对齐 SEE |
 | **物品网格** | 同名同磨损合并 `×N` 卡片，展示磨损条/标签/单价/钱包余额，缩略图视口懒加载 |
 | **中英双语** | 面板内一键切换 English / 中文，偏好存 `localStorage` |
-| **筛选与辅助** | 「仅武器箱 / 排除武器箱 / 全部」筛选；账号头像与名称、steamid、币种手续费规则、检查 GitHub 更新 |
+| **筛选与辅助** | 「仅武器箱 / 排除武器箱 / 全部」筛选；账号头像与名称、steamid、币种手续费规则、检查 GitHub 更新（预发行版会警告并引导回 v1.2 正式版） |
 
 > 出售不可逆。所有出售动作均由你本人点击触发，面板有二次确认，并可用「预览定价」先核对。
 

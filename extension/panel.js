@@ -281,6 +281,7 @@
         background:#223247; border:1px solid #2a475e; border-left:3px solid #417a9b;
         line-height:1.6; }
       .updatebar.new { border-left-color:#8ab017; }
+      .updatebar.warn { border-left-color:#d29b2d; color:#e7c97a; }
       .updatebar.bad { border-left-color:#a4362f; color:#f0a9a4; }
       .updatebar b { color:#fff; }
       .updatebar a { color:#66c0f4; text-decoration:none; }
@@ -732,7 +733,9 @@
   let autoResumeTimer = null;
   // v1.5：确认上架弹窗上下文（打开时快照，取消/确认后清空）
   let confirmCtx = null;
-  $('ver').textContent = 'v' + ((window.SteamSeller && window.SteamSeller.meta.version) || '1.9');
+  { const vm = (window.SteamSeller && window.SteamSeller.meta) || {};
+    const ch = vm.channel ? (' ' + String(vm.channel).charAt(0).toUpperCase() + String(vm.channel).slice(1)) : '';
+    $('ver').textContent = 'v' + (vm.version || '1.3') + ch; }
 
   // ---- v1.0.8 中英双语 ----
   // 规范：代码里一律写中文源串；L() 按当前语言翻译。静态节点在初始化时记录原文，
@@ -839,6 +842,17 @@
     ['筛选 / 定价', 'Filters / pricing'],
     ['按当前定价模式预览全部卡片价格', 'Preview all card prices with current pricing'],
     ['应用筛选并收起', 'Apply and collapse'],
+    ['发现预发行版 ', 'Pre-release '], ['查看 →', 'View →'],
+    ['预发行版本，可能不稳定；建议继续使用 ', 'Pre-release, may be unstable; keep using stable '],
+    ['预发行版本，可能不稳定；不建议日常使用', 'Pre-release, may be unstable; not for daily use'],
+    ['当前为预发行版，可能不稳定；建议使用 ', 'Pre-release build; may be unstable. Use stable '],
+    ['当前为预发行版，可能不稳定', 'Pre-release build; may be unstable'],
+    ['当前预发行版 ', 'Current pre-release '], [' 正式版', ' stable'], ['稳定版', 'stable'],
+    ['高于已发布版本 ', 'is ahead of published '], ['当前 ', 'Current '],
+    ['检查更新：发现预发行版 ', 'Update check: pre-release '],
+    ['检查更新：当前为预发行版 ', 'Update check: current pre-release '],
+    ['检查更新：当前 ', 'Update check: current '],
+    ['检查更新：发现新版本 ', 'Update check: new version '], ['无版本标签', 'No version tags'],
     ['检查更新 / Check updates', 'Check updates'],
     ['点击：打开所选游戏库存页 / 登录 Steam', 'Click: open selected inventory / sign in to Steam'],
     ['勾选后可一键出售选中物品', 'Select to sell all selected items'],
@@ -1425,23 +1439,51 @@
   }
 
 
-  // ---- 检查更新（GitHub API；面板运行于 MAIN world，可跨域 GET，无需后端） ----
-  // "v1.0.0" / "1.0.0" -> [1,0,0]；无法解析返回 null
+  // ---- 检查更新（version.json 优先，GitHub Releases/Tags 兜底；面板运行于 MAIN world） ----
+  const UPDATE_META_URL = `https://raw.githubusercontent.com/${REPO}/main/version.json`;
+  const REPO_TAGS_URL = `https://api.github.com/repos/${REPO}/tags?per_page=100`;
+  const REPO_RELEASES_URL = `https://api.github.com/repos/${REPO}/releases?per_page=100`;
+
+  // "v1.3-beta" -> { nums:[1,3,0], pre:'beta' }；稳定版 pre 为空
   function parseVer(v) {
-    // v1.4：manifest/Release tag 可能是两段（如 1.4 / v1.4），缺失的段按 0 补齐；
-    // 旧正则强制三段，导致「检查更新」对当前版本直接报「无法解析版本号」。
-    const m = String(v == null ? '' : v).match(/v?(\d+)\.(\d+)(?:\.(\d+))?/);
-    return m ? [Number(m[1]), Number(m[2]), Number(m[3] || 0)] : null;
+    const m = String(v == null ? '' : v).trim()
+      .match(/^v?(\d+)\.(\d+)(?:\.(\d+))?(?:[-_ ]?(alpha|beta|rc)(?:[.\-_ ]?(\d+))?)?$/i);
+    if (!m) return null;
+    return {
+      nums: [Number(m[1]), Number(m[2]), Number(m[3] || 0)],
+      pre: m[4] ? (m[4].toLowerCase() + (m[5] || '')) : ''
+    };
   }
-  // 展示版本号：三位版本末位为 0 时省略（1.8.0 -> 1.8，与 manifest/标签一致）
+  // 展示版本号：1.3.0 -> 1.3；预发行拼接 -beta
   function verText(v) {
-    return (v[2] === 0) ? `${v[0]}.${v[1]}` : v.join('.');
+    const p = (v && v.nums) ? v : (parseVer(v) || { nums: [0, 0, 0], pre: '' });
+    const base = p.nums[2] === 0 ? `${p.nums[0]}.${p.nums[1]}` : p.nums.join('.');
+    if (!p.pre) return base;
+    const m = p.pre.match(/^(alpha|beta|rc)(\d+)?$/);
+    return base + '-' + (m ? m[1] + (m[2] ? '.' + m[2] : '') : p.pre);
   }
-  // a > b 返回 1，a == b 返回 0，a < b 返回 -1
+  // a > b 返回 1，a == b 返回 0，a < b 返回 -1；同号正式版高于预发行版
   function cmpVer(a, b) {
+    const aa = (a && a.nums) ? a : { nums: a || [0, 0, 0], pre: '' };
+    const bb = (b && b.nums) ? b : { nums: b || [0, 0, 0], pre: '' };
     for (let i = 0; i < 3; i++) {
-      if (a[i] !== b[i]) return a[i] > b[i] ? 1 : -1;
+      if (aa.nums[i] !== bb.nums[i]) return aa.nums[i] > bb.nums[i] ? 1 : -1;
     }
+    const ap = aa.pre || '', bp = bb.pre || '';
+    if (ap === bp) return 0;
+    if (!ap) return 1;
+    if (!bp) return -1;
+    function preParts(s) {
+      const m = s.match(/^(alpha|beta|rc)(\d+)?$/);
+      return m ? [m[1], Number(m[2] || 0)] : [s, 0];
+    }
+    const a2 = preParts(ap), b2 = preParts(bp);
+    const rank = { alpha: 0, beta: 1, rc: 2 };
+    const ar = rank[a2[0]] == null ? 99 : rank[a2[0]];
+    const br = rank[b2[0]] == null ? 99 : rank[b2[0]];
+    if (ar !== br) return ar > br ? 1 : -1;
+    if (a2[0] !== b2[0]) return a2[0] > b2[0] ? 1 : -1;
+    if (a2[1] !== b2[1]) return a2[1] > b2[1] ? 1 : -1;
     return 0;
   }
 
@@ -1452,53 +1494,146 @@
     return fetch(url, ctrl ? { signal: ctrl.signal, cache: 'no-store' } : { cache: 'no-store' })
       .finally(() => { if (timer) clearTimeout(timer); });
   }
+  async function getJson(url, ms) {
+    const r = await getWithTimeout(url, ms || 8000);
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    return r.json();
+  }
+  function releaseEntry(tag, url, prerelease) {
+    const p = parseVer(tag);
+    if (!p) return null;
+    const tagText = String(tag || '').trim();
+    return {
+      tag: tagText,
+      parsed: p,
+      isPrerelease: !!prerelease || !!p.pre,
+      url: url || RELEASES_URL
+    };
+  }
+  function pickLatest(list) {
+    const arr = Array.isArray(list) ? list : (list && list.tag_name ? [list] : []);
+    let best = null;
+    arr.forEach((r) => {
+      if (!r || r.draft) return;
+      const tag = r.tag_name || r.name || '';
+      const info = releaseEntry(tag, r.html_url, r.prerelease);
+      if (info && (!best || cmpVer(info.parsed, best.parsed) > 0)) best = info;
+    });
+    return best;
+  }
+  function attachStable(best, list) {
+    const arr = Array.isArray(list) ? list : (list && list.tag_name ? [list] : []);
+    let stable = null;
+    arr.forEach((r) => {
+      if (!r || r.draft || r.prerelease) return;
+      const info = releaseEntry(r.tag_name || '', r.html_url, false);
+      if (info && !info.isPrerelease && (!stable || cmpVer(info.parsed, stable.parsed) > 0)) stable = info;
+    });
+    if (stable) { best.stableTag = stable.tag; best.stableUrl = stable.url; }
+    return best;
+  }
+  // 首选 raw version.json：不占 GitHub API 配额，避免匿名 API 限流时按钮失效
+  async function fetchLatestRelease(ts) {
+    let lastErr = null;
+    try {
+      const meta = await getJson(UPDATE_META_URL + '?t=' + ts);
+      if (!meta || typeof meta !== 'object') throw new Error(T('版本信息无效', 'Invalid version metadata'));
+      const tag = meta.tag || meta.tag_name || meta.version;
+      const info = releaseEntry(tag, meta.url || meta.html_url, meta.prerelease);
+      if (!info) throw new Error(T('无法解析版本号：', 'Cannot parse version: ') + tag);
+      const st = meta.stable || {};
+      const stTag = st.tag || st.tag_name || '';
+      if (stTag || st.url) {
+        info.stableTag = stTag;
+        info.stableUrl = st.url || (stTag ? 'https://github.com/' + REPO + '/releases/tag/' + stTag : '');
+      }
+      return info;
+    } catch (e) { lastErr = e; }
+    try {
+      const arr = await getJson(REPO_RELEASES_URL + '&t=' + ts);
+      const best = pickLatest(arr);
+      if (best) return attachStable(best, arr);
+      throw new Error(T('无版本标签', 'No version tags'));
+    } catch (e) { lastErr = e; }
+    try {
+      const arr = await getJson(REPO_TAGS_URL + '&t=' + ts);
+      const mapped = (Array.isArray(arr) ? arr : []).map((t) => ({
+        tag_name: t && t.name ? t.name : '',
+        html_url: (t && t.name) ? ('https://github.com/' + REPO + '/releases/tag/' + t.name) : ''
+      }));
+      const best = pickLatest(mapped);
+      if (best) return best;
+      throw new Error(T('无版本标签', 'No version tags'));
+    } catch (e) { lastErr = e; }
+    throw lastErr || new Error(T('检查更新失败', 'Update check failed'));
+  }
 
   async function checkUpdate() {
     const bar = $('updatebar');
-    const cur = parseVer((window.SteamSeller && window.SteamSeller.meta.version) || '1.0.0') || [0, 0, 0];
-    const ts = Date.now();
-    // 先试 releases/latest（有 html_url 更好），失败回退 tags（仓库可能未发 release）
-    let data;
+    const meta = (window.SteamSeller && window.SteamSeller.meta) || {};
+    const curRaw = String(meta.version || '1.0.0') + (meta.channel ? '-' + meta.channel : '');
+    const cur = parseVer(curRaw) || { nums: [0, 0, 0], pre: '' };
+    const curText = verText(cur);
     try {
-      try {
-        const r = await getWithTimeout(
-          `https://api.github.com/repos/azurer0xy/SIM-steam-inventory-manager/releases/latest?t=${ts}`, 8000);
-        if (!r.ok) throw new Error('HTTP ' + r.status);
-        data = await r.json();
-      } catch (e1) {
-        const r = await getWithTimeout(
-          `https://api.github.com/repos/azurer0xy/SIM-steam-inventory-manager/tags?per_page=1&t=${ts}`, 8000);
-        if (!r.ok) throw new Error('HTTP ' + r.status);
-        const tags = await r.json();
-        if (!Array.isArray(tags) || !tags.length) throw new Error(T('无版本标签', 'No version tags'));
-        data = tags[0];
-      }
-      const tag = String(data.tag_name || data.name || '');
-      const latest = parseVer(tag);
-      if (!latest) throw new Error(T('无法解析版本号：', 'Cannot parse version: ') + tag);
-      const link = String(data.html_url ||
-        'https://github.com/azurer0xy/SIM-steam-inventory-manager/releases');
-      const cmp = cmpVer(latest, cur);
+      const rel = await fetchLatestRelease(Date.now());
+      const cmp = cmpVer(rel.parsed, cur);
+      const stableTag = rel.stableTag ? String(rel.stableTag) : (rel.stableUrl ? 'v1.2' : '');
+      const stableLink = rel.stableUrl || RELEASES_URL;
       if (cmp > 0) {
-        bar.className = 'updatebar new';
-        bar.innerHTML = T(
-          `发现新版本 <b>${esc(tag)}</b>（当前 v${esc(verText(cur))}） · ` +
-            `<a href="${esc(link)}" target="_blank" rel="noopener noreferrer">查看更新 →</a>`,
-          `New version <b>${esc(tag)}</b> (current v${esc(verText(cur))}) · ` +
-            `<a href="${esc(link)}" target="_blank" rel="noopener noreferrer">View update →</a>`);
-        log(T(`检查更新：发现新版本 ${tag}`, `Update check: new version ${tag}`));
+        if (rel.isPrerelease) {
+          bar.className = 'updatebar new warn';
+          const hint = stableTag
+            ? T(`预发行版本，可能不稳定；建议继续使用 ${esc(stableTag)} 正式版`,
+                `Pre-release, may be unstable; keep using stable ${esc(stableTag)}`)
+            : T('预发行版本，可能不稳定；不建议日常使用', 'Pre-release, may be unstable; not for daily use');
+          bar.innerHTML = T(
+            `发现预发行版 <b>${esc(rel.tag)}</b> · ${hint} · ` +
+              `<a href="${esc(rel.url)}" target="_blank" rel="noopener noreferrer">查看 →</a>`,
+            `Pre-release <b>${esc(rel.tag)}</b> · ${hint} · ` +
+              `<a href="${esc(rel.url)}" target="_blank" rel="noopener noreferrer">View →</a>`);
+          log(T(`检查更新：发现预发行版 ${rel.tag}（可能不稳定）`,
+            `Update check: pre-release ${rel.tag} (may be unstable)`));
+        } else {
+          bar.className = 'updatebar new';
+          bar.innerHTML = T(
+            `发现新版本 <b>${esc(rel.tag)}</b>（当前 v${esc(curText)}） · ` +
+              `<a href="${esc(rel.url)}" target="_blank" rel="noopener noreferrer">查看更新 →</a>`,
+            `New version <b>${esc(rel.tag)}</b> (current v${esc(curText)}) · ` +
+              `<a href="${esc(rel.url)}" target="_blank" rel="noopener noreferrer">View update →</a>`);
+          log(T(`检查更新：发现新版本 ${rel.tag}`, `Update check: new version ${rel.tag}`));
+        }
+      } else if (cur.pre) {
+        bar.className = 'updatebar warn';
+        const hint = rel.stableUrl
+          ? T('可能不稳定', 'may be unstable')
+          : (stableTag
+              ? T(`可能不稳定，建议使用 ${esc(stableTag)} 正式版`,
+                  `may be unstable; use stable ${esc(stableTag)}`)
+              : T('可能不稳定，不建议日常使用', 'may be unstable; not for daily use'));
+        const link = rel.stableUrl
+          ? ` · <a href="${esc(stableLink)}" target="_blank" rel="noopener noreferrer">${esc(T(`下载 ${stableTag || 'v1.2'} 正式版 →`, `Get stable ${stableTag || 'v1.2'} →`))}</a>`
+          : '';
+        bar.innerHTML = T(`当前预发行版 <b>v${esc(curText)}</b> · ${hint}${link}`,
+          `Current pre-release <b>v${esc(curText)}</b> · ${hint}${link}`);
+        log(T(`检查更新：当前为预发行版 v${curText}（可能不稳定）`,
+          `Update check: current pre-release v${curText} (may be unstable)`));
+      } else if (cmp < 0) {
+        bar.className = 'updatebar';
+        bar.innerHTML = T(`当前 v${esc(curText)} 高于已发布版本 <b>${esc(rel.tag)}</b>`,
+          `Current v${esc(curText)} is ahead of published <b>${esc(rel.tag)}</b>`);
+        log(T(`检查更新：当前 v${curText} 高于已发布版本 ${rel.tag}`,
+          `Update check: current v${curText} is ahead of published ${rel.tag}`));
       } else {
         bar.className = 'updatebar';
-        bar.innerHTML = T(`已是最新版本 <b>v${esc(verText(cur))}</b>`,
-          `Up to date: <b>v${esc(verText(cur))}</b>`);
+        bar.innerHTML = T(`已是最新版本 <b>v${esc(curText)}</b>`,
+          `Up to date: <b>v${esc(curText)}</b>`);
         log(T('检查更新：已是最新版本', 'Update check: already up to date'));
       }
     } catch (e) {
       bar.className = 'updatebar bad';
       bar.innerHTML = T(`检查失败：${esc(String(e && e.message || e))} · `,
         `Check failed: ${esc(String(e && e.message || e))} · `) +
-        `<a href="https://github.com/azurer0xy/SIM-steam-inventory-manager/releases" ` +
-        `target="_blank" rel="noopener noreferrer">${esc(T('手动查看', 'View manually'))}</a>`;
+        `<a href="${RELEASES_URL}" target="_blank" rel="noopener noreferrer">${esc(T('手动查看', 'View manually'))}</a>`;
       log(T('检查更新失败：', 'Update check failed: ') + e);
     } finally {
       $('upd').disabled = false;

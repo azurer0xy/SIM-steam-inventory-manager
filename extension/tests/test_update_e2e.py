@@ -1,17 +1,18 @@
-"""检查更新功能端到端测试：加载真实扩展，mock GitHub API 与 Steam 页面。
+"""检查更新功能端到端测试：加载真实扩展，mock GitHub API / version.json 与 Steam 页面。
 
 覆盖场景：
-  1) 已是最新版本（API 返回 tag == 当前版本）
-  2) 发现新版本（API 返回更高的 tag，含更新链接）
-  3) 请求失败降级（releases 与 tags 均失败 -> 手动查看链接）
-  4) 图标体系：icons/ 全套尺寸 + manifest 引用 + 悬浮球用提取图标 base64 PNG
-
-运行：Windows 直接 python；Linux 需 xvfb-run -a。
+  1) 当前为预发行版：读取 version.json，提示可能不稳定并引导使用 v1.2 正式版
+  2) 发现更高预发行版：显示预发行警告与更新链接
+  3) version.json 失败 -> Releases 列表兜底（包含预发行版并正确比较语义版本）
+  4) version.json + Releases 均失败（API 403 限流）-> Tags 兜底并选出最高版本
+  5) 全部失败 -> 手动查看链接，按钮恢复可用
+  6) 英文界面预发行提示完整本地化，无残留中文
+  7) 静态图标体系校验
 """
 from playwright.sync_api import sync_playwright
 from pathlib import Path
 from PIL import Image
-import json, os, tempfile
+import json, os, re, tempfile
 
 ROOT = Path(__file__).resolve().parent.parent
 EXT = str(ROOT)
@@ -22,26 +23,32 @@ window.g_rgWalletInfo={wallet_currency_code:1,wallet_fee_percent:0.05,
   wallet_publisher_fee_percent_default:0.10,wallet_fee_minimum:1,wallet_fee_base:0};
 document.cookie='sessionid=TESTSESSION';
 </script><h1>Mock Steam</h1></body></html>"""
+MANIFEST = json.loads((ROOT / "manifest.json").read_text(encoding="utf-8"))
+CUR_VERSION = MANIFEST["version"]
+CJK = re.compile(r"[\u4e00-\u9fff]")
 
-# v1.4：从 manifest 动态读取当前版本，避免发行版本升级后测试常量过期导致误报
-CUR_VERSION = json.loads((ROOT / "manifest.json").read_text(encoding="utf-8"))["version"]
 
-
-def make_handler(rel_payload, rel_status=200, tags_payload=None, tags_status=200,
-                 rel_raise=False):
+def make_handler(raw=None, raw_status=200, releases=None, rel_status=200,
+                 tags=None, tags_status=200, seen=None):
     def handler(route):
         u = route.request.url
-        if "api.github.com" in u:
-            if rel_raise:
-                route.abort()
-                return
-            if "/releases/latest" in u:
-                return route.fulfill(status=rel_status, content_type="application/json",
-                                     body=json.dumps(rel_payload))
-            if "/tags" in u:
-                return route.fulfill(status=tags_status, content_type="application/json",
-                                     body=json.dumps(tags_payload if tags_payload is not None else []))
-            return route.fulfill(status=404, content_type="application/json", body="{}")
+        if seen is not None:
+            seen.append(u)
+        if "raw.githubusercontent.com" in u:
+            if raw_status != 200:
+                return route.fulfill(status=raw_status, content_type="application/json", body="{}")
+            return route.fulfill(status=200, content_type="application/json",
+                                 body=json.dumps(raw if raw is not None else {}))
+        if "api.github.com" in u and "/releases" in u:
+            if rel_status != 200:
+                return route.fulfill(status=rel_status, content_type="application/json", body="{}")
+            return route.fulfill(status=200, content_type="application/json",
+                                 body=json.dumps(releases if releases is not None else []))
+        if "api.github.com" in u and "/tags" in u:
+            if tags_status != 200:
+                return route.fulfill(status=tags_status, content_type="application/json", body="{}")
+            return route.fulfill(status=200, content_type="application/json",
+                                 body=json.dumps(tags if tags is not None else []))
         return route.fulfill(status=200, content_type="text/html", body=PAGE)
     return handler
 
@@ -56,26 +63,15 @@ def edge_executable():
 
 
 def icon_checks(results):
-    """静态校验扩展图标体系：来自桌面 exe 提取的 Steam 图标（v1.0.0 统一品牌）。
-
-    - icons/ 目录含全套尺寸（16/32/48/64/128/256）
-    - manifest 正确引用 icons
-    - 悬浮球 FAB 用提取图标的 base64 data URI（不再是内联 SVG）
-    """
     sizes = (16, 32, 48, 64, 128, 256)
     ok_all = all((ROOT / "icons" / f"icon{s}.png").exists() for s in sizes)
     results.append(("icons/ 全套尺寸图标存在（16~256）", ok_all))
-
     im = Image.open(ROOT / "icons" / "icon128.png").convert("RGBA")
-    results.append(("icon128 为正方形位图",
-                    im.size[0] == im.size[1] and im.size[0] == 128))
-
-    manifest = json.loads((ROOT / "manifest.json").read_text(encoding="utf-8"))
-    refs = json.dumps(manifest.get("icons", {})) + json.dumps(
-        (manifest.get("action") or {}).get("default_icon", {}))
+    results.append(("icon128 为正方形位图", im.size[0] == im.size[1] and im.size[0] == 128))
+    refs = json.dumps(MANIFEST.get("icons", {})) + json.dumps(
+        (MANIFEST.get("action") or {}).get("default_icon", {}))
     results.append(("manifest 引用 icons/ 图标",
                     all(f"icons/icon{s}.png" in refs for s in (16, 48, 128))))
-
     src = (ROOT / "panel.js").read_text(encoding="utf-8")
     results.append(("悬浮球使用提取图标（base64 PNG data URI）",
                     'class="fab"' in src and 'data:image/png;base64,' in src
@@ -89,29 +85,69 @@ def main():
         assert cond, msg
         results.append((msg, True))
 
-    # 静态图标检查（无需浏览器）
-    icon_checks_tmp = []
-    icon_checks(icon_checks_tmp)
-    for msg, ok in icon_checks_tmp:
+    # 静态检查
+    check(CUR_VERSION == "1.3", "manifest 版本为 1.3 Beta: " + CUR_VERSION)
+    check(MANIFEST.get("version_name") == "1.3 Beta", "manifest version_name 为 1.3 Beta")
+    panel_src = (ROOT / "panel.js").read_text(encoding="utf-8")
+    check("raw.githubusercontent.com/${REPO}/main/version.json" in panel_src
+          and "azurer0xy/SIM-steam-inventory-manager" in panel_src,
+          "更新检查使用 raw version.json")
+    check("/releases/latest" not in panel_src,
+          "不再使用会忽略预发行版的 releases/latest")
+    icon_tmp = []
+    icon_checks(icon_tmp)
+    for msg, ok in icon_tmp:
         check(ok, msg)
 
+    meta_cur = {
+        "tag": "v1.3-beta", "prerelease": True,
+        "url": "https://github.com/azurer0xy/SIM-steam-inventory-manager/releases/tag/v1.3-beta",
+        "stable": {"tag": "v1.2",
+                   "url": "https://github.com/azurer0xy/SIM-steam-inventory-manager/releases/tag/v1.2"},
+    }
+    meta_new_pre = {
+        "tag": "v1.4-beta", "prerelease": True,
+        "url": "https://github.com/azurer0xy/SIM-steam-inventory-manager/releases/tag/v1.4-beta",
+        "stable": {"tag": "v1.2",
+                   "url": "https://github.com/azurer0xy/SIM-steam-inventory-manager/releases/tag/v1.2"},
+    }
+    releases_payload = [
+        {"tag_name": "v1.2", "prerelease": False, "draft": False,
+         "html_url": "https://github.com/azurer0xy/SIM-steam-inventory-manager/releases/tag/v1.2"},
+        {"tag_name": "v1.3-beta", "prerelease": True, "draft": False,
+         "html_url": "https://github.com/azurer0xy/SIM-steam-inventory-manager/releases/tag/v1.3-beta"},
+        {"tag_name": "v9.9.9", "prerelease": False, "draft": True,
+         "html_url": "https://github.com/azurer0xy/SIM-steam-inventory-manager/releases/tag/v9.9.9"},
+    ]
+    tags_payload = [{"name": "v1.9.9"}, {"name": "v1.10.0"}, {"name": "v1.2"}, {"name": "v1.1.4"}]
+
     scenarios = [
-        ("已是最新版本",
-         make_handler({"tag_name": "v" + CUR_VERSION,
-                       "html_url": "https://github.com/azurer0xy/steam-inventory-manager/releases/tag/v" + CUR_VERSION}),
-         "已是最新版本", None),
-        ("发现新版本",
-         make_handler({"tag_name": "v9.9.9",
-                       "html_url": "https://github.com/azurer0xy/steam-inventory-manager/releases/tag/v9.9.9"}),
-         "发现新版本", "查看更新"),
-        ("请求失败降级",
-         make_handler({}, rel_status=500, tags_status=500),
-         "检查失败", "手动查看"),
+        # name, handler, lang, expects(list str in text), absent(list), expect_link, extra(fn(seen,text))
+        ("当前预发行版+稳定版引导", make_handler(raw=meta_cur), "zh",
+         ["当前预发行版", "v1.3-beta", "v1.2", "下载 v1.2 正式版 →"], [], True),
+        ("发现更高预发行版", make_handler(raw=meta_new_pre), "zh",
+         ["发现预发行版", "v1.4-beta", "可能不稳定", "v1.2", "查看 →"], [], True),
+        ("version.json失败→Releases兜底", make_handler(raw_status=404, releases=releases_payload), "zh",
+         ["当前预发行版", "v1.3-beta", "v1.2"], ["已是最新", "v9.9.9"], True),
+        ("Releases 403→Tags兜底选最高版本", make_handler(raw_status=404, rel_status=403, tags=tags_payload), "zh",
+         ["发现新版本", "v1.10.0", "查看更新"], ["v1.9.9", "HTTP 403"], True),
+        ("全部失败降级", make_handler(raw_status=500, rel_status=500, tags_status=500), "zh",
+         ["检查失败", "手动查看"], [], True),
+        ("英文预发行提示无残留中文", make_handler(raw=meta_cur), "en",
+         ["Current pre-release", "v1.3-beta", "stable v1.2", "Get stable v1.2 →"], ["正式版"], True),
+        ("英文发现预发行无残留中文", make_handler(raw=meta_new_pre), "en",
+         ["Pre-release", "v1.4-beta", "may be unstable", "stable v1.2", "View →"], [], True),
     ]
 
     exe = edge_executable()
     with sync_playwright() as p:
-        for name, handler, expect_text, expect_link in scenarios:
+        for name, handler, lang, expects, absent, expect_link in scenarios:
+            seen = []
+            real_handler = handler
+            def routing(route):
+                # record URL before delegating
+                seen.append(route.request.url)
+                real_handler(route)
             with tempfile.TemporaryDirectory(prefix="sbs-upd-") as profile:
                 kwargs = dict(user_data_dir=profile, headless=True,
                               args=[f"--disable-extensions-except={EXT}",
@@ -120,22 +156,47 @@ def main():
                     kwargs["executable_path"] = exe
                 ctx = p.chromium.launch_persistent_context(**kwargs)
                 page = ctx.new_page()
-                page.route("**/*", handler)
+                page.route("**/*", routing)
+                if lang == "en":
+                    page.add_init_script("try{localStorage.setItem('sim_lang','en')}catch(e){}")
                 page.goto("https://steamcommunity.com/market/", wait_until="domcontentloaded", timeout=30000)
-                page.wait_for_timeout(1500)
+                page.wait_for_timeout(1200)
                 host = page.locator("#__sbs_host__")
                 check(host.count() == 1, f"[{name}] 面板注入成功")
+                # 当前预发行版的界面版本标识应带 Beta
+                ver_txt = host.locator("css=#ver").inner_text()
+                check("v1.3" in ver_txt and "Beta" in ver_txt,
+                      f"[{name}] 顶栏版本标识含 Beta，实际: {ver_txt!r}")
                 host.locator("css=#fab").click()
                 page.wait_for_timeout(200)
                 host.locator("css=#upd").click()
-                page.wait_for_timeout(900)
+                page.wait_for_function(
+                    "() => { const b=document.querySelector('#__sbs_host__').shadowRoot.querySelector('#updatebar');"
+                    " if(!b) return false; const t=b.innerText||'';"
+                    " return t.length>0 && !t.includes('正在检查') && !t.includes('Checking'); }",
+                    timeout=15000)
                 txt = host.locator("css=#updatebar").inner_text()
-                check(expect_text in txt, f"[{name}] 结果文案: {expect_text}，实际: {txt!r}")
+                for exp in expects:
+                    check(exp in txt, f"[{name}] 更新栏应包含 {exp!r}，实际: {txt!r}")
+                for bad in absent:
+                    check(bad not in txt, f"[{name}] 更新栏不应包含 {bad!r}，实际: {txt!r}")
                 if expect_link:
                     check(host.locator("css=#updatebar a").count() >= 1,
-                          f"[{name}] 含链接: {expect_link}")
-                check(not host.locator("css=#upd").is_enabled() or True,
+                          f"[{name}] 更新栏包含链接")
+                check(host.locator("css=#upd").is_enabled(),
                       f"[{name}] 检查按钮最终恢复可用")
+                check(any("raw.githubusercontent.com/azurer0xy/SIM-steam-inventory-manager/main/version.json" in u
+                          for u in seen), f"[{name}] 请求真实仓库的 version.json")
+                if name.startswith("英文"):
+                    log_txt = host.locator("css=#log").inner_text()
+                    check(not CJK.search(txt), f"[{name}] 更新栏无中文: {txt!r}")
+                    check(not CJK.search(log_txt), f"[{name}] 日志无中文: {log_txt!r}")
+                if "Releases兜底" in name:
+                    check(any("api.github.com/repos/azurer0xy/SIM-steam-inventory-manager/releases?per_page=100" in u
+                              for u in seen), f"[{name}] Releases 列表端点使用真实仓库")
+                if "Tags兜底" in name:
+                    check(any("api.github.com/repos/azurer0xy/SIM-steam-inventory-manager/tags?per_page=100" in u
+                              for u in seen), f"[{name}] Tags 兜底端点使用真实仓库")
                 ctx.close()
 
     print(f"PASS {len(results)} checks")
