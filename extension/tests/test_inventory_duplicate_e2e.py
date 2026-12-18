@@ -64,7 +64,7 @@ def main():
         assert cond, msg
         results.append(msg)
     with tempfile.TemporaryDirectory(prefix="sbs-dup-") as profile, sync_playwright() as p:
-        kwargs = dict(user_data_dir=profile, headless=False,
+        kwargs = dict(user_data_dir=profile, headless=True,
                       args=[f"--disable-extensions-except={EXT}", f"--load-extension={EXT}", "--no-sandbox"])
         exe = edge_executable()
         if exe: kwargs["executable_path"] = exe
