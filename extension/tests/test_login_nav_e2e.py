@@ -46,7 +46,7 @@ def run_case(p, logged_in, appid="730", ctx="2"):
     profile = tempfile.mkdtemp(prefix="login-ext-")
     context = None
     try:
-        kwargs = dict(user_data_dir=profile, headless=False,
+        kwargs = dict(user_data_dir=profile, headless=True,
                       args=[f"--disable-extensions-except={EXT}", f"--load-extension={EXT}", "--no-sandbox"])
         exe = edge_executable() if os.name == "nt" else None
         if exe:
