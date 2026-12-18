@@ -119,9 +119,10 @@ def main():
         check(IMG_REQS and all("/96fx96f" in u for u in IMG_REQS),
               "实际只请求 96px 缩略图，无 360fx360f 大图: " + str(IMG_REQS[:2]))
 
-        # 单种出售：只提交第一张卡（同名 2 件）
-        page.on("dialog", lambda d: d.accept())
+        # 单种出售：只提交第一张卡（同名 2 件）；v1.5 先确认弹窗再上架
         host.locator("css=.card").first.locator("css=.sellone").click()
+        page.wait_for_timeout(200)
+        host.locator("css=#cfmok").click()
         page.wait_for_timeout(4200)
         check(len(SELL_REQUESTS) == 2, "单种出售只提交 2 次（本种 2 件）")
         ids = [parse_qs(r).get("assetid", [""])[0] for r in SELL_REQUESTS]
@@ -131,6 +132,8 @@ def main():
 
         # 再卖另一种：处理剩余 a3
         host.locator("css=.card .sellone").first.click()
+        page.wait_for_timeout(200)
+        host.locator("css=#cfmok").click()
         page.wait_for_timeout(2200)
         check(len(SELL_REQUESTS) == 3, "出售另一种再提交剩余 1 件")
         check(parse_qs(SELL_REQUESTS[-1]).get("assetid", [""])[0] == "a3",

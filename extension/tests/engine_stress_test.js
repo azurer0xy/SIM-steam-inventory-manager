@@ -1083,6 +1083,47 @@ async function run() {
     assert(early >= 180 && early < 320, '起始应保持在 ~200ms 档, 实际 ' + Math.round(early) + 'ms');
   });
 
+  await test('v1.5 批量压价：直接降低买家挂牌价，手续费取整不再吞掉压价', async () => {
+    const env = makeEnv({ wallet: { wallet_currency_code: 1 } });
+    const a = { name: 'A', assetid: 'p1', appid: '730', contextid: '2', amount: 1, market_fee: null, lowest: 115 };
+    const b = { name: 'B', assetid: 'p2', appid: '730', contextid: '2', amount: 1, market_fee: null, lowest: 200 };
+    const pa = env.api.plan([a], { priceMode: 'undercut', undercut: 5 })[0];
+    const pb = env.api.plan([b], { priceMode: 'undercut', undercut: 5 })[0];
+    assert(pa.ok && pa.listing === 110, '115 压价 5 应挂牌 110, 实际 ' + pa.listing);
+    assert(pb.ok && pb.listing === 195, '200 压价 5 应挂牌 195, 实际 ' + pb.listing);
+    const over = env.api.plan([a], { priceMode: 'undercut', undercut: 9999 })[0];
+    assert(!over.ok && over.error === '价格低于最低可上架额', '压价超过底价应跳过而非负价');
+  });
+
+  await test('v1.5 单独改价 override：按买家价反推到手、只影响对应 assetid、非法值报错', async () => {
+    const env = makeEnv({ wallet: { wallet_currency_code: 1 } });
+    const items = [
+      { name: 'A', assetid: 'o1', appid: '730', contextid: '2', amount: 1, market_fee: null, lowest: 5000 },
+      { name: 'B', assetid: 'o2', appid: '730', contextid: '2', amount: 1, market_fee: null, lowest: 5000 },
+    ];
+    const opts = { priceMode: 'undercut', undercut: 10, overrides: { o1: 4321 } };
+    const ps = env.api.plan(items, opts);
+    assert(ps[0].ok && ps[1].ok, '两件都应可上架: ' + JSON.stringify(ps));
+    assert(ps[0].overridden === true && ps[0].listing === 4321,
+      'o1 应按改价挂牌 4321, 实际 ' + ps[0].listing);
+    // 手续费取整会让部分挂牌价不可达（比如 4990 落在 4988/4991 之间），
+    // 未改价行应仍与「仅批量压价」的默认结果完全一致，且不高于目标价 4990。
+    const pDefault = env.api.plan([items[1]], { undercut: 10 })[0];
+    assert(ps[1].overridden === false && ps[1].listing === pDefault.listing && ps[1].listing <= 4990,
+      `o2 应保持批量压价默认结果 ${pDefault.listing}（<=4990）, 实际 ${ps[1].listing}`);
+    assert(JSON.stringify(Object.keys(opts.overrides)) === '["o1"]', 'plan 不应修改调用方 overrides');
+    // fixed 模式下 override 仍优先
+    const pf = env.api.plan(items, { priceMode: 'fixed', fixedPrice: 1000, overrides: { o1: 4321 } });
+    assert(pf[0].listing === 4321 && pf[1].received === 1000, 'override 优先于固定到手价');
+    // 非法 override：不得静默回退默认价
+    for (const bad of [0, -5, 1.5, 'abc', null]) {
+      const r = env.api.plan([items[0]], { overrides: { o1: bad } })[0];
+      assert(!r.ok && r.error === '售价无效', '非法改价 ' + JSON.stringify(bad) + ' 应报售价无效, 实际 ' + JSON.stringify(r));
+    }
+    const low = env.api.plan([items[0]], { overrides: { o1: 1 } })[0];
+    assert(!low.ok && low.error === '价格低于最低可上架额', '改价低于最低可上架额应跳过');
+  });
+
   /* ---------------------------------------------------------------- */
   const failed = results.filter((r) => !r.ok);
   console.log('\n=== 结果：' + (results.length - failed.length) + '/' + results.length + ' 通过 ===');

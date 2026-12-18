@@ -143,8 +143,12 @@ def main():
         check("预览完成" in host.locator("css=#log").inner_text(), "固定到手价模式可用")
         host.locator("css=#mode").select_option("undercut")
 
-        page.on("dialog", lambda d: d.accept())
+        # v1.5：出售前先弹确认上架窗，检查后点「上架出售」
         host.locator("css=.card .sellone").first.click()
+        page.wait_for_timeout(200)
+        check(host.locator("css=#cmask:not(.hidden)").count() == 1 and
+              host.locator("css=#cfmok").is_enabled(), "出售前弹出确认上架窗")
+        host.locator("css=#cfmok").click()
         page.wait_for_timeout(1600)
         log = host.locator("css=#log").inner_text()
         check("成功 1" in log and "失败 0" in log, "单种出售提交到 /sellitem")

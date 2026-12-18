@@ -346,7 +346,7 @@
 
   const api = {
     meta: {
-      version: '1.4',
+      version: '1.5',
       currency_code: currencyCode,
       currency_name: currencyName,
       price_unit: priceUnit,
@@ -847,23 +847,40 @@
       return items;
     },
 
-    /** 计算定价方案（不提交）。opts: {priceMode, undercut, fixedPrice, minReceived}
-     *  返回 [{...item, ok, received, listing, error}]，供预览与 sell 共用定价逻辑。 */
+    /** 计算定价方案（不提交）。opts: {priceMode, undercut, fixedPrice, minReceived, overrides}
+     *  overrides: { [assetid]: 买家挂牌价(最小单位) }，单独改价优先于全局规则。
+     *  返回 [{...item, ok, received, listing, overridden, error}]，供预览、确认窗与 sell 共用。 */
     plan(items, opts) {
       opts = opts || {};
       const undercut = Math.max(0, Number(opts.undercut) || 0);
       const minReceived = Math.max(0, Number(opts.minReceived) || 0);
+      const overrides = (opts.overrides && typeof opts.overrides === 'object') ? opts.overrides : {};
+      const hasOwn = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
       return items.map((item) => {
         const out = { name: item.name, assetid: item.assetid, amount: item.amount,
                       appid: item.appid, contextid: item.contextid, market_fee: item.market_fee,
-                      lowest: item.lowest, ok: false, received: 0, listing: 0, error: '' };
+                      lowest: item.lowest, ok: false, received: 0, listing: 0,
+                      overridden: false, error: '' };
         let received;
-        if (opts.priceMode === 'fixed') {
+        const ovKey = item.assetid == null ? null : String(item.assetid);
+        if (ovKey != null && hasOwn(overrides, ovKey)) {
+          // 单独改价：用户输入的是「买家挂牌价」，按同一手续费模型反推卖家到手价
+          const ovListing = Number(overrides[ovKey]);
+          if (!isFinite(ovListing) || ovListing < 1 || Math.floor(ovListing) !== ovListing) {
+            out.error = '售价无效';
+            return out;
+          }
+          out.overridden = true;
+          received = receivedFromListing(ovListing, item.market_fee);
+        } else if (opts.priceMode === 'fixed') {
           received = Math.round(Number(opts.fixedPrice) || 0);
         } else {
           if (!item.lowest) { out.error = '无市场底价'; return out; }
-          // lowest 是买家挂牌价 -> 反推到手价，再减 undercut(最小单位)
-          received = receivedFromListing(item.lowest, item.market_fee) - undercut;
+          // v1.5：压价直接作用于买家挂牌价（lowest - undercut），再按手续费反推到手价。
+          // 旧实现从到手价里减 undercut，因手续费取整，展示价可能少降/不降（压 ¥0.05 实际只降 ¥0.03）。
+          const targetListing = item.lowest - undercut;
+          if (targetListing < 1) { out.error = '价格低于最低可上架额'; return out; }
+          received = receivedFromListing(targetListing, item.market_fee);
         }
         if (!received || received < 1) { out.error = '价格低于最低可上架额'; return out; }
         if (minReceived && received < minReceived) { out.error = '低于设定的最低到手价'; return out; }

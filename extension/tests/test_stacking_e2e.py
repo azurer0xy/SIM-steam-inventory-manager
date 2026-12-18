@@ -129,9 +129,10 @@ def main():
         check("出售本种" == host.locator("css=.card .sellone").first.inner_text(),
               "数量为 1 时按钮不带 ×N 后缀")
 
-        # 一键出售选中：只上架 AK 的 1 件（asset_ak1）
-        page.on("dialog", lambda d: d.accept())
+        # 一键出售选中：只上架 AK 的 1 件（asset_ak1）；v1.5 先确认弹窗
         host.locator("css=#sellsel").click()
+        page.wait_for_timeout(200)
+        host.locator("css=#cfmok").click()
         page.wait_for_timeout(4000)  # 1 件 * ~1.5s + 缓冲
         check(len(SELL_REQUESTS) == 1, "一键出售选中（数量 1）提交 1 次 sellitem")
         sold = " ".join(SELL_REQUESTS)
@@ -143,6 +144,8 @@ def main():
         check(host.locator("css=.card").count() == 2, "售出后剩 AK ×1 与 AWP 两张卡片")
         check(host.locator("css=#selcnt").inner_text() == "1", "剩余 ak2 仍计入选中")
         host.locator("css=.card .sellone").first.click()
+        page.wait_for_timeout(200)
+        host.locator("css=#cfmok").click()
         page.wait_for_timeout(4000)
         check(len(SELL_REQUESTS) == 2, "单种出售 AK 剩余 1 件")
         check("asset_ak2" in " ".join(SELL_REQUESTS), "ak2 已上架")
@@ -151,6 +154,8 @@ def main():
         host.locator("css=.card .chk").first.click()
         page.wait_for_timeout(200)
         host.locator("css=#sellsel").click()
+        page.wait_for_timeout(200)
+        host.locator("css=#cfmok").click()
         page.wait_for_timeout(4000)
         check(len(SELL_REQUESTS) == 3, "AWP 一键出售后共 3 次 sellitem")
         check("asset_awp" in " ".join(SELL_REQUESTS), "AWP assetid 已上架")
