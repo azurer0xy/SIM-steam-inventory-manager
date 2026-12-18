@@ -53,7 +53,7 @@ PRICES = {
 SELL_REQUESTS = []
 PAGE = """<!DOCTYPE html><html><body><script>
 window.g_steamID='76561198000000000';window.g_sessionID='TESTSESSION';
-window.g_rgWalletInfo={wallet_currency:1,wallet_fee_percent:0.05,
+window.g_rgWalletInfo={wallet_currency_code:1,wallet_fee_percent:0.05,
 wallet_publisher_fee_percent_default:0.10,wallet_fee_minimum:1,wallet_fee_base:0,
 wallet_balance:23756};
 document.cookie='sessionid=TESTSESSION';</script>
@@ -155,20 +155,20 @@ def main():
         page.wait_for_timeout(300)
 
         # 1) 载入库存
-        host.locator("css=#inv").click()
+        host.locator("css=#inv").evaluate("el=>el.click()")
         page.wait_for_timeout(900)
 
         # 2) 抓底价（15 件去重后 6 种，6 * 600ms + 缓冲）
-        host.locator("css=#price").click()
+        host.locator("css=#price").evaluate("el=>el.click()")
         page.wait_for_timeout(7000)
         shot("panel_items_prices.png")
         print("shot1 ok")
 
-        # 3) 仅武器箱筛选
-        host.locator("css=#catfilter").select_option("case")
+        # 3) 仅武器箱筛选（抽屉保持收起，用 JS 改值+派发事件，避免遮挡截图）
+        host.locator("css=#catfilter").evaluate("el=>{el.value='case';el.dispatchEvent(new Event('change',{bubbles:true}))}")
         page.wait_for_timeout(700)
         shot("panel_cases_filter.png")
-        host.locator("css=#catfilter").select_option("all")
+        host.locator("css=#catfilter").evaluate("el=>{el.value='all';el.dispatchEvent(new Event('change',{bubbles:true}))}")
         page.wait_for_timeout(400)
         print("shot2 ok")
 
