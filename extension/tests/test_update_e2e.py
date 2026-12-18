@@ -18,7 +18,7 @@ EXT = str(ROOT)
 PAGE = """<!DOCTYPE html><html><body>
 <script>
 window.g_steamID='76561198000000000'; window.g_sessionID='TESTSESSION';
-window.g_rgWalletInfo={wallet_currency:1,wallet_fee_percent:0.05,
+window.g_rgWalletInfo={wallet_currency_code:1,wallet_fee_percent:0.05,
   wallet_publisher_fee_percent_default:0.10,wallet_fee_minimum:1,wallet_fee_base:0};
 document.cookie='sessionid=TESTSESSION';
 </script><h1>Mock Steam</h1></body></html>"""
@@ -112,7 +112,7 @@ def main():
     with sync_playwright() as p:
         for name, handler, expect_text, expect_link in scenarios:
             with tempfile.TemporaryDirectory(prefix="sbs-upd-") as profile:
-                kwargs = dict(user_data_dir=profile, headless=False,
+                kwargs = dict(user_data_dir=profile, headless=True,
                               args=[f"--disable-extensions-except={EXT}",
                                     f"--load-extension={EXT}", "--no-sandbox"])
                 if exe:
