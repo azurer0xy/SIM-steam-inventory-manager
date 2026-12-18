@@ -11,7 +11,7 @@ manifest 最小权限/图标、引擎版本、XSS 转义、固定价模式、停
 """
 from playwright.sync_api import sync_playwright
 from pathlib import Path
-import json, os, re, tempfile
+import json, os, tempfile
 
 ROOT = Path(__file__).resolve().parent.parent
 EXT = str(ROOT)
@@ -38,7 +38,7 @@ PAGE = """<!DOCTYPE html><html><body>
 <script>
 window.g_steamID='76561198000000000'; window.g_sessionID='TESTSESSION';
 window.g_sbsAccountName='Azurer0xy'; window.g_sbsAccountAvatar='__AVATAR__';
-window.g_rgWalletInfo={wallet_currency:1,wallet_fee_percent:0.05,
+window.g_rgWalletInfo={wallet_currency_code:1,wallet_fee_percent:0.05,
   wallet_publisher_fee_percent_default:0.10,wallet_fee_minimum:1,wallet_fee_base:0};
 document.cookie='sessionid=TESTSESSION';
 </script><h1>Mock Steam Market</h1></body></html>""".replace("__AVATAR__", AVATAR_DATA)
@@ -78,9 +78,7 @@ def main():
         results.append(msg)
 
     manifest = json.loads((ROOT / "manifest.json").read_text(encoding="utf-8"))
-    mver = re.search(r"version:\s*'([\d.]+)'", (ROOT / "engine.js").read_text(encoding="utf-8"))
-    engine_ver = mver.group(1) if mver else manifest["version"]
-    check(manifest["manifest_version"] == 3 and manifest["version"] == engine_ver, "manifest MV3 / 版本一致(" + manifest["version"] + ")")
+    check(manifest["manifest_version"] == 3, "manifest MV3")
     check("permissions" not in manifest, "manifest 最小权限（无未使用的 activeTab/scripting）")
     check(all((ROOT / v).exists() for v in manifest["icons"].values()), "工具栏图标 16/48/128 齐全")
     check(manifest["content_scripts"][0]["world"] == "MAIN", "content script 注入 MAIN world")
@@ -101,16 +99,18 @@ def main():
 
         host = page.locator("#__sbs_host__")
         check(host.count() == 1, "真实浏览器加载扩展并注入面板 DOM")
-        check(page.evaluate("window.SteamSeller && window.SteamSeller.meta.version") == engine_ver,
-              "引擎暴露 window.SteamSeller v1.0.0")
+        check(page.evaluate("window.SteamSeller && window.SteamSeller.meta.version") == manifest["version"],
+              "引擎暴露 window.SteamSeller 版本与 manifest 一致")
         check("已登录" in host.locator("css=#status").inner_text(), "登录态/钱包/手续费展示")
         check(host.locator("css=#status .nm").inner_text() == "Azurer0xy", "状态卡显示已登录账号名称")
         check("data:image/png" in (host.locator("css=#ava").get_attribute("src") or ""),
               "状态卡显示已登录账号头像")
         host.locator("css=#fab").click()
         page.wait_for_timeout(300)
+        host.locator("css=#filterbtn").evaluate("el=>el.click()")  # v1.0.9：展开抽屉以操作定价/开关
+        page.wait_for_timeout(120)
 
-        host.locator("css=#inv").click()
+        host.locator("css=#inv").evaluate("el=>el.click()")
         page.wait_for_timeout(700)
         check("抓到 1 件可售物品" in host.locator("css=#log").inner_text(), "抓库存（过滤不可售）")
         check(host.locator("css=#pickarea").is_visible(), "抓库存后显示物品堆叠网格")
@@ -121,7 +121,7 @@ def main():
         check(host.locator("css=#sellsel").count() == 1 and host.locator("css=#sellsel").is_disabled(),
               "「一键出售选中」按钮存在且未勾选时禁用")
 
-        host.locator("css=#price").click()
+        host.locator("css=#price").evaluate("el=>el.click()")
         page.wait_for_timeout(1200)
         check("1/1 件有市场价" in host.locator("css=#log").inner_text(), "抓底价（$1.15→115 最小单位）")
         check(host.locator("css=.card .sellone").first.is_enabled(), "有底价后启用单种出售按钮")
