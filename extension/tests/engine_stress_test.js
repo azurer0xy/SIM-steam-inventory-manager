@@ -1162,6 +1162,17 @@ async function run() {
     assert(items2[0].lowest === 123456700, '1.234.567 应解析为 1234567 主单位=123456700, 实际 ' + items2[0].lowest);
   });
 
+  await test('v1.13 parsePrice：缺失尾零的单价按小数（$1.5 / 1,5 / $0.5），不误判千分位', async () => {
+    const cases = [['$1.5', 150], ['1,5', 150], ['$0.5', 50], ['12,345.67', 1234567]];
+    for (const [str, expect] of cases) {
+      const env = makeEnv({ priceHandler: () => ({ success: true, lowest_price: str }) });
+      const items = [{ appid: '730', contextid: '2', name: 'ONE_DEC_' + str, lowest: null }];
+      await env.api.fetchPrices(items, 1);
+      assert(items[0].lowest === expect,
+        'parsePrice(' + str + ') = ' + items[0].lowest + ', 期望 ' + expect);
+    }
+  });
+
   await test('v1.8 重抓失败清理旧价/旧 no_market，避免把过期价当最新价', async () => {
     const env = makeEnv({
       orderbookHandler: () => ({ __httpStatus: 403, body: {} }),

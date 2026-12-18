@@ -11,7 +11,8 @@
   // 版本号动态取自 manifest，避免 popup 里写死版本与发布版本漂移（v1.3 修复）。
   try {
     if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.getManifest) {
-      var ver = chrome.runtime.getManifest().version;
+      var mf = chrome.runtime.getManifest();
+      var ver = (mf && (mf.version_name || mf.version)) || '';
       if (ver && $('ver')) $('ver').textContent = 'v' + ver;
     }
   } catch (e) {}

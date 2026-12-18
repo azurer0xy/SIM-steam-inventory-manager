@@ -905,8 +905,10 @@
       }
       return;  // 初始化：只翻静态文案，不触发 checkStatus/自动流程
     }
-    // 语言切换后重建动态文案（卡片按钮、出售计数、状态卡）
-    renderGrid(); refreshCardButtons(); updateSelUI(); checkStatus();
+    // 语言切换后重建动态文案（卡片按钮、出售计数、状态卡、续抓按钮、预览汇总）
+    renderGrid(); refreshCardButtons(); updateSelUI(); refreshResumeButton(); checkStatus();
+    $('price').textContent = L('抓底价');
+    if ($('sum') && $('sum').style.display === 'block') renderPreview(false);
   }
   recordI18n();
   applyLang(true);  // 页面以 en 首次打开时静态文案也要是英文（v1.1.0）
@@ -1835,6 +1837,7 @@
     autoResumeTries = 0; abortAutoResume = false;
     window.SteamSeller.reset();
     items = [];
+    clearPreview();
     hiddenInfo = { total: 0, hidden: 0, reasons: {} };
     pricesLoaded = false;
     autoPriceDone = false;
@@ -2030,12 +2033,16 @@
     };
   }
 
-  // 预览（动态内容统一 HTML 转义，避免物品名注入）
-  $('preview').addEventListener('click', () => {
+  // 预览（动态内容统一 HTML 转义，避免物品名注入）。抽成函数供切换语言时重绘。
+  function clearPreview() {
+    const sum = $('sum');
+    if (sum) { sum.style.display = 'none'; sum.innerHTML = ''; }
+  }
+  function renderPreview(doLog) {
     if (!apiReady()) return;
-    if (!items.length) { log(L('请先抓库存和底价')); return; }
+    if (!items.length) { if (doLog) log(L('请先抓库存和底价')); return; }
     const chosen = sellableItems();
-    if (!chosen.length) { log(L('暂无有市场价的物品，请先抓底价')); return; }
+    if (!chosen.length) { if (doLog) log(L('暂无有市场价的物品，请先抓底价')); return; }
     const plans = window.SteamSeller.plan(chosen, opts());
     const cur = (window.SteamSeller.meta || {}).currency_code ?? 1;
     const ok = plans.filter((p) => p.ok);
@@ -2050,9 +2057,10 @@
       `${esc(L('预计到手 '))}${esc(fmt(recv, cur))} · ${esc(L('买家挂牌 '))}${esc(fmt(ok.reduce((s,p)=>s+p.listing*amtOf(p),0), cur))}` +
       ok.slice(0, 6).map((p) => `<br>· ${esc(p.name)} ×${esc(p.amount)} ${esc(T('到手 ', 'net '))}${esc(fmt(p.received, cur))}`).join('') +
       (ok.length > 6 ? `<br>${esc(T(`… 另 ${ok.length - 6} 种`, `… +${ok.length - 6} more`))}` : '');
-    log(T(`预览完成：${okUnits} 件可上架 / ${badUnits} 件跳过（未提交）`,
+    if (doLog) log(T(`预览完成：${okUnits} 件可上架 / ${badUnits} 件跳过（未提交）`,
       `Preview done: ${okUnits} listable / ${badUnits} skipped (nothing submitted)`));
-  });
+  }
+  $('preview').addEventListener('click', () => renderPreview(true));
 
   // ---- v1.5 确认上架弹窗（自家紧凑布局，支持逐项微调买家价） ----
   // 流程：点出售 → 弹窗检查（可改单行买家价）→ 确认 → 引擎按同一份价格快照串行上架。
@@ -2073,6 +2081,14 @@
   function closeConfirm() {
     if ($('cmask')) $('cmask').classList.add('hidden');
     confirmCtx = null;
+  }
+
+  // 行是否真的偏离默认价：手续费取整可能让输入值归一化回默认挂牌价，此时不应算「已改」。
+  function rowIsEdited(r) {
+    if (!r || !r.overridden) return false;
+    if (!r.defaultListing) return !!(r.plan && r.plan.ok);
+    if (r.plan && r.plan.ok) return r.plan.listing !== r.defaultListing;
+    return true;
   }
 
   // 计算单行定价：未单独改价的行走全局规则；改价行走引擎 override（买家价 → 到手价）
@@ -2132,13 +2148,13 @@
       if (inp) {
         if (syncInputs) inp.value = (p && p.ok) ? listingToInput(p.listing)
           : (r.lastGoodListing ? listingToInput(r.lastGoodListing) : '');
-        inp.classList.toggle('edited', !!(r.overridden && r.overrideListing !== r.defaultListing));
+        inp.classList.toggle('edited', rowIsEdited(r));
       }
       const sub = el.querySelector('.csub');
       if (sub) {
         if (p && p.ok) {
           sub.textContent = T(`最低 ${fmt(r.rep.lowest, cur)}`, `Low ${fmt(r.rep.lowest, cur)}`) +
-            (r.overridden && r.overrideListing !== r.defaultListing ? T(' · 已改', ' · edited') : '');
+            (rowIsEdited(r) ? T(' · 已改', ' · edited') : '');
         } else {
           sub.textContent = L((p && p.error) || '售价无效');
         }
@@ -2164,7 +2180,7 @@
       baseText = T('基准 最低价', 'Base lowest') +
         (u ? T(' · 压价 −', ' · undercut −') + fmt(u, cur) : T(' · 未压价', ' · no undercut'));
     }
-    const editedCount = rows.filter((r) => r.overridden && r.overrideListing !== r.defaultListing).length;
+    const editedCount = rows.filter(rowIsEdited).length;
     if (editedCount) baseText += T(` · 已改 ${editedCount} 项`, ` · ${editedCount} edited`);
     $('cfmbase').textContent = baseText;
     $('cfmok').disabled = !allOk || selling || busy;
@@ -2242,18 +2258,40 @@
     const t = e.target;
     if (t && t.classList && t.classList.contains('cprice')) { e.preventDefault(); t.blur(); }
   });
+  // 步进一个最小单位：手续费取整会让部分挂牌价无法对应新到手价（如 0.32 后 0.33
+  // 归一化仍是 0.32）。必须继续朝同方向寻找下一个真正可成交的挂牌价，否则会卡死。
+  function stepRowPrice(row, delta) {
+    const base = (row.plan && row.plan.ok) ? row.plan.listing : row.lastGoodListing;
+    if (!base) return false;
+    const prev = { overridden: row.overridden, overrideListing: row.overrideListing,
+                   plan: row.plan, lastGoodListing: row.lastGoodListing, hadValidEdit: row.hadValidEdit };
+    for (let i = 1; i <= 500; i++) {
+      const target = base + delta * i;
+      if (target < 1) break;
+      row.overridden = true;
+      row.overrideListing = target;
+      const p = computeRowPlan(row);
+      if (!p.ok) {
+        if (delta < 0) break; // 往下只会更低价，失败就不必再试
+        continue;
+      }
+      if ((delta > 0 && p.listing > base) || (delta < 0 && p.listing < base)) {
+        row.plan = p;
+        row.lastGoodListing = p.listing;
+        row.hadValidEdit = true;
+        return true;
+      }
+    }
+    row.overridden = prev.overridden; row.overrideListing = prev.overrideListing;
+    row.plan = prev.plan; row.lastGoodListing = prev.lastGoodListing; row.hadValidEdit = prev.hadValidEdit;
+    return false;
+  }
   $('cfmlist').addEventListener('click', (e) => {
     const btn = e.target && e.target.closest ? e.target.closest('.cstep') : null;
     if (!btn || !confirmCtx) return;
     const row = confirmCtx.rows[Number(btn.dataset.i)];
     if (!row) return;
-    const curListing = (row.plan && row.plan.ok) ? row.plan.listing : row.lastGoodListing;
-    if (!curListing) return;
-    const next = Math.max(1, Number(curListing) + (btn.classList.contains('cinc') ? 1 : -1));
-    row.overridden = true;
-    row.overrideListing = next;
-    row.plan = computeRowPlan(row);
-    if (row.plan.ok) { row.lastGoodListing = row.plan.listing; row.hadValidEdit = true; }
+    stepRowPrice(row, btn.classList.contains('cinc') ? 1 : -1);
     updateConfirmUI(true);
   });
   $('cfmcancel').addEventListener('click', closeConfirm);
@@ -2280,7 +2318,7 @@
         `Done: ${rep.success} succeeded / ${rep.failed} failed / ${rep.skipped} skipped` + (rep.aborted ? ' (aborted)' : '')));
       // 出售成功的物品从列表移除，避免重复上架
       const okIds = new Set(rep.results.filter((r) => r.ok).map((r) => String(r.assetid)));
-      if (okIds.size) { items = items.filter((it) => !okIds.has(String(it.assetid))); removed = true; }
+      if (okIds.size) { items = items.filter((it) => !okIds.has(String(it.assetid))); removed = true; clearPreview(); }
     } catch (e) { log(T('出售异常：', 'Sell error: ') + humanErr(e)); }
     selling = false; refreshSell();
     if (removed) renderGrid(); else refreshCardButtons();
@@ -2301,7 +2339,7 @@
     if (rows.some((r) => !r.plan || !r.plan.ok)) return;
     const overrides = {};
     rows.forEach((r) => {
-      if (r.overridden && r.overrideListing != null) {
+      if (rowIsEdited(r) && r.overrideListing != null) {
         r.items.forEach((it) => { if (it.assetid != null) overrides[String(it.assetid)] = r.overrideListing; });
       }
     });

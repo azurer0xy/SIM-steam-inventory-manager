@@ -338,8 +338,14 @@
     const lastDot = s.lastIndexOf('.');
     let decSep = null;
     if (lastComma >= 0 && lastDot >= 0) decSep = lastComma > lastDot ? ',' : '.';
-    else if (lastComma >= 0) decSep = (s.length - lastComma - 1 === 2) ? ',' : null;
-    else if (lastDot >= 0) decSep = (s.length - lastDot - 1 === 2) ? '.' : null;
+    else if (lastComma >= 0) {
+      const after = s.length - lastComma - 1;
+      // 单一分隔符：3 位且非零小数币种按千分位（欧区 1.234）；1 位缺失尾零按小数（$1.5），不能误判成千分位。
+      decSep = (priceUnit === 1 || after === 3) ? null : ',';
+    } else if (lastDot >= 0) {
+      const after = s.length - lastDot - 1;
+      decSep = (priceUnit === 1 || after === 3) ? null : '.';
+    }
     if (decSep === ',') s = s.replace(/\./g, '').replace(',', '.');
     else if (decSep === '.') s = s.replace(/,/g, '');
     else s = s.replace(/[.,]/g, ''); // 无小数分隔符：点/逗号全是千分位（如欧区 "1.234"）
