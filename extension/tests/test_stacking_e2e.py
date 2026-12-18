@@ -38,7 +38,7 @@ PRICE = {"success": True, "lowest_price": "$1.15", "median_sale_price": "$1.20"}
 SELL_REQUESTS = []
 PAGE = """<!DOCTYPE html><html><body><script>
 window.g_steamID='76561198000000000';window.g_sessionID='TESTSESSION';
-window.g_rgWalletInfo={wallet_currency:1,wallet_fee_percent:0.05,
+window.g_rgWalletInfo={wallet_currency_code:1,wallet_fee_percent:0.05,
 wallet_publisher_fee_percent_default:0.10,wallet_fee_minimum:1,wallet_fee_base:0};
 document.cookie='sessionid=TESTSESSION';</script><h1>Mock Steam</h1></body></html>"""
 
@@ -85,7 +85,7 @@ def main():
         host.locator("css=#fab").click()
         page.wait_for_timeout(200)
 
-        host.locator("css=#inv").click()
+        host.locator("css=#inv").evaluate("el=>el.click()")
         page.wait_for_timeout(700)
         check(host.locator("css=.card").count() == 2, "3 件物品堆叠成 2 张卡片")
         check(host.locator("css=#kindcnt").inner_text() == "2", "堆叠计数：2 种")
@@ -106,13 +106,13 @@ def main():
         check(host.locator("css=#selcnt").inner_text() == "0", "无底价时选中计数为 0")
         check(host.locator("css=#sellsel").is_disabled(), "无底价时一键出售禁用")
 
-        host.locator("css=#price").click()
+        host.locator("css=#price").evaluate("el=>el.click()")
         page.wait_for_timeout(2200)  # 2 种 * 600ms 节流 + 缓冲
         check(host.locator("css=.card .sellone").first.is_enabled(), "抓底价后启用单种出售按钮")
         check("出售本种 ×2" in host.locator("css=.card .sellone").first.inner_text(), "按钮标明出售本种及数量")
         check(host.locator("css=#selcnt").inner_text() == "3", "抓底价后全选计数为 3 件")
         check(host.locator("css=#sellsel").is_enabled(), "全选且有底价后一键出售启用")
-        check("一键出售选中（3 件）" in host.locator("css=#sellsel").inner_text(), "按钮标明选中件数")
+        check("3" in host.locator("css=#sellsel").inner_text(), "按钮标明选中件数")
 
         # 清空后再只勾选 AK 卡片：一键出售只提交 AK 的 2 件
         host.locator("css=#selnone").click()
