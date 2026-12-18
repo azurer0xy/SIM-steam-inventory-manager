@@ -300,3 +300,28 @@ v1.0.8 起把手动的「抓底价」按钮 `#price` 隐藏，自动化流程 `t
 - `test_v17_lang_e2e.py`：**39/39** 通过
 - 版本号：manifest / engine meta / panel fallback → **1.7**
 
+## 十八、第十一轮（v1.8）：全面代码审计与逻辑加固
+
+### 问题根因
+
+- 引擎与面板经过多轮迭代后积累了一批边界逻辑缺陷：HTTP 4xx 响应体可覆盖框架 `success/__httpStatus`；欧区点号千分位价格被误当小数；重抓失败后旧 `lowest` / `no_market` 残留，导致旧价被当最新价或失败件被误判为真无价；429 暂停后已退出的 worker 不会恢复并发。
+- 面板的筛选/勾选/确认弹窗/续抓按钮存在状态不一致：筛选无结果时计数不清零；筛选隐藏会删掉已勾选项（与「筛选只影响展示」冲突）；未编辑行输入非法价会隐式生成 override；失败件在按钮刷新时被误标成「本种无底价」；自动补抓/确认弹窗/出售之间可抢跑；图片 IntersectionObserver 旧目标未释放。
+- 引擎 API 健壮性不足：`plan` 未拒绝不可售/缺字段物品、`sell` 依赖 `this.plan`、跳过项不回调进度、`cancel` 不校验 sessionid/listingId、缺失描述被误当普通不可售而非「物品信息缺失」。
+
+### 改动
+
+| 层级 | 改动 |
+|------|------|
+| 抓价/库存引擎 | `jsonFetch` 4xx 强制框架字段后写；`parsePrice` 无小数分隔符时清除 `.`/`,` 千分位；清理重抓组旧价/旧 `no_market` 与缓存 null 旧 `lowest`；`runRound` 用 active 计数让暂停 worker 等待在途结果并恢复并发；缺失描述判「物品信息缺失」、缺失 `marketable/tradable` 按可售；`amount` 安全归一；分页请求遇停止/熔断立即退出不乱报 |
+| 定价/出售 API | 抽出闭包 `buildPlan`（不依赖 `this`），校验 `sellable=false` 与 assetid/appid/contextid 缺失；`sell` 开头重置上轮熔断；计划跳过项也走 `onProgress`；`cancel` 校验 `sessionid` 与 `listingId` |
+| 面板状态机 | 筛选无结果计数归零；保留全部物品堆叠 `allStacks`，筛选/隐藏只影响展示、不丢已选项；失败/无底价按钮文案区分并在 `refreshCardButtons` 保持；确认窗区分「从未成功改价」与「已改价后非法输入」；续抓按钮随 busy/selling 禁用、换库存失败后隐藏；自动补抓避开弹窗/出售并重排；库存重载关闭旧确认窗；`tryAutoFetch` 在 await 后二次校验；登录探测串行防重复开标签；`checkStatus` 序号防过期回调；`inputToUnits` 空值返回 null；版本号两位显示 |
+| 图片/性能 | `renderGrid` 重建前 `IntersectionObserver.disconnect()` 释放旧卡片引用；图片回退监听先绑定再赋值 `src`，避免缓存错误竞态 |
+| popup | 目录异步回填不再覆盖用户已手动选择的分类；打开库存前校验 `appid_ctx` 格式 |
+| 版本/测试 | manifest / engine meta / panel fallback → **1.8**；`engine_stress_test.js` 53→61 项；新增 `test_v18_fixes_e2e.py` 35 项 |
+
+### 验证
+
+- `engine_stress_test.js`：**61/61** 通过
+- `simulation_test.js`：**11/11** 通过
+- 全部 17 个 e2e（含 v1.8 新增）：全部通过
+- 已知边界：Steam 页面结构/接口若改版，目录发现仍会按设计回退预设；极旧接口若返回缺失 `marketable` 字段将按可售处理（与既有注释/规则一致）。

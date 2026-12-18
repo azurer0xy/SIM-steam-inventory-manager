@@ -1124,6 +1124,122 @@ async function run() {
     assert(!low.ok && low.error === '价格低于最低可上架额', '改价低于最低可上架额应跳过');
   });
 
+  /* ---------------- v1.8 代码审计修复回归 ---------------- */
+  await test('v1.8 HTTP 4xx 响应体伪造 success:true 不得绕过失败判定', async () => {
+    const env = makeEnv({
+      inventoryHandler: () => ({ __httpStatus: 403, body: {
+        success: true,
+        descriptions: [{ classid: '1', instanceid: '1', marketable: 1, market_hash_name: 'FAKE' }],
+        assets: [{ assetid: 'f1', classid: '1', instanceid: '1', appid: 730, contextid: 2, amount: 1 }],
+      } }),
+    });
+    let err = '';
+    try { await env.api.loadInventory('730', '2'); } catch (e) { err = String(e); }
+    assert(err.indexOf('库存接口返回失败') !== -1, '403 响应体带 success:true 仍应判失败, 实际: ' + err);
+  });
+
+  await test('v1.8 parsePrice：欧区点号千分位（1.234）不再被当成小数', async () => {
+    const env = makeEnv({ priceHandler: () => ({ success: true, lowest_price: '1.234' }) });
+    const items = [{ appid: '730', contextid: '2', name: 'EU_DOT', lowest: null }];
+    await env.api.fetchPrices(items, 1);
+    assert(items[0].lowest === 123400, '1.234 应解析为 1234 主单位=123400, 实际 ' + items[0].lowest);
+    const env2 = makeEnv({ priceHandler: () => ({ success: true, lowest_price: '1.234.567' }) });
+    const items2 = [{ appid: '730', contextid: '2', name: 'EU_DOT2', lowest: null }];
+    await env2.api.fetchPrices(items2, 1);
+    assert(items2[0].lowest === 123456700, '1.234.567 应解析为 1234567 主单位=123456700, 实际 ' + items2[0].lowest);
+  });
+
+  await test('v1.8 重抓失败清理旧价/旧 no_market，避免把过期价当最新价', async () => {
+    const env = makeEnv({
+      orderbookHandler: () => ({ __httpStatus: 403, body: {} }),
+      priceHandler: () => ({ __httpStatus: 403, body: {} }),
+    });
+    const items = [{ appid: '730', contextid: '2', name: 'STALE', assetid: 's1',
+                     lowest: 555, buy_price: 444, no_market: true }];
+    await env.api.fetchPrices(items, 1, null, { resumeDelays: [20] });
+    assert(items[0].lowest == null && items[0].buy_price == null,
+      '请求失败后不应保留旧价, 实际 ' + JSON.stringify(items[0]));
+    assert(items[0].no_market !== true, '请求失败后不应保留旧 no_market=true');
+    assert(env.api.lastPriceRun.failed === 1 && env.api.lastPriceRun.priced === 0,
+      '统计应为 failed=1/priced=0, 实际 ' + JSON.stringify(env.api.lastPriceRun));
+  });
+
+  await test('v1.8 缓存明确无价命中时清除旧 lowest（状态自洽）', async () => {
+    const ts = Date.now();
+    const env = makeEnv({ sessionData: {
+      '__sbs_price_cache__': JSON.stringify({
+        '730|NO_CACHE_PRICE': { value: null, ts: ts, ttl: 30 * 60 * 1000 },
+      }),
+    } });
+    const it = { appid: '730', contextid: '2', name: 'NO_CACHE_PRICE', assetid: 'n1',
+                 lowest: 999, buy_price: 888, no_market: false };
+    await env.api.fetchPrices([it], 1);
+    assert(env.state.priceCalls === 0, '命中缓存不应发请求');
+    assert(it.lowest == null && it.buy_price == null && it.no_market === true,
+      '缓存 null 应清旧 lowest 并标记 no_market, 实际 ' + JSON.stringify(it));
+  });
+
+  await test('v1.8 缺失描述归为物品信息缺失；marketable 字段缺失按可售；非法 amount 归一', async () => {
+    const env = makeEnv({ inventoryResponse: {
+      success: true,
+      descriptions: [{ classid: '1', instanceid: '1', market_hash_name: 'FIELD_MISSING' }],
+      assets: [
+        { assetid: 'a1', classid: '1', instanceid: '1', appid: 730, contextid: 2, amount: '0' },
+        { assetid: 'a2', classid: '2', instanceid: '2', appid: 730, contextid: 2, amount: 'oops' },
+      ],
+    } });
+    const items = await env.api.loadInventory('730', '2', null, { includeUnsellable: true });
+    const ok = items.find((i) => i.assetid === 'a1');
+    const missing = items.find((i) => i.assetid === 'a2');
+    assert(ok && ok.sellable === true && ok.name === 'FIELD_MISSING',
+      'marketable 字段缺失应按可售（与函数注释一致）, 实际 ' + JSON.stringify(ok));
+    assert(missing && missing.sellable === false && missing.unsellable_reason === '物品信息缺失',
+      '缺失描述应归为物品信息缺失, 实际 ' + JSON.stringify(missing));
+    assert(ok.amount === 1 && missing.amount === 1, '非法/0 amount 应归一为 1');
+    assert(items.hidden && items.hidden.reasons['物品信息缺失'] === 1, '隐藏原因统计应记录物品信息缺失');
+  });
+
+  await test('v1.8 plan 拒绝不可售/缺 assetid；sell 可脱离 api 调用且兼容旧熔断', async () => {
+    const env = makeEnv();
+    const p1 = env.api.plan([{ name: 'NO', assetid: 'x1', appid: '730', contextid: '2',
+      amount: 1, sellable: false, unsellable_reason: '不可交易', lowest: 1000 }], {})[0];
+    assert(!p1.ok && p1.error === '不可交易', '不可售物品应报不可交易, 实际 ' + JSON.stringify(p1));
+    const p2 = env.api.plan([{ name: 'NOID', appid: '730', contextid: '2', amount: 1, lowest: 1000 }], {})[0];
+    assert(!p2.ok && p2.error === '物品信息缺失', '缺 assetid 应报物品信息缺失, 实际 ' + JSON.stringify(p2));
+    const sell = env.api.sell; // 脱离 this 调用
+    const items = [{ name: 'DET', assetid: 'd1', appid: '730', contextid: '2', amount: 1,
+                     market_fee: null, lowest: 1000 }];
+    const rep = await sell(items, { delayMin: 0, delayMax: 0 });
+    assert(rep.success === 1 && env.state.sellCalls.length === 1, '脱离 this 的 sell 仍应成功');
+  });
+
+  await test('v1.8 sell 跳过项也回调进度；count 与提交一致', async () => {
+    const env = makeEnv();
+    const items = [
+      { name: 'SKIP', assetid: 's1', appid: '730', contextid: '2', amount: 1,
+        sellable: false, unsellable_reason: '不可交易', lowest: 1000 },
+      { name: 'OK', assetid: 'o1', appid: '730', contextid: '2', amount: 1,
+        market_fee: null, lowest: 1000 },
+    ];
+    const events = [];
+    const rep = await env.api.sell(items, { delayMin: 0, delayMax: 0,
+      onProgress: (d, t, rec) => events.push({ d, t, ok: rec.ok, skipped: !!rec.skipped }) });
+    assert(rep.skipped === 1 && rep.success === 1, '应为 1 跳过 / 1 成功');
+    assert(events.length === 2 && events[0].d === 1 && events[0].skipped === true &&
+      events[1].d === 2 && events[1].ok === true, '进度应对每个物品（含跳过）回调, 实际 ' + JSON.stringify(events));
+    assert(env.state.sellCalls.length === 1 && env.state.sellCalls[0].assetid === 'o1',
+      '只应提交 OK 物品');
+  });
+
+  await test('v1.8 cancel 缺 sessionid/listingId 时不发请求', async () => {
+    const noSession = makeEnv({ cookie: '', sessionId: null });
+    const r1 = await noSession.api.cancel('123');
+    assert(r1.success === false && /sessionid/.test(r1.message || ''), '缺 sessionid 应直接拒绝, 实际 ' + JSON.stringify(r1));
+    const env = makeEnv();
+    const r2 = await env.api.cancel('');
+    assert(r2.success === false && /listingId/.test(r2.message || ''), '缺 listingId 应直接拒绝, 实际 ' + JSON.stringify(r2));
+  });
+
   /* ---------------------------------------------------------------- */
   const failed = results.filter((r) => !r.ok);
   console.log('\n=== 结果：' + (results.length - failed.length) + '/' + results.length + ' 通过 ===');

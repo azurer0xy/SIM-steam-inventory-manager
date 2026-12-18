@@ -711,7 +711,8 @@
   const REPO = 'azurer0xy/SIM-steam-inventory-manager';
   const RELEASES_URL = 'https://github.com/' + REPO + '/releases';
   let items = [];
-  let stacks = [];               // 堆叠后的展示数据（每组含 items[] 与 count）
+  let allStacks = [];            // 全部物品的堆叠（不受筛选/隐藏开关影响，供选中集合计算）
+  let stacks = [];               // 当前展示的堆叠（每组含 items[] 与 count）
   const selected = new Set();    // 已勾选的堆叠 key（跨重渲染保持）
   const qtyMap = new Map();      // 每种自定义出售数量（key → N；缺省=全部）
   let hiddenInfo = { total: 0, hidden: 0, reasons: {} }; // 引擎层过滤统计
@@ -720,6 +721,7 @@
   let selling = false;
   let busy = false;
   let statusOk = false;
+  let statusSeq = 0;             // checkStatus 异步竞态保护
   // v1.1.5 自动化续抓兜底状态：
   //   autoResumeTries —— 本轮库存已自动补抓的次数（上限 AUTO_RESUME_MAX），防止无限循环；
   //   abortAutoResume  —— 用户点「停止」后置位，取消已安排的自动补抓、尊重用户中止意图；
@@ -730,7 +732,7 @@
   let autoResumeTimer = null;
   // v1.5：确认上架弹窗上下文（打开时快照，取消/确认后清空）
   let confirmCtx = null;
-  $('ver').textContent = 'v' + ((window.SteamSeller && window.SteamSeller.meta.version) || '1.7');
+  $('ver').textContent = 'v' + ((window.SteamSeller && window.SteamSeller.meta.version) || '1.8');
 
   // ---- v1.0.8 中英双语 ----
   // 规范：代码里一律写中文源串；L() 按当前语言翻译。静态节点在初始化时记录原文，
@@ -1008,13 +1010,17 @@
     const gridEl = $('grid');
     // 首屏卡片：真实 src 已在渲染时写入 data-eager-src，这里立即兑现并绑定回退
     gridEl.querySelectorAll('img.lazyimg[data-eager-src]').forEach((im) => {
-      im.src = im.dataset.eagerSrc;
+      const src = im.dataset.eagerSrc;
       delete im.dataset.eagerSrc;
       attachImgFallback(im);
+      im.src = src;
     });
     const lazy = gridEl.querySelectorAll('img.lazyimg[data-src]');
     if (typeof IntersectionObserver === 'undefined') {
-      lazy.forEach((im) => { im.src = im.dataset.src; delete im.dataset.src; attachImgFallback(im); });
+      lazy.forEach((im) => {
+        const src = im.dataset.src; delete im.dataset.src;
+        attachImgFallback(im); im.src = src;
+      });
       return;
     }
     if (!imgObserver) {
@@ -1023,9 +1029,10 @@
           if (!en.isIntersecting) return;
           const im = en.target;
           if (im.dataset.src) {
-            im.src = im.dataset.src;
+            const src = im.dataset.src;
             delete im.dataset.src;
             attachImgFallback(im);
+            im.src = src;
           }
           imgObserver.unobserve(im);
         });
@@ -1038,25 +1045,30 @@
   function renderGrid() {
     const area = $('pickarea');
     const grid = $('grid');
+    // 旧卡片节点会被 innerHTML 整体替换；先断开观察器，避免旧 img 被 observer 永久持有导致内存泄漏
+    if (imgObserver) imgObserver.disconnect();
+    allStacks = items.length ? buildStacks(items) : [];
     const shown = shownItems();
     const hiddenTotal = items.length - shown.length;
     $('hidetip').textContent = hiddenTotal
       ? T(`已自动隐藏 ${hiddenTotal} 件`, `Auto-hidden ${hiddenTotal} item(s)`) : '';
+    // 只清理「物品本身已不存在（售出/换库存）」的勾选；筛选/隐藏只影响展示，
+    // 不应把已勾选的出售集合悄悄删掉。
+    const allKeys = new Set(allStacks.map((s) => s.key));
+    Array.from(selected).forEach((k) => { if (!allKeys.has(k)) selected.delete(k); });
+    Array.from(qtyMap.keys()).forEach((k) => { if (!allKeys.has(k)) qtyMap.delete(k); });
     // 即使无物品也要清空旧卡片 DOM，避免售出后残留
     if (!shown.length) {
       grid.innerHTML = '';
-      area.classList.toggle('hidden', !items.length);
       stacks = [];
-      selected.clear();
+      $('kindcnt').textContent = '0';
+      $('itemcnt').textContent = '0';
+      area.classList.toggle('hidden', !items.length);
       updateSelUI();
       return;
     }
     area.classList.remove('hidden');
     stacks = buildStacks(shown);
-    // 清掉已不存在的堆叠勾选与数量（售出/被筛选隐藏后）
-    const keyset = new Set(stacks.map((s) => s.key));
-    Array.from(selected).forEach((k) => { if (!keyset.has(k)) selected.delete(k); });
-    Array.from(qtyMap.keys()).forEach((k) => { if (!keyset.has(k)) qtyMap.delete(k); });
     const cur = (window.SteamSeller && window.SteamSeller.meta || {}).currency_code ?? 1;
     const total = shown.length;
     $('kindcnt').textContent = String(stacks.length);
@@ -1086,7 +1098,9 @@
       // 自定义出售数量：堆叠 >1 件时显示，缺省=全部；同时作用于单种出售与一键出售
       const qty = Math.min(Math.max(1, Number(qtyMap.get(s.key)) || stackCount), stackCount);
       qtyMap.set(s.key, qty);
-      const oneLabel = noPrice ? L(noMarket ? '本种无底价' : '本种未取到价')
+      // 尚未抓过价（pricesLoaded=false）沿用「无底价」；抓过价仍缺价才是「未取到价（可重试）」
+      const missingAfterFetch = noPrice && pricesLoaded && !noMarket;
+      const oneLabel = noPrice ? L(missingAfterFetch ? '本种未取到价' : '本种无底价')
         : (qty > 1 ? L('出售本种 ×') + qty : L('出售本种'));
       const qtyRow = (!noPrice && stackCount > 1)
         ? `<div class="qtyrow"><input type="number" class="qty" data-i="${idx}" ` +
@@ -1122,9 +1136,11 @@
     const qty = Math.min(Math.max(1, Number(qtyMap.get(s.key)) || max), max);
     return priced.slice(0, qty);
   }
+  function selectedStacks() {
+    return allStacks.filter((s) => selected.has(s.key));
+  }
   function selectedSellableItems() {
-    return stacks.filter((s) => selected.has(s.key))
-      .reduce((acc, s) => acc.concat(stackChosen(s)), []);
+    return selectedStacks().reduce((acc, s) => acc.concat(stackChosen(s)), []);
   }
 
   // 同步勾选计数与「一键出售选中」按钮文案/可用态
@@ -1143,6 +1159,8 @@
     $('stop').disabled = !(busy || selling);
     $('inv').disabled = busy || selling;
     $('price').disabled = busy || selling;
+    const resumeBtn = $('resumeprice');
+    if (resumeBtn) resumeBtn.disabled = busy || selling;
     const gs = $('game');
     if (gs) gs.disabled = busy || selling || !gs.value;
     if ($('appid')) $('appid').disabled = busy || selling;
@@ -1151,6 +1169,7 @@
     // 多选勾选框与一键出售按钮同步锁定态
     $('grid').querySelectorAll('.chk').forEach((c) => { c.disabled = busy || selling; });
     updateSelUI();
+    if (confirmCtx) updateConfirmUI(false);
   }
 
   // 只更新卡片按钮状态与数量文案，避免重建整张网格导致图片重新加载。
@@ -1163,8 +1182,15 @@
       b.disabled = !ok || busy || selling;
       // 数量上限与 stackChosen 一致：按可售且有底价的件数收敛，而非全部件数
       const qty = Math.min(Math.max(1, Number(qtyMap.get(s.key)) || pricedCount), pricedCount || s.items.length);
-      b.textContent = !ok ? L('本种无底价') : (qty > 1 ? L('出售本种 ×') + qty : L('出售本种'));
+      if (!ok) {
+        // 保留「尚未抓价 / 真无挂单」与「抓取失败可重试」的区别，别一律写成无底价或未取到价
+        const missingAfterFetch = pricesLoaded && !s.items.every((i) => i.no_market);
+        b.textContent = L(missingAfterFetch ? '本种未取到价' : '本种无底价');
+      } else {
+        b.textContent = qty > 1 ? L('出售本种 ×') + qty : L('出售本种');
+      }
     });
+    $('grid').querySelectorAll('.qty').forEach((q) => { q.disabled = busy || selling; });
   }
 
   // 折叠/展开
@@ -1206,6 +1232,8 @@
     const neverFetched = !pricesLoaded && !autoPriceDone;
     if (items.length && (neverFetched || hasPending) && !busy && !selling && apiReady()) {
       autoPriceDone = true;
+      abortAutoResume = false;
+      autoResumeTries = 0;
       log(L(!neverFetched && hasPending ? '筛选已确认，补抓未取到的底价…' : '筛选已确认，自动抓取底价…'));
       fetchPrices(true);
     }
@@ -1235,6 +1263,7 @@
   function stopLoginWatch() {
     if (loginWatchTimer) { clearInterval(loginWatchTimer); loginWatchTimer = null; }
   }
+  let loginWatchBusy = false;
   async function probeLogin() {
     try {
       const r = await fetch('https://steamcommunity.com/profiles/me/?xml=true', { credentials: 'same-origin' });
@@ -1271,12 +1300,16 @@
     stopLoginWatch();
     const started = Date.now();
     loginWatchTimer = setInterval(async () => {
+      if (loginWatchBusy) return; // 上一次探测未返回时不要并发探测，避免重复开标签
       if (Date.now() - started > 180000) {
         stopLoginWatch();
         log(T('等待登录超时（3 分钟）。登录完成后点顶部状态卡即可打开库存页。', 'Sign-in wait timed out (3 min). After signing in, click the status card to open the inventory page.'));
         return;
       }
-      if (await probeLogin()) {
+      loginWatchBusy = true;
+      let logged = false;
+      try { logged = await probeLogin(); } finally { loginWatchBusy = false; }
+      if (logged) {
         stopLoginWatch();
         browserLoggedIn = true;
         log(T('检测到 Steam 会话已就绪，自动打开库存页…', 'Steam session detected, opening the inventory page…'));
@@ -1289,6 +1322,7 @@
   }
 
   $('loginbtn').addEventListener('click', async () => {
+    stopLoginWatch(); // 用户手动点击后旧轮询作废，避免稍后重复弹库存页
     // 始终优先新标签打开绝对 URL —— 与用户自己打开 Steam 的路径完全一致。
     // 之前在当前标签用 location.assign 整页导航，会让沉重的 Steam 应用在同一
     // 页面上下文里重新初始化（登录页/库存页本身很重），表现就是「很卡」。
@@ -1329,7 +1363,9 @@
   function priceDecimals() { return priceUnit() === 1 ? 0 : 2; }
   function listingToInput(listing) { return (Number(listing) / priceUnit()).toFixed(priceDecimals()); }
   function inputToUnits(v) {
-    const n = Number(String(v == null ? '' : v).replace(',', '.'));
+    const raw = String(v == null ? '' : v).trim();
+    if (!raw) return null;
+    const n = Number(raw.replace(',', '.'));
     if (!isFinite(n)) return null;
     return Math.round(n * priceUnit());
   }
@@ -1397,6 +1433,10 @@
     const m = String(v == null ? '' : v).match(/v?(\d+)\.(\d+)(?:\.(\d+))?/);
     return m ? [Number(m[1]), Number(m[2]), Number(m[3] || 0)] : null;
   }
+  // 展示版本号：三位版本末位为 0 时省略（1.8.0 -> 1.8，与 manifest/标签一致）
+  function verText(v) {
+    return (v[2] === 0) ? `${v[0]}.${v[1]}` : v.join('.');
+  }
   // a > b 返回 1，a == b 返回 0，a < b 返回 -1
   function cmpVer(a, b) {
     for (let i = 0; i < 3; i++) {
@@ -1442,15 +1482,15 @@
       if (cmp > 0) {
         bar.className = 'updatebar new';
         bar.innerHTML = T(
-          `发现新版本 <b>${esc(tag)}</b>（当前 v${esc(cur.join('.'))}） · ` +
+          `发现新版本 <b>${esc(tag)}</b>（当前 v${esc(verText(cur))}） · ` +
             `<a href="${esc(link)}" target="_blank" rel="noopener noreferrer">查看更新 →</a>`,
-          `New version <b>${esc(tag)}</b> (current v${esc(cur.join('.'))}) · ` +
+          `New version <b>${esc(tag)}</b> (current v${esc(verText(cur))}) · ` +
             `<a href="${esc(link)}" target="_blank" rel="noopener noreferrer">View update →</a>`);
         log(T(`检查更新：发现新版本 ${tag}`, `Update check: new version ${tag}`));
       } else {
         bar.className = 'updatebar';
-        bar.innerHTML = T(`已是最新版本 <b>v${esc(cur.join('.'))}</b>`,
-          `Up to date: <b>v${esc(cur.join('.'))}</b>`);
+        bar.innerHTML = T(`已是最新版本 <b>v${esc(verText(cur))}</b>`,
+          `Up to date: <b>v${esc(verText(cur))}</b>`);
         log(T('检查更新：已是最新版本', 'Update check: already up to date'));
       }
     } catch (e) {
@@ -1476,9 +1516,11 @@
   // 登录态
   async function checkStatus() {
     if (!apiReady()) return;
+    const seq = ++statusSeq;
     const st = $('status');
     try {
       const d = await window.SteamSeller.status();
+      if (seq !== statusSeq) return;
       const m = window.SteamSeller.meta;
       statusOk = !!(d.logged_in && d.sessionid && !d.circuit_open);
       if (statusOk) {
@@ -1525,7 +1567,8 @@
         // 本页状态不全时探测一次浏览器登录态：浏览器早已登录就直接引导开库存，
         // 不再让用户去走一遍登录页
         probeLogin().then((ok) => {
-          if (!ok || selling || busy) return;
+          if (seq !== statusSeq) return;
+          if (!ok || selling || busy || statusOk) return;
           browserLoggedIn = true;
           st.className = 'status';
           st.innerHTML = L('浏览器已有 Steam 登录态（本页全局变量缺失），<br>点此状态卡可打开库存页。');
@@ -1535,7 +1578,11 @@
           // 用户点状态卡打开库存页（新页面有全局变量）后自动流程会正常触发。
         });
       }
-    } catch (e) { statusOk = false; st.className = 'status bad'; st.textContent = T('状态读取失败：', 'Status read failed: ') + humanErr(e); }
+    } catch (e) {
+      if (seq !== statusSeq) return;
+      statusOk = false; st.className = 'status bad';
+      st.textContent = T('状态读取失败：', 'Status read failed: ') + humanErr(e);
+    }
     $('loginbtn').textContent = L(statusOk ? '打开所选游戏的库存页'
       : (browserLoggedIn ? '打开所选游戏的库存页' : '去 Steam 登录'));
     if (statusOk) { try { await ensureCatalog(); } catch (e) { /* 回退预设 */ } }
@@ -1546,7 +1593,9 @@
   function gamePair() {
     const v = $('game').value;
     if (v === 'custom') {
-      return [String(Number($('appid').value) || 730), String(Number($('ctx').value) || 2)];
+      const a = Math.floor(Number($('appid').value));
+      const c = Math.floor(Number($('ctx').value));
+      return [String(a > 0 ? a : 730), String(c > 0 ? c : 2)];
     }
     const m = /^(\d+)_(\d+)$/.exec(v);
     if (m) return [m[1], m[2]];
@@ -1586,10 +1635,12 @@
     return gamePair();
   }
   async function tryAutoFetch() {
-    if (!statusOk || busy || selling || !window.SteamSeller) return;
+    if (!statusOk || busy || selling || !window.SteamSeller || confirmCtx) return;
     const pair = inventoryHashPair();
     if (!pair) return;
     try { await ensureCatalog(); } catch (e) { /* 回退预设 */ }
+    // await 期间用户可能已发起抓库存/出售或打开确认弹窗；重新校验，避免抢跑/浪费 autoGuardKey
+    if (!statusOk || busy || selling || confirmCtx || !window.SteamSeller) return;
     // v1.1.1：以 URL hash 的 appid_ctx 为准（popup 选择游戏后打开的库存页即带此 hash）。
     // v1.6：实际库存分类里没有该 hash 时，自动切到用户真实拥有的第一个分类并同步地址，
     // 避免下拉停留在不存在的游戏（例如没有 Dota 库存却选中 Dota）。
@@ -1641,6 +1692,7 @@
   // 抓库存（按钮与库存页自动流程共用）
   async function loadInventory(auto) {
     if (!apiReady() || busy || selling) return false;
+    if (confirmCtx) closeConfirm(); // 换库存/重抓时关闭旧确认弹窗，避免误卖旧快照
     const [appid, ctx] = gamePair();
     busy = true; refreshSell();
     // v1.1.5：新一轮库存 = 新的抓价会话，取消上一轮遗留的自动补抓、重置计数与中止标志。
@@ -1677,7 +1729,7 @@
       }
     } catch (e) { ok = false; log(T('库存失败：', 'Inventory failed: ') + humanErr(e)); }
     hideProgress();
-    busy = false; renderGrid(); refreshSell();
+    busy = false; renderGrid(); refreshSell(); refreshResumeButton();
     // v1.3：忙碌期间若有 hashchange，收尾时补触发自动流程（同 URL 由 autoGuardKey 拦截）。
     tryAutoFetch();
     return ok;
@@ -1723,9 +1775,11 @@
     const pending = pendingPriceItems().length;
     if (pending > 0 && !busy && !selling && pricesLoaded) {
       btn.textContent = L('续抓剩余') + ' ' + pending;
+      btn.disabled = false;
       btn.classList.remove('hidden');
     } else {
       btn.classList.add('hidden');
+      btn.disabled = busy || selling;
     }
   }
 
@@ -1739,7 +1793,13 @@
     if (autoResumeTimer) clearTimeout(autoResumeTimer);
     autoResumeTimer = setTimeout(() => {
       autoResumeTimer = null;
-      if (abortAutoResume || busy || selling || !apiReady()) return;
+      if (abortAutoResume) return;
+      // 弹窗检查/出售/其他操作进行中：不抢跑、不消耗补抓次数，稍后重排
+      if (confirmCtx || busy || selling || !apiReady()) {
+        autoResumeTries = Math.max(0, autoResumeTries - 1);
+        scheduleAutoResume();
+        return;
+      }
       if (pendingPriceItems().length === 0) return; // 期间可能已被手动补齐
       log(T('自动补抓剩余底价…', 'Auto-resuming remaining prices…') + T(`（${autoResumeTries}/${AUTO_RESUME_MAX}）`, ` (${autoResumeTries}/${AUTO_RESUME_MAX})`));
       fetchPrices(true);
@@ -1747,7 +1807,7 @@
   }
 
   async function fetchPrices(auto) {
-    if (!apiReady() || busy || selling) return false;
+    if (!apiReady() || busy || selling || confirmCtx) return false;
     if (!items.length) { log(L('请先抓库存')); return false; }
     // v1.4：手动/筛选补抓开始时取消尚未触发的自动补抓定时器，避免重复触发。
     if (autoResumeTimer) { clearTimeout(autoResumeTimer); autoResumeTimer = null; }
@@ -1775,7 +1835,7 @@
       }, { priority: prioKeys });
       pricesLoaded = true;
       const run = window.SteamSeller.lastPriceRun || {};
-      const priced = targets.filter((i) => i.lowest).length;
+      const priced = (typeof run.priced === 'number') ? run.priced : targets.filter((i) => i.lowest).length;
       const failed = run.failed || 0;
       // 引擎已自动续抓（失败件冷却后重试），rounds>1 说明经历了多轮
       const roundsTag = run.rounds > 1 ? T(`（自动续抓 ${run.rounds - 1} 轮）`, ` (${run.rounds - 1} auto-retry rounds)`) : '';
@@ -1797,9 +1857,10 @@
             (run.no_market ? ` (${run.no_market} confirmed no listings)` : '') +
             `. Cache valid for 5 minutes; refetch after expiry for fresh prices.`));
       }
-      if ($('hidepriceless').checked && priced < targets.length) {
-        log(T(`已自动隐藏 ${targets.length - priced} 件无市场价物品（关闭「隐藏无底价」可查看）`,
-          `Auto-hidden ${targets.length - priced} items without a market price (turn off "Hide no-price" to show them)`));
+      const hiddenNoMarket = targets.filter((i) => !i.lowest && i.no_market).length;
+      if ($('hidepriceless').checked && hiddenNoMarket > 0) {
+        log(T(`已自动隐藏 ${hiddenNoMarket} 件无市场价物品（关闭「隐藏无底价」可查看）`,
+          `Auto-hidden ${hiddenNoMarket} items without a market price (turn off "Hide no-price" to show them)`));
       }
       // v1.1.5/v1.4：非中止且有失败件时，自动安排一次有限补抓，让"自动化抓不全"能自愈；
       // 用户主动点停止（aborted）则尊重意图，不自动续抓，只留可见按钮由用户决定。
@@ -1844,15 +1905,18 @@
     const cur = (window.SteamSeller.meta || {}).currency_code ?? 1;
     const ok = plans.filter((p) => p.ok);
     const bad = plans.filter((p) => !p.ok);
-    const recv = ok.reduce((s, p) => s + p.received * p.amount, 0);
+    const amtOf = (p) => Math.max(1, Number(p.amount) || 1);
+    const okUnits = ok.reduce((s, p) => s + amtOf(p), 0);
+    const badUnits = bad.reduce((s, p) => s + amtOf(p), 0);
+    const recv = ok.reduce((s, p) => s + p.received * amtOf(p), 0);
     const sum = $('sum');
     sum.style.display = 'block';
-    sum.innerHTML = `<b>${esc(L('预览：'))}${ok.length}${esc(L(' 件可上架 / '))}${bad.length}${esc(L(' 件跳过'))}</b><br>` +
-      `${esc(L('预计到手 '))}${esc(fmt(recv, cur))} · ${esc(L('买家挂牌 '))}${esc(fmt(ok.reduce((s,p)=>s+p.listing*p.amount,0), cur))}` +
+    sum.innerHTML = `<b>${esc(L('预览：'))}${okUnits}${esc(L(' 件可上架 / '))}${badUnits}${esc(L(' 件跳过'))}</b><br>` +
+      `${esc(L('预计到手 '))}${esc(fmt(recv, cur))} · ${esc(L('买家挂牌 '))}${esc(fmt(ok.reduce((s,p)=>s+p.listing*amtOf(p),0), cur))}` +
       ok.slice(0, 6).map((p) => `<br>· ${esc(p.name)} ×${esc(p.amount)} ${esc(T('到手 ', 'net '))}${esc(fmt(p.received, cur))}`).join('') +
-      (ok.length > 6 ? `<br>${esc(T(`… 另 ${ok.length - 6} 件`, `… +${ok.length - 6} more`))}` : '');
-    log(T(`预览完成：${ok.length} 可上架 / ${bad.length} 跳过（未提交）`,
-      `Preview done: ${ok.length} listable / ${bad.length} skipped (nothing submitted)`));
+      (ok.length > 6 ? `<br>${esc(T(`… 另 ${ok.length - 6} 种`, `… +${ok.length - 6} more`))}` : '');
+    log(T(`预览完成：${okUnits} 件可上架 / ${badUnits} 件跳过（未提交）`,
+      `Preview done: ${okUnits} listable / ${badUnits} skipped (nothing submitted)`));
   });
 
   // ---- v1.5 确认上架弹窗（自家紧凑布局，支持逐项微调买家价） ----
@@ -1968,15 +2032,15 @@
     const editedCount = rows.filter((r) => r.overridden && r.overrideListing !== r.defaultListing).length;
     if (editedCount) baseText += T(` · 已改 ${editedCount} 项`, ` · ${editedCount} edited`);
     $('cfmbase').textContent = baseText;
-    $('cfmok').disabled = !allOk || selling;
+    $('cfmok').disabled = !allOk || selling || busy;
   }
 
   function openConfirm(chosen, label) {
-    if (!apiReady() || selling || !statusOk || !chosen || !chosen.length) return;
+    if (!apiReady() || selling || busy || !statusOk || !chosen || !chosen.length) return;
     const baseOpts = opts();
     const rows = groupChosenByStack(chosen).map((r) => Object.assign(r, {
       overridden: false, overrideListing: null, plan: null,
-      defaultListing: 0, lastGoodListing: 0,
+      defaultListing: 0, lastGoodListing: 0, hadValidEdit: false,
     }));
     confirmCtx = { rows, baseOpts, chosen: chosen.slice(), label };
     rows.forEach((r) => {
@@ -2002,7 +2066,7 @@
     row.overridden = true;
     row.overrideListing = units;
     row.plan = computeRowPlan(row);
-    if (row.plan.ok) row.lastGoodListing = row.plan.listing;
+    if (row.plan.ok) { row.lastGoodListing = row.plan.listing; row.hadValidEdit = true; }
     updateConfirmUI(false);
   }
   // 失焦/回车提交时恢复非法输入到上一次有效价，避免留下 0/空值
@@ -2012,12 +2076,14 @@
     if (!row) return;
     const units = inputToUnits(inp.value);
     if (units == null || units < 1 || !row.plan || !row.plan.ok) {
-      if (row.lastGoodListing) {
+      if (row.hadValidEdit && row.lastGoodListing) {
         row.overridden = true;
         row.overrideListing = row.lastGoodListing;
         row.plan = computeRowPlan(row);
         if (row.plan.ok) row.lastGoodListing = row.plan.listing;
       } else {
+        // 从未成功改价过（未编辑行输入了非法值）：回到默认规则，
+        // 不能因为 lastGoodListing=defaultListing 就偷偷记成 override。
         row.overridden = false;
         row.overrideListing = null;
         row.plan = computeRowPlan(row);
@@ -2052,7 +2118,7 @@
     row.overridden = true;
     row.overrideListing = next;
     row.plan = computeRowPlan(row);
-    if (row.plan.ok) row.lastGoodListing = row.plan.listing;
+    if (row.plan.ok) { row.lastGoodListing = row.plan.listing; row.hadValidEdit = true; }
     updateConfirmUI(true);
   });
   $('cfmcancel').addEventListener('click', closeConfirm);
@@ -2062,7 +2128,8 @@
 
   // 出售执行体：确认后由弹窗调用，共用引擎调用与进度/移除逻辑。
   async function executeSell(chosen, label, sellOpts) {
-    if (!apiReady() || selling || !statusOk || !chosen.length) return;
+    if (!apiReady() || selling || busy || !statusOk || !chosen.length) return;
+    if (autoResumeTimer) { clearTimeout(autoResumeTimer); autoResumeTimer = null; }
     window.SteamSeller.reset();
     selling = true; refreshSell(); refreshCardButtons();
     clearLog();
@@ -2071,7 +2138,8 @@
     try {
       const o = Object.assign({}, sellOpts);
       o.onProgress = (d, t, rec) => log(`${d}/${t} ${rec.name || ''} ` +
-        (rec.ok ? T('成功', 'ok') : T('失败：', 'failed: ') + humanErr(rec.error || '')));
+        (rec.ok ? T('成功', 'ok')
+          : (rec.skipped ? T('跳过：', 'skipped: ') : T('失败：', 'failed: ')) + humanErr(rec.error || '')));
       const rep = await window.SteamSeller.sell(chosen, o);
       log(T(`完成：成功 ${rep.success} / 失败 ${rep.failed} / 跳过 ${rep.skipped}` + (rep.aborted ? '（已中止）' : ''),
         `Done: ${rep.success} succeeded / ${rep.failed} failed / ${rep.skipped} skipped` + (rep.aborted ? ' (aborted)' : '')));
@@ -2081,6 +2149,8 @@
     } catch (e) { log(T('出售异常：', 'Sell error: ') + humanErr(e)); }
     selling = false; refreshSell();
     if (removed) renderGrid(); else refreshCardButtons();
+    refreshResumeButton();
+    if (pricesLoaded && pendingPriceItems().length > 0 && !abortAutoResume) scheduleAutoResume();
     // v1.4：出售期间若有 hashchange（切换了库存游戏），收尾后补触发自动流程。
     tryAutoFetch();
   }
@@ -2185,7 +2255,7 @@
     if (!apiReady() || selling || busy || !statusOk) return;
     const chosen = selectedSellableItems();
     if (!chosen.length) { log(L('请先勾选有底价的可售物品')); return; }
-    const kinds = stacks.filter((s) => selected.has(s.key)).length;
+    const kinds = selectedStacks().length;
     runSell(chosen, T(`选中的 ${kinds} 种`, ` (${kinds} selected kinds)`));
   });
 

@@ -135,8 +135,10 @@
    *  只有明确为 0 / 正数限制才判为不可售，避免误杀正常物品。 */
   function unsellableReason(desc) {
     if (!desc) return '物品信息缺失';
-    if (desc.marketable !== 1) return '不可市场出售';
-    if (desc.tradable === 0 || desc.tradable === '0') return '不可交易';
+    // 只把明确标记为 0/false 的字段判为不可售；字段缺失按可售处理（兼容老接口/mock），
+    // 避免注释声明「缺失按可售」但实际被 `!== 1` 误杀。
+    if (desc.marketable === 0 || desc.marketable === '0' || desc.marketable === false) return '不可市场出售';
+    if (desc.tradable === 0 || desc.tradable === '0' || desc.tradable === false) return '不可交易';
     // 注意：market_marketable_restriction / market_tradable_restriction 不能作为
     // 「当前在冷却」的判据。实测账号令牌重置后这两个字段长期保持历史天数（如 7），
     // 但 Steam 服务器 /market/sellitem/ 仍正常放行上架成功（success:true）。
@@ -311,7 +313,9 @@
       }
       let body = null;
       try { body = await res.json(); } catch (e) { /* 429/5xx 常返回 HTML */ }
-      return Object.assign({ success: false, __httpStatus: status }, body || {});
+      // 框架字段必须最后写入：恶意/异常响应体即使带 success:true 或 __httpStatus:200
+      // 也不能把 HTTP 4xx 伪装成成功（旧顺序会被 body 覆盖）。
+      return Object.assign({}, body || {}, { success: false, __httpStatus: status });
     }
     let body = null;
     try { body = await res.json(); }
@@ -336,7 +340,8 @@
     else if (lastComma >= 0) decSep = (s.length - lastComma - 1 === 2) ? ',' : null;
     else if (lastDot >= 0) decSep = (s.length - lastDot - 1 === 2) ? '.' : null;
     if (decSep === ',') s = s.replace(/\./g, '').replace(',', '.');
-    else s = s.replace(/,/g, '');
+    else if (decSep === '.') s = s.replace(/,/g, '');
+    else s = s.replace(/[.,]/g, ''); // 无小数分隔符：点/逗号全是千分位（如欧区 "1.234"）
     const val = parseFloat(s);
     return isNaN(val) ? 0 : Math.round(val * priceUnit); // 转最小单位
   }
@@ -344,9 +349,63 @@
   // 中止标志：由外壳设置 window.SteamSeller.stop() 中断正在进行的批量出售
   let abortRequested = false;
 
+  function buildPlan(items, opts) {
+    opts = opts || {};
+    const undercut = Math.max(0, Number(opts.undercut) || 0);
+    const minReceived = Math.max(0, Number(opts.minReceived) || 0);
+    const overrides = (opts.overrides && typeof opts.overrides === 'object') ? opts.overrides : {};
+    const hasOwn = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+    const list = Array.isArray(items) ? items : [];
+    return list.map((item) => {
+      const out = { name: item.name, assetid: item.assetid, amount: item.amount,
+                    appid: item.appid, contextid: item.contextid, market_fee: item.market_fee,
+                    lowest: item.lowest, ok: false, received: 0, listing: 0,
+                    overridden: false, error: '' };
+      // 直调引擎 API 时也不能把不可售物品/缺 assetid 的物品提交上架
+      if (item.sellable === false) {
+        out.error = item.unsellable_reason || '不可市场出售';
+        return out;
+      }
+      if (item.assetid == null || item.assetid === '' ||
+          item.appid == null || item.appid === '' || item.contextid == null || item.contextid === '') {
+        out.error = '物品信息缺失';
+        return out;
+      }
+      let received;
+      const ovKey = item.assetid == null ? null : String(item.assetid);
+      if (ovKey != null && hasOwn(overrides, ovKey)) {
+        // 单独改价：用户输入的是「买家挂牌价」，按同一手续费模型反推卖家到手价
+        const ovListing = Number(overrides[ovKey]);
+        if (!isFinite(ovListing) || ovListing < 1 || Math.floor(ovListing) !== ovListing) {
+          out.error = '售价无效';
+          return out;
+        }
+        out.overridden = true;
+        received = receivedFromListing(ovListing, item.market_fee);
+      } else if (opts.priceMode === 'fixed') {
+        received = Math.round(Number(opts.fixedPrice) || 0);
+      } else {
+        if (!item.lowest) { out.error = '无市场底价'; return out; }
+        // v1.5：压价直接作用于买家挂牌价（lowest - undercut），再按手续费反推到手价。
+        // 旧实现从到手价里减 undercut，因手续费取整，展示价可能少降/不降（压 ¥0.05 实际只降 ¥0.03）。
+        const targetListing = item.lowest - undercut;
+        if (targetListing < 1) { out.error = '价格低于最低可上架额'; return out; }
+        received = receivedFromListing(targetListing, item.market_fee);
+      }
+      if (!received || received < 1) { out.error = '价格低于最低可上架额'; return out; }
+      if (minReceived && received < minReceived) { out.error = '低于设定的最低到手价'; return out; }
+      // sellitem.price 是「卖家到手价」(before fees)，Steam 自动加手续费。
+      // listing(买家价)仅用于展示，不提交。
+      const listing = listingFromReceived(received, item.market_fee).price;
+      if (listing < minFee * 2) { out.error = '挂牌价低于钱包最低价'; return out; }
+      out.ok = true; out.received = received; out.listing = listing;
+      return out;
+    });
+  }
+
   const api = {
     meta: {
-      version: '1.7',
+      version: '1.8',
       currency_code: currencyCode,
       currency_name: currencyName,
       price_unit: priceUnit,
@@ -427,10 +486,14 @@
           if (!dup) return data;
           await sleepInterruptible(400 + attempt * 600 + randInt(0, 300));
         }
+        if (abortRequested) return null;
         return jsonFetch(urlFor());
       };
       for (let page = 0; page < 50 && !abortRequested && !circuitOpen; page++) {
         const data = await invFetch();
+        // 分页请求返回时可能已被 Stop/熔断：交给循环后的统一中止/熔断分支报错，
+        // 不能把 null/熔断短路响应当成普通库存失败或半截库存。
+        if (abortRequested || circuitOpen) break;
         if (data && data.__rateLimited) throw new Error('库存接口限流（429），请稍后重试');
         if (!data || !data.success) throw new Error('库存接口返回失败: ' + JSON.stringify(data));
         (data.descriptions || []).forEach((d) => descriptions.push(d));
@@ -460,11 +523,12 @@
       // 数组元素仍是纯可售物品，原有调用方（预览/出售/测试）无需改动。
       const hiddenInfo = { total: assets.length, hidden: 0, reasons: {}, coolDownDays: 0 };
       assets.forEach((a) => {
-        const desc = rgDesc[a.classid + '_' + a.instanceid] || {};
+        const desc = rgDesc[a.classid + '_' + a.instanceid] || null;
+        const d = desc || {};
         // 令牌历史冷却天数仅作提示统计，独立于可售判定：restriction 不再导致隐藏。
         const days = Math.max(
-          Number(desc.market_marketable_restriction || 0),
-          Number(desc.market_tradable_restriction || 0));
+          Number(d.market_marketable_restriction || 0),
+          Number(d.market_tradable_restriction || 0));
         if (days > hiddenInfo.coolDownDays) hiddenInfo.coolDownDays = days;
         const reason = unsellableReason(desc);
         if (reason) {
@@ -472,26 +536,27 @@
           hiddenInfo.reasons[reason] = (hiddenInfo.reasons[reason] || 0) + 1;
           if (!includeUnsellable) return;
         }
-        const amount = parseInt(a.amount || 1);
+        const amtNum = Number(a.amount);
+        const amount = (isFinite(amtNum) && amtNum > 0) ? Math.max(1, Math.floor(amtNum)) : 1;
         // 完整图标 URL（补 CDN 域名）+ 96px 缩略图（避免大图卡顿）
-        const rawIcon = desc.icon_url || desc.icon_url_large || '';
+        const rawIcon = d.icon_url || d.icon_url_large || '';
         items.push({
           assetid: a.assetid,
           classid: a.classid,
           instanceid: a.instanceid,
           appid: String(a.appid),
           contextid: String(a.contextid),
-          name: desc.market_hash_name || desc.name || '',
+          name: d.market_hash_name || d.name || '',
           amount: amount,
-          market_fee: desc.market_fee != null ? Number(desc.market_fee) : null,
+          market_fee: d.market_fee != null ? Number(d.market_fee) : null,
           // icon_url 已补全 CDN 域名（库存接口返回的是相对 token，直接用会 404）
           icon_url: fullIconUrl(rawIcon),
           icon_thumb: thumbUrl(rawIcon),
           // 物品分类：'case' = 武器箱/容器（面板可单独筛选），'other' = 其余
-          category: itemCategory(desc, desc.market_hash_name || desc.name),
+          category: itemCategory(d, d.market_hash_name || d.name),
           // 磨损度「名称」（如 "略有磨损"/"崭新出厂"），从 tags 里取友好的中文/英文名
           wear: (function () {
-            const tags = desc.tags || [];
+            const tags = d.tags || [];
             for (let i = 0; i < tags.length; i++) {
               const t = tags[i] || {};
               const cat = String(t.category || '').toLowerCase();
@@ -563,6 +628,18 @@
           it.no_market = false;
         });
       }
+      function markNoMarket(g) {
+        g.members.forEach((it) => {
+          it.lowest = null; it.buy_price = null; it.no_market = true;
+        });
+      }
+      // 本轮需要重新请求的组先清掉上一次的旧价/旧判定，避免请求失败后残留过期价格
+      // 被当成最新价，或旧 no_market=true 被误当成「市场明确无挂单」。
+      function clearPendingGroup(g) {
+        g.members.forEach((it) => {
+          it.lowest = null; it.buy_price = null; it.no_market = false;
+        });
+      }
 
       // 缓存命中（未过期）的组先同步落值，不进入待抓队列
       const todo = [];
@@ -572,9 +649,12 @@
           g.resolved = true;
           g.state = hit.value ? 'priced' : 'no_market';
           if (hit.value) applyGroup(g, hit.value);
-          else g.members.forEach((it) => { it.no_market = true; });
+          else markNoMarket(g);
           done += g.members.length;
-        } else todo.push(g);
+        } else {
+          clearPendingGroup(g);
+          todo.push(g);
+        }
       });
       if (onProgress && done) onProgress(done, total, null);
 
@@ -753,52 +833,64 @@
       async function runRound(list) {
         const queue = list.slice();
         const rlCount = new Map();
-        let idx = 0, rlStreak = 0, paused = false;
+        let idx = 0, rlStreak = 0, paused = false, active = 0;
         async function worker() {
-          while (!abortRequested && !circuitOpen && !paused) {
+          while (!abortRequested && !circuitOpen) {
+            if (paused) {
+              // v1.8 修复：曾被暂停的 worker 不再永久退出。若还有在途请求，等它返回；
+              // 在途成功会把 paused 清掉并恢复并发，全部失败（active=0）才结束本轮。
+              if (active === 0) break;
+              await sleepInterruptible(40);
+              continue;
+            }
             const g = idx < queue.length ? queue[idx++] : null;
             if (!g) break;
-            const hit = readMemo(g.key);
-            let value, definitive, rateLimited = false;
-            if (hit.found) {
-              value = hit.value;
-              definitive = value ? false : true; // 缓存的 null=明确无数据
-            } else {
-              const r = await lookup(g.ref);
-              value = r.value;
-              definitive = r.definitive;
-              rateLimited = !!r.rateLimited;
-              if (value) {
-                writeMemo(g.key, value);          // 真实价格入缓存（带时间戳）
-                cacheDirty = true;
-                rlStreak = 0;
-                if (paused) paused = false;       // 已有成功应答：限流窗口已过，继续处理队列
-              } else if (definitive && !abortRequested && !circuitOpen) {
-                writeMemo(g.key, null);           // 市场明确无数据才缓存 null
-                cacheDirty = true;
-                rlStreak = 0;
-                if (paused) paused = false;
-              } else if (rateLimited) {
-                rlStreak++;
-                const n = (rlCount.get(g.key) || 0) + 1;
-                rlCount.set(g.key, n);
-                if (n <= RL_RETRIES_PER_ROUND && !abortRequested && !circuitOpen) queue.push(g);
-                if (rlStreak >= RL_STREAK_PAUSE) paused = true;
-                continue;
+            active++;
+            try {
+              const hit = readMemo(g.key);
+              let value, definitive, rateLimited = false;
+              if (hit.found) {
+                value = hit.value;
+                definitive = value ? false : true; // 缓存的 null=明确无数据
+              } else {
+                const r = await lookup(g.ref);
+                value = r.value;
+                definitive = r.definitive;
+                rateLimited = !!r.rateLimited;
+                if (value) {
+                  writeMemo(g.key, value);          // 真实价格入缓存（带时间戳）
+                  cacheDirty = true;
+                  rlStreak = 0;
+                  if (paused) paused = false;       // 已有成功应答：限流窗口已过，继续处理队列
+                } else if (definitive && !abortRequested && !circuitOpen) {
+                  writeMemo(g.key, null);           // 市场明确无数据才缓存 null
+                  cacheDirty = true;
+                  rlStreak = 0;
+                  if (paused) paused = false;
+                } else if (rateLimited) {
+                  rlStreak++;
+                  const n = (rlCount.get(g.key) || 0) + 1;
+                  rlCount.set(g.key, n);
+                  if (n <= RL_RETRIES_PER_ROUND && !abortRequested && !circuitOpen) queue.push(g);
+                  if (rlStreak >= RL_STREAK_PAUSE) paused = true;
+                  continue;
+                }
+                // 请求失败（403/网络错误）绝不缓存：下一轮续抓自动重试这些物品。
               }
-              // 请求失败（403/网络错误）绝不缓存：下一轮续抓自动重试这些物品。
-            }
-            if (value) {
-              applyGroup(g, value);
-              g.resolved = true; g.state = 'priced';
-            } else if (definitive) {
-              // 标记「市场明确无挂单」：面板据此区分真无价与抓取失败
-              g.members.forEach((it) => { it.no_market = true; });
-              g.resolved = true; g.state = 'no_market';
-            }
-            if (g.resolved) {
-              done += g.members.length;
-              if (onProgress) onProgress(done, total, g.ref);
+              if (value) {
+                applyGroup(g, value);
+                g.resolved = true; g.state = 'priced';
+              } else if (definitive) {
+                // 标记「市场明确无挂单」：面板据此区分真无价与抓取失败
+                markNoMarket(g);
+                g.resolved = true; g.state = 'no_market';
+              }
+              if (g.resolved) {
+                done += g.members.length;
+                if (onProgress) onProgress(done, total, g.ref);
+              }
+            } finally {
+              active--;
             }
           }
         }
@@ -851,46 +943,7 @@
      *  overrides: { [assetid]: 买家挂牌价(最小单位) }，单独改价优先于全局规则。
      *  返回 [{...item, ok, received, listing, overridden, error}]，供预览、确认窗与 sell 共用。 */
     plan(items, opts) {
-      opts = opts || {};
-      const undercut = Math.max(0, Number(opts.undercut) || 0);
-      const minReceived = Math.max(0, Number(opts.minReceived) || 0);
-      const overrides = (opts.overrides && typeof opts.overrides === 'object') ? opts.overrides : {};
-      const hasOwn = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
-      return items.map((item) => {
-        const out = { name: item.name, assetid: item.assetid, amount: item.amount,
-                      appid: item.appid, contextid: item.contextid, market_fee: item.market_fee,
-                      lowest: item.lowest, ok: false, received: 0, listing: 0,
-                      overridden: false, error: '' };
-        let received;
-        const ovKey = item.assetid == null ? null : String(item.assetid);
-        if (ovKey != null && hasOwn(overrides, ovKey)) {
-          // 单独改价：用户输入的是「买家挂牌价」，按同一手续费模型反推卖家到手价
-          const ovListing = Number(overrides[ovKey]);
-          if (!isFinite(ovListing) || ovListing < 1 || Math.floor(ovListing) !== ovListing) {
-            out.error = '售价无效';
-            return out;
-          }
-          out.overridden = true;
-          received = receivedFromListing(ovListing, item.market_fee);
-        } else if (opts.priceMode === 'fixed') {
-          received = Math.round(Number(opts.fixedPrice) || 0);
-        } else {
-          if (!item.lowest) { out.error = '无市场底价'; return out; }
-          // v1.5：压价直接作用于买家挂牌价（lowest - undercut），再按手续费反推到手价。
-          // 旧实现从到手价里减 undercut，因手续费取整，展示价可能少降/不降（压 ¥0.05 实际只降 ¥0.03）。
-          const targetListing = item.lowest - undercut;
-          if (targetListing < 1) { out.error = '价格低于最低可上架额'; return out; }
-          received = receivedFromListing(targetListing, item.market_fee);
-        }
-        if (!received || received < 1) { out.error = '价格低于最低可上架额'; return out; }
-        if (minReceived && received < minReceived) { out.error = '低于设定的最低到手价'; return out; }
-        // sellitem.price 是「卖家到手价」(before fees)，Steam 自动加手续费。
-        // listing(买家价)仅用于展示，不提交。
-        const listing = listingFromReceived(received, item.market_fee).price;
-        if (listing < minFee * 2) { out.error = '挂牌价低于钱包最低价'; return out; }
-        out.ok = true; out.received = received; out.listing = listing;
-        return out;
-      });
+      return buildPlan(items, opts);
     },
 
     /** 请求中止当前批量出售 */
@@ -900,7 +953,9 @@
      *  minReceived:分, delayMin, delayMax, retryWaitMin, retryWaitMax, maxRetries, onProgress } */
     async sell(items, opts) {
       opts = opts || {};
+      items = Array.isArray(items) ? items : [];
       abortRequested = false;
+      errorStreak = 0; circuitOpen = false; // 上轮抓价遗留的熔断不得阻断本轮出售
       onRateLimited = null; // 出售阶段不参与抓价节流钩子
       const delayMin = opts.delayMin != null ? opts.delayMin : 1200;
       const delayMax = opts.delayMax != null ? opts.delayMax : 1800;
@@ -917,7 +972,7 @@
         report.aborted = true;
         return report;
       }
-      const plans = this.plan(items, opts); // 复用同一定价逻辑
+      const plans = buildPlan(items, opts); // 复用同一定价逻辑（不依赖 this 绑定）
       let stopHit = false;
 
       for (let i = 0; i < items.length; i++) {
@@ -927,7 +982,9 @@
         const base = { name: item.name, assetid: item.assetid, amount: item.amount };
         if (!p.ok) {
           report.skipped++;
-          report.results.push(Object.assign({}, base, { ok: false, skipped: true, error: p.error }));
+          const rec = Object.assign({}, base, { ok: false, skipped: true, error: p.error });
+          report.results.push(rec);
+          if (opts.onProgress) opts.onProgress(i + 1, items.length, rec);
           continue;
         }
         const received = p.received;
@@ -1004,7 +1061,14 @@
     },
 
     cancel(listingId) {
-      const body = new URLSearchParams({ sessionid: getSessionId() });
+      const sessionid = getSessionId();
+      if (!sessionid) {
+        return Promise.resolve({ success: false, message: '缺少 sessionid：请刷新 Steam 页面并确认已登录' });
+      }
+      if (listingId == null || listingId === '') {
+        return Promise.resolve({ success: false, message: '缺少 listingId' });
+      }
+      const body = new URLSearchParams({ sessionid: sessionid });
       return jsonFetch(`/market/removelisting/${listingId}`, { method: 'POST', body: body });
     },
   };

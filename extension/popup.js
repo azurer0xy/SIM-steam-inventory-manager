@@ -26,8 +26,6 @@
 
   // v1.6：自动读取用户真实库存分类，仅列出 asset_count>0 的分类；
   // 解析失败（未登录/页面结构变化/file:// 测试）保留预设选项作为回退。
-  // v1.6：自动读取用户真实库存分类，仅列出 asset_count>0 的分类；
-  // 解析失败（未登录/页面结构变化/file:// 测试）保留预设选项作为回退。
   var LABELS = {
     '730_2': ['CS2', 'CS2'], '570_2': ['Dota 2', 'Dota 2'],
     '440_2': ['TF2', 'TF2'], '753_6': ['Steam 卡牌', 'Steam Cards']
@@ -39,6 +37,8 @@
       if (L) o.textContent = L[1];
     });
   }
+  var userTouched = false;
+  if (sel) sel.addEventListener('change', function () { userTouched = true; });
   try {
     var saved0 = localStorage.getItem('sim_popup_game');
     if (saved0 && Array.prototype.some.call(sel.options, function (o) { return o.value === saved0; })) sel.value = saved0;
@@ -52,11 +52,12 @@
     return name || key;
   }
   function fillCatalog(list) {
-    if (!list.length) return;
+    if (!list.length || !sel) return;
     var prev = sel.value;
     try {
+      // 用户已经手动改过选择时保留当前选择；否则优先恢复上次保存的分类。
       var saved = localStorage.getItem('sim_popup_game');
-      if (saved) prev = saved;
+      if (!userTouched && saved) prev = saved;
     } catch (e) {}
     sel.innerHTML = '';
     list.forEach(function (e) {
@@ -107,8 +108,11 @@
   }
 
   function openInventory(evt) {
-    var p = sel.value.split('_');
-    try { localStorage.setItem('sim_popup_game', sel.value); } catch (e) {}
+    if (!sel) return;
+    var value = /^\d+_\d+$/.test(sel.value) ? sel.value : '730_2';
+    if (sel.value !== value) sel.value = value;
+    var p = value.split('_');
+    try { localStorage.setItem('sim_popup_game', value); } catch (e) {}
     var url = 'https://steamcommunity.com/my/inventory/#' + p[0] + '_' + p[1];
     // 优先 chrome.tabs.create（popup 上下文可靠）；file:// 直接打开测试时无 chrome API，降级 window.open。
     if (typeof chrome !== 'undefined' && chrome.tabs && chrome.tabs.create) {
