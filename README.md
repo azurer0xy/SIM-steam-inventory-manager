@@ -100,6 +100,7 @@ node extension/tests/engine_stress_test.js        # engine stress / boundary (49
 node extension/tests/simulation_test.js           # real-scenario simulation (11 scenarios)
 python3 extension/tests/test_e2e.py               # E2E: load extension + mock Steam
 python3 extension/tests/test_v108_e2e.py          # E2E: i18n / drawer / progress / auto flow
+python3 extension/tests/test_resume_e2e.py        # E2E: 续抓失败后补抓（自动化隐藏按钮回归）
 python3 extension/tests/test_stacking_e2e.py      # stacking merge + serial per-kind selling
 python3 extension/tests/test_card_actions_e2e.py  # card-level selling + image optimization
 python3 extension/tests/test_orderbook_e2e.py     # two-layer orderbook prices
@@ -215,6 +216,7 @@ node extension/tests/engine_stress_test.js        # 引擎压力/边界（49 项
 node extension/tests/simulation_test.js           # 真实场景模拟（11 场景）
 python3 extension/tests/test_e2e.py               # 端到端：加载扩展 + mock Steam
 python3 extension/tests/test_v108_e2e.py          # 端到端：双语 / 抽屉 / 进度条 / 自动流程
+python3 extension/tests/test_resume_e2e.py        # 端到端：续抓失败后补抓（隐藏按钮回归）
 python3 extension/tests/test_stacking_e2e.py      # 堆叠合并 + 逐种串行出售
 python3 extension/tests/test_card_actions_e2e.py  # 卡片级出售 + 图片优化
 python3 extension/tests/test_orderbook_e2e.py     # 双层 orderbook 底价
