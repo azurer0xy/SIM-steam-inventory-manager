@@ -98,6 +98,8 @@ def main():
         page.wait_for_timeout(200)
         check(host.locator("css=#inv").text_content() == "抓库存", "切回中文")
 
+        # 等待登录态就绪（apiReady），否则 loadInventory 直接 return 导致进度条不显示
+        host.locator("css=#status.ok").wait_for(state="attached", timeout=8000)
         host.locator("css=#inv").evaluate("el=>el.click()")
         try:
             host.locator("css=#progress").wait_for(state="visible", timeout=2000)
