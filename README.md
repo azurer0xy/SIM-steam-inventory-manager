@@ -2,7 +2,7 @@
 
 > A browser extension that sells Steam inventory items in bulk. The engine runs **inside** `steamcommunity.com` pages, so same-origin requests carry your existing login — **no backend, no proxy, no API key, no desktop app**. Just your own browser on your home network.
 
-![version](https://img.shields.io/badge/version-1.0.9-blue)
+![version](https://img.shields.io/badge/version-1.1.0-blue)
 ![platform](https://img.shields.io/badge/platform-Chrome%20%7C%20Edge%20%7C%20Firefox-7289da)
 ![manifest](https://img.shields.io/badge/manifest-V3-orange)
 
@@ -106,7 +106,7 @@ python3 extension/tests/test_orderbook_e2e.py     # two-layer orderbook prices
 # others: test_update / test_account / test_hidden / test_login_nav / test_v190
 ```
 
-Engine coverage: price parsing (4 localized formats), orderbook two-layer/single-layer primary path and fallback, same-name cache and TTL expiry, failures never cached, 429 backoff and circuit-breaker reset, priority scheduling, speed-up ladder, abort semantics, 1000-item scale. E2E coverage: real Chromium + isolated profile from inventory fetch to sale, XSS escaping, Steam-style UI assertions, v1.0.8+ bilingual UI / filter drawer / progress bar / auto inventory-and-price flow, and v1.0.9 geometric minimal UI.
+Engine coverage: price parsing (4 localized formats), orderbook two-layer/single-layer primary path and fallback, same-name cache and TTL expiry, failures never cached, 429 backoff and circuit-breaker reset, priority scheduling, speed-up ladder, abort semantics, 1000-item scale. E2E coverage: real Chromium + isolated profile from inventory fetch to sale, XSS escaping, Steam-style UI assertions, v1.0.8+ bilingual UI / filter drawer / progress bar / auto inventory-and-price flow, and v1.1.0 geometric minimal UI.
 
 ### Privacy & safety
 
@@ -221,7 +221,7 @@ python3 extension/tests/test_orderbook_e2e.py     # 双层 orderbook 底价
 # 其余：test_update / test_account / test_hidden / test_login_nav / test_v190
 ```
 
-引擎层覆盖：价格解析（4 种本地化格式）、orderbook 双层/单层主路径与回退、同名缓存与 TTL 过期、失败不缓存、429 退避与熔断重置、优先级调度、提速阶梯、可中止语义、1000 件大数据量。端到端层覆盖真实 Chromium + 隔离 profile 下从抓库存到出售的全流程、XSS 转义、Steam 风格 UI 断言，以及 v1.0.8 中英双语 / 筛选抽屉 / 进度条 / 自动抓库存与底价流程，以及 v1.0.9 几何极简 UI。
+引擎层覆盖：价格解析（4 种本地化格式）、orderbook 双层/单层主路径与回退、同名缓存与 TTL 过期、失败不缓存、429 退避与熔断重置、优先级调度、提速阶梯、可中止语义、1000 件大数据量。端到端层覆盖真实 Chromium + 隔离 profile 下从抓库存到出售的全流程、XSS 转义、Steam 风格 UI 断言，以及 v1.0.8 中英双语 / 筛选抽屉 / 进度条 / 自动抓库存与底价流程，以及 v1.1.0 几何极简 UI。
 
 ### 隐私与安全
 
