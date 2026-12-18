@@ -1,0 +1,10 @@
+{
+  "extensionName": {
+    "message": "SIM - Steam Inventory Manager",
+    "description": "Extension name shown in the browser and store listing."
+  },
+  "extensionDescription": {
+    "message": "Batch-list Steam Community Market items at the lowest price with multi-select; in-page engine, no backend or API keys.",
+    "description": "Short description imported from the manifest into the store listing."
+  }
+}
