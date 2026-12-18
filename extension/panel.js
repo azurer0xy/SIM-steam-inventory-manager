@@ -377,6 +377,10 @@
                保留隐藏按钮仅供引擎内部与自动化测试调用，主界面不再展示。 -->
           <button class="act hidden" id="inv" title="重新抓取当前游戏的库存">抓库存</button>
           <button class="act hidden" id="price" title="抓取可售物品的市场底价">抓底价</button>
+          <!-- v1.1.5：抓价中断/抓不全后的可见续抓入口。自动化隐藏了「抓底价」按钮，
+               剩余件此前只能靠藏起来的「应用筛选」补抓，用户无从发现。此按钮仅当有
+               未取到的可售件时出现，点击后引擎命中缓存、只请求未取到的物品。 -->
+          <button class="act resume hidden" id="resumeprice" title="补抓上次未取到的底价">续抓剩余</button>
           <button class="act filterbtn" id="filterbtn" title="筛选 / 定价"><span class="ico">⚙</span><span class="lbl">筛选</span></button>
         </div>
         <div class="progress hidden" id="progress"><div class="fill" id="progressfill"></div><div class="lab" id="progresslab"></div></div>
@@ -462,6 +466,14 @@
   let selling = false;
   let busy = false;
   let statusOk = false;
+  // v1.1.5 自动化续抓兜底状态：
+  //   autoResumeTries —— 本轮库存已自动补抓的次数（上限 AUTO_RESUME_MAX），防止无限循环；
+  //   abortAutoResume  —— 用户点「停止」后置位，取消已安排的自动补抓、尊重用户中止意图；
+  //   autoResumeTimer  —— 待执行的补抓定时器句柄，换库存/停止时清除。
+  const AUTO_RESUME_MAX = 2;
+  let autoResumeTries = 0;
+  let abortAutoResume = false;
+  let autoResumeTimer = null;
   $('ver').textContent = 'v' + ((window.SteamSeller && window.SteamSeller.meta.version) || '1.1.3');
 
   // ---- v1.0.8 中英双语 ----
@@ -520,6 +532,9 @@
     ['筛选已确认，自动抓取底价…', 'Filters applied, loading prices automatically…'],
     ['筛选已确认，补抓未取到的底价…', 'Filters applied, fetching missing prices…'],
     ['再点「抓底价」只补抓剩余物品。', 'Click "Fetch prices" again to fetch the missing ones.'],
+    ['续抓剩余', 'Resume remaining'], ['补抓上次未取到的底价', 'Fetch prices still missing from last run'],
+    ['点「续抓剩余」只补抓未取到的物品。', 'Click "Resume remaining" to fetch only the missing ones.'],
+    ['自动补抓剩余底价…', 'Auto-resuming remaining prices…'],
     ['筛选已应用：', 'Filters applied: '], ['筛选 ▴', 'Filters ▴'],
     ['已切换为中文', 'Switched to Chinese'], ['已登录 · ', 'Signed in · '],
     ['会话正常', 'Session OK'], ['手续费 ', 'Fee '], ['+ 发行商 ', '+ publisher '],
@@ -1182,6 +1197,9 @@
     if (!apiReady() || busy || selling) return false;
     const [appid, ctx] = gamePair();
     busy = true; refreshSell();
+    // v1.1.5：新一轮库存 = 新的抓价会话，取消上一轮遗留的自动补抓、重置计数与中止标志。
+    if (autoResumeTimer) { clearTimeout(autoResumeTimer); autoResumeTimer = null; }
+    autoResumeTries = 0; abortAutoResume = false;
     window.SteamSeller.reset();
     items = [];
     hiddenInfo = { total: 0, hidden: 0, reasons: {} };
@@ -1231,6 +1249,41 @@
     if (btn && btn.textContent !== '出售本种') btn.textContent = '本种已取到价';
   }
 
+  // v1.1.5：统计"仍未取到价"的可售件（既无 lowest、又未被判定为市场明确无数据）。
+  // 这些是中断/限流用尽后续抓的目标；引擎缓存命中会跳过已取到的，只请求这些件。
+  function pendingPriceItems() {
+    return items.filter((i) => i.sellable !== false && !i.lowest && !i.no_market);
+  }
+  // 根据是否仍有未取到的可售件，显示或隐藏可见的「续抓剩余」按钮。
+  function refreshResumeButton() {
+    const btn = $('resumeprice');
+    if (!btn) return;
+    const pending = pendingPriceItems().length;
+    if (pending > 0 && !busy && !selling && pricesLoaded) {
+      btn.textContent = L('续抓剩余') + ' ' + pending;
+      btn.classList.remove('hidden');
+    } else {
+      btn.classList.add('hidden');
+    }
+  }
+
+  // v1.1.5：自动化抓不全时的有限自愈。引擎内部已续抓 4 轮（累计 60s），仍失败多为
+  // 持续限流；这里再退避一段时间后自动补抓，最多 AUTO_RESUME_MAX 次，命中缓存只请求
+  // 未取到的件。用户点「停止」会置 abortAutoResume 取消定时器；换库存会重置计数。
+  function scheduleAutoResume() {
+    if (abortAutoResume || autoResumeTries >= AUTO_RESUME_MAX) return;
+    autoResumeTries++;
+    const delay = 6000 * autoResumeTries; // 第1次 6s，第2次 12s，给 Steam 恢复窗口
+    if (autoResumeTimer) clearTimeout(autoResumeTimer);
+    autoResumeTimer = setTimeout(() => {
+      autoResumeTimer = null;
+      if (abortAutoResume || busy || selling || !apiReady()) return;
+      if (pendingPriceItems().length === 0) return; // 期间可能已被手动补齐
+      log(L('自动补抓剩余底价…') + `（${autoResumeTries}/${AUTO_RESUME_MAX}）`);
+      fetchPrices(true);
+    }, delay);
+  }
+
   async function fetchPrices(auto) {
     if (!apiReady() || busy || selling) return false;
     if (!items.length) { log('请先抓库存'); return false; }
@@ -1262,11 +1315,11 @@
       // 引擎已自动续抓（失败件冷却后重试），rounds>1 说明经历了多轮
       const roundsTag = run.rounds > 1 ? `（自动续抓 ${run.rounds - 1} 轮）` : '';
       if (run.aborted) {
-        log(`底价已中止：${priced}/${targets.length} 件完成（价格已保存），再点「应用筛选」补抓剩余物品。`);
+        log(`底价已中止：${priced}/${targets.length} 件完成（价格已保存），${L('点「续抓剩余」只补抓未取到的物品。')}`);
       } else if (failed) {
         log(`底价结束${roundsTag}：有市场价 ${run.priced || priced} 件 / 无市场数据 ${run.no_market || 0} 件 / ` +
             `仍未取到 ${failed} 件${run.circuit_open ? '（持续限流熔断）' : ''}。` +
-            `已取到的价格已保存；稍等几秒再点「应用筛选」补抓未取到的物品。`);
+            `已取到的价格已保存；${L('点「续抓剩余」只补抓未取到的物品。')}`);
       } else {
         log(`底价完成${roundsTag}：${priced}/${targets.length} 件有市场价` +
             (run.no_market ? `（其中 ${run.no_market} 件市场明确无挂单）` : '') +
@@ -1275,13 +1328,25 @@
       if ($('hidepriceless').checked && priced < targets.length) {
         log(`已自动隐藏 ${targets.length - priced} 件无市场价物品（关闭「隐藏无底价」可查看）`);
       }
+      // v1.1.5：非中止且有失败件时，自动安排一次有限补抓，让"自动化抓不全"能自愈；
+      // 用户主动点停止（aborted）则尊重意图，不自动续抓，只留可见按钮由用户决定。
+      if (auto && !run.aborted && failed > 0 && !run.circuit_open && !abortAutoResume) {
+        scheduleAutoResume();
+      }
     } catch (e) { log('底价失败：' + e); }
     hideProgress();
     $('price').textContent = '抓底价';
     busy = false; renderGrid(); refreshSell();
+    refreshResumeButton();
     return true;
   }
-  $('price').addEventListener('click', () => fetchPrices(false));
+  $('price').addEventListener('click', () => { abortAutoResume = false; fetchPrices(false); });
+  // 续抓按钮是用户明确要求继续抓：解除"停止"抑制、给本轮库存新的补抓预算。
+  $('resumeprice').addEventListener('click', () => {
+    abortAutoResume = false;
+    autoResumeTries = 0;
+    fetchPrices(true);
+  });
 
   function opts() {
     const fixed = $('mode').value === 'fixed';
@@ -1412,6 +1477,9 @@
 
   // 停止：出售中中断出售，抓价中中断抓价
   $('stop').addEventListener('click', () => {
+    // v1.1.5：用户主动停止即放弃后续自动补抓，避免"点了停止又悄悄继续抓"。
+    abortAutoResume = true;
+    if (autoResumeTimer) { clearTimeout(autoResumeTimer); autoResumeTimer = null; }
     if (window.SteamSeller) { window.SteamSeller.stop(); log('已发送停止请求…'); }
   });
 
