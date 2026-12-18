@@ -6,5 +6,13 @@
   "extensionDescription": {
     "message": "Batch-list Steam Community Market items at the lowest price with multi-select; in-page engine, no backend or API keys.",
     "description": "Short description imported from the manifest into the store listing."
+  },
+  "actionTitle": {
+    "message": "SIM — Steam inventory panel (opens on steamcommunity.com)",
+    "description": "Toolbar action button tooltip."
+  },
+  "actionDescription": {
+    "message": "Toolbar popup: pick a game and open its inventory; the in-page panel auto-loads items and prices.",
+    "description": "Toolbar popup description shown in Chromium extension tooltips."
   }
 }

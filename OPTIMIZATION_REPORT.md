@@ -183,3 +183,43 @@ v1.0.8 起把手动的「抓底价」按钮 `#price` 隐藏，自动化流程 `t
 | 语法检查 | 全部 OK |
 
 > 本轮修复先在 **v1.1.4 Beta** 验证，现已随 **v1.2 正式版**发布（prerelease=false，成为 latest 稳定版）。
+
+## 十三、第六轮（v1.3）：自动化可靠性与双语/UI 修复
+
+| 改动 | 说明 |
+|------|------|
+| 严格库存错误语义 | 分页循环遇熔断/中止时显式抛错（不再返回半截库存当成功）；`loadInventory`/`reset` 清理 `onRateLimited` 与端点状态；每轮重置 `errorStreak`/`circuitOpen` |
+| 自动抓取触发链 | 新增 `hashchange` 监听（Steam 库存页切游戏只改 URL hash 不刷新）；`loadInventory`/`fetchPrices`/`runSell` 收尾补调 `tryAutoFetch()`，同 URL 由 `autoGuardKey` 去重防止重复抓 |
+| popup 版本/标题 | popup 版本动态读取 manifest；manifest 的 `action` 标题/描述接入 `_locales`（`actionTitle`/`actionDescription`） |
+| 国际化修复 | `L()` 预编译为长 key 优先的单次正则替换 + 新增 `T(zh,en)` 整句模板；日志/预览/出售结果/卡片价格单位与按钮全部接入；修复「/ 件」漏翻与出售按钮写死中文 |
+| 细节 bug | 数量框 change 后把钳制值写回输入框；`fmt` 扩充货币符号；自动补抓上限 2→3 |
+
+## 十四、第七轮（v1.4）：抓底价速度与抓全率（方向 1）
+
+### 根因（旧版「抓不全、要再点一次」）
+
+1. `CIRCUIT_STATUSES` 含 `429`：单次 lookup 顶层 + 3 次内联重试共 4 个 429，两件就能触发熔断、整批中止；
+2. `jsonFetch` 收到 429 后在 worker 内 `sleep(Retry-After)×3`，占住并发槽；
+3. `penalty` 每次 +1500 封顶 5000ms 且只在成功时衰减，恢复极慢；
+4. orderbook 429 还会回落 `priceoverview`，浪费严格配额并拖慢整批；
+5. 每轮固定续抓 4 次用尽后没有后续动作，必须手动点按钮；面板 `scheduleAutoResume` 还因 `!run.circuit_open` 不再补抓。
+
+### 改动
+
+| 层级 | 改动 |
+|------|------|
+| 熔断 | `CIRCUIT_STATUSES` 改为 `[400,401,403]`，429 与熔断解耦 |
+| 请求层 | `jsonFetch(url, opts, endpoint)` 遇 429 立即返回 `{__rateLimited:true,__retryAfterMs}`，不内联阻塞；回调 `onRateLimited`；默认退避 2s，`Retry-After` 上限 10s |
+| 端点退避 | 分端点 `penalty/raisedAt/decidedAt`：+300ms 封顶 900ms，冷却 4s 后每秒衰减 100ms；端点级 `endpointBlockedUntil` 冷却窗；`throttleSlot` 按端点原子占位 |
+| 队尾重试 | `fetchPrices` 动态队列：429 物品放回队尾，每轮每组最多重试 2 次（共 3 次尝试）；连续 4 次 429 无成功→短暂 paused 并提前收轮，成功/确定性失败会清零并恢复；每轮结束批量写缓存；主循环续抓间隔 8/12/16/24s |
+| 提速 | orderbook 间隔 250→200ms，每 6 次有效成功步降 20ms 至下限 100ms；默认并发 4（面板同步） |
+| 其它接口 | 库存接口 429 按 Retry-After 重试最多 2 次，仍失败明确抛错；`sellitem` 429 视为可重试并等待后重试（上限 10s） |
+| 面板 | 抓价开始取消遗留自动补抓定时器；自动补抓条件去掉 `!run.circuit_open`；orderbook 429 不回落 priceoverview |
+| 检查更新 bug | 修复 `parseVer` 仅接受三段版本号导致当前两段版本（1.4 / v1.4）报「无法解析版本号」；现按缺失段补 0 |
+
+### 验证
+
+- `engine_stress_test.js`：**51/51** 通过（含新增：429 不触发熔断、429 队尾重试一轮补齐且不回落 priceoverview、Retry-After=1s 退避有界、sellitem 429 重试、orderbook 自适应提速阶梯）
+- `simulation_test.js`：**11/11** 通过
+- 端到端（真实 Chromium）：全部 14 个 `test_*_e2e.py` 通过（新增 `test_v14_e2e.py` 17 项：2 件首轮均 429 后自动一轮补齐、卡片实时点亮、hashchange 切游戏自动重抓；`test_update_e2e.py` 改为动态读取 manifest 版本）
+- 未改动：Steam 接口地址、登录/cookie 处理、手续费反算与出售提交语义

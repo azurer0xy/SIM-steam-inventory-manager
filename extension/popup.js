@@ -1,4 +1,4 @@
-/* SIM popup v1.1.2
+/* SIM popup
  * v1.1.1 bug：逻辑内联在 popup.html <script>，MV3 默认 CSP（script-src 'self'）
  * 禁止内联脚本 → 按钮事件从未绑定 → 「打开库存页」点击无反应。
  * 抽离为外部脚本，并用 chrome.tabs.create 打开新标签（popup 中 window.open 亦受限）。
@@ -8,9 +8,17 @@
   var zh = /^zh/i.test(navigator.language || 'zh');
   function $(id) { return document.getElementById(id); }
 
+  // 版本号动态取自 manifest，避免 popup 里写死版本与发布版本漂移（v1.3 修复）。
+  try {
+    if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.getManifest) {
+      var ver = chrome.runtime.getManifest().version;
+      if (ver && $('ver')) $('ver').textContent = 'v' + ver;
+    }
+  } catch (e) {}
+
   if (!zh) {
     document.documentElement.lang = 'en';
-    $('intro').innerHTML = 'Pick a game and open its inventory on <span class="dot">steamcommunity.com</span>. The panel auto-loads your items, then auto-fetches prices after you apply filters.';
+    $('intro').innerHTML = 'Pick a game and open its inventory on <span class="dot">steamcommunity.com</span>. The panel auto-loads your items and then fetches prices right away; filters affect display only.';
     $('gamelabel').textContent = 'Game inventory';
     $('open').textContent = 'Open inventory \u2192';
     $('tip').textContent = 'No need to visit the market first. The floating panel auto-loads inventory and prices. All requests run same-origin on Steam \u2014 no backend.';

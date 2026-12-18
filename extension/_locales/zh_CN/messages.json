@@ -6,5 +6,13 @@
   "extensionDescription": {
     "message": "批量上架 Steam 社区市场物品：多选取购、跟随最低价定价、页面内运行，无需后端与 API Key。",
     "description": "从 manifest 导入商店列表的简短描述。"
+  },
+  "actionTitle": {
+    "message": "SIM — Steam 库存管理器面板（在 steamcommunity.com 页面生效）",
+    "description": "Toolbar action button tooltip."
+  },
+  "actionDescription": {
+    "message": "工具栏弹窗：选择游戏并打开库存页，页面内面板自动抓库存与底价。",
+    "description": "Toolbar popup description shown in Chromium extension tooltips."
   }
 }

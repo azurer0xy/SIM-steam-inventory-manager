@@ -23,7 +23,8 @@ window.g_rgWalletInfo={wallet_currency_code:1,wallet_fee_percent:0.05,
 document.cookie='sessionid=TESTSESSION';
 </script><h1>Mock Steam</h1></body></html>"""
 
-CUR_VERSION = "1.0.0"
+# v1.4：从 manifest 动态读取当前版本，避免发行版本升级后测试常量过期导致误报
+CUR_VERSION = json.loads((ROOT / "manifest.json").read_text(encoding="utf-8"))["version"]
 
 
 def make_handler(rel_payload, rel_status=200, tags_payload=None, tags_status=200,
@@ -129,7 +130,7 @@ def main():
                 host.locator("css=#upd").click()
                 page.wait_for_timeout(900)
                 txt = host.locator("css=#updatebar").inner_text()
-                check(expect_text in txt, f"[{name}] 结果文案: {expect_text}")
+                check(expect_text in txt, f"[{name}] 结果文案: {expect_text}，实际: {txt!r}")
                 if expect_link:
                     check(host.locator("css=#updatebar a").count() >= 1,
                           f"[{name}] 含链接: {expect_link}")

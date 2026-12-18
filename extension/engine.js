@@ -193,6 +193,11 @@
   //   全局错误计数连续 5 次 4xx/429 即熔断（SEE request.errors），
   //   市场请求之间留节流间隔（SEE complete 里的 delay=1000ms）。
   let errorStreak = 0, circuitOpen = false;
+  // v1.3：429 即时退避钩子。jsonFetch 检测到 429 的瞬间（而不是等内部重试耗尽后
+  // lookup 才处理）通知当前抓价轮抬高 penalty，让其他并发 worker 在 Retry-After
+  // 等待期间同步减速，避免一个 worker 被限流时其余 worker 仍按原间隔猛发请求。
+  // 仅 fetchPrices 运行期间非空；loadInventory / sell 不参与价格节流。
+  let onRateLimited = null;
   // 分端点节流（v1.0.2 提速）：Steam 两个市场端点的限流强度不同——
   //   /market/orderbook  主路径，返回整数最小单位，限流宽松（SEE 同款），间隔 250ms；
   //   /market/priceoverview 回退路径，本地化字符串、限流严格，保留 600ms。
@@ -200,12 +205,17 @@
   // 即使并发 3，也被压成固定 600ms/请求（诊断：60 件=36.6s）。分端点后主路径
   // 提速约 2.4×，同时回退路径维持原节流强度与风控保护。
   // 429 自适应退避（penalty，见 fetchPrices）在两者之上统一叠加。
-  const PRICE_GAP_MS = { orderbook: 250, priceoverview: 600 };
-  // 每端点独立的"下次可执行时间"，保证同一端点相邻请求间隔稳定、不扎堆。
+  // v1.4：orderbook 基础间隔 250→200ms，连续有效成功可降到 100ms；遇到 429 立即回滚 200ms。
+  const PRICE_GAP_MS = { orderbook: 200, priceoverview: 600 };
+  // 每端点独立的"上次请求开始时刻"，保证同一端点相邻请求间隔稳定、不扎堆。
   const lastFetchAt = { orderbook: 0, priceoverview: 0 };
-  // 404/405 表示物品没有市场价（正常业务结果），不能计入风控熔断，
-  // 否则库存里几个冷门物品就熔断，后面全部抓不到价——正是「底价很没用」的主因。
-  const CIRCUIT_STATUSES = [400, 401, 403, 429];
+  // v1.4：429 的 Retry-After 冷却窗口（按端点），冷却期间该端点所有 worker 的槽位自动顺延，
+  // 不需要 worker 各自 sleep 阻塞。
+  const endpointBlockedUntil = { orderbook: 0, priceoverview: 0 };
+  // v1.4：熔断只针对 400/401/403（会话失效/无权限等错误）；429 是限流，单独走
+  // 「退避 + 队尾重试」，不再把 429 当成熔断错误（旧版一次 lookup 内 4 次 429 就
+  // 打满 5 次错误触发熔断，导致整批提前终止、绝大多数物品抓不到价）。
+  const CIRCUIT_STATUSES = [400, 401, 403];
   // 同一 appid+market_hash_name 的价格短期内只抓一次（堆叠物品共享）。
   // 缓存 TTL 分层（v1.0.3 策略优化）：
   //   - 有市场价的物品：5 分钟，价格实时浮动，过期即重抓 —— 宁要新鲜价（用户明确要求）；
@@ -270,7 +280,7 @@
   }
   loadPriceCache();
 
-  async function jsonFetch(url, options, attemptsLeft) {
+  async function jsonFetch(url, options, endpoint) {
     if (circuitOpen) {
       // __circuit 标记：熔断短路 ≠ Steam 的业务应答。lookup 据此不下「无市场价」
       // 结论（否则熔断后剩余物品会被误判并缓存成无市场价 —— 真实 bug）。
@@ -279,18 +289,25 @@
     }
     const res = await fetch(url, Object.assign({ credentials: 'same-origin' }, options || {}));
     const status = Number(res.status) || 0;
+    // v1.4：429（限流）单独处理：
+    //   1) 不计入 CIRCUIT_STATUSES，不触发熔断；
+    //   2) 不在 jsonFetch 内递归 sleep 重试（旧版会占住一个 worker 最多 3×10s，
+    //      期间其余请求继续按旧间隔发出），而是立刻把「限流」交还 lookup；
+    //   3) 瞬间通过 onRateLimited 抬高 penalty + 设置端点 Retry-After 冷却窗，
+    //      该端点后续槽位在 throttleSlot 里统一顺延；
+    //   4) lookup 把物品放到当前轮队尾重试，worker 立即去处理别的物品 ——
+    //      抓取速度不再被单个 429 拖死，也不会因 429 触发熔断而整批中断。
+    if (status === 429) {
+      const raRaw = Number(res.headers && res.headers.get && res.headers.get('Retry-After'));
+      const raMs = (isFinite(raRaw) && raRaw > 0 ? Math.min(raRaw, 10) : 2) * 1000;
+      if (onRateLimited) onRateLimited(endpoint, raMs);
+      return { success: false, __httpStatus: 429, __rateLimited: true,
+               __retryAfterMs: raMs, message: '触发限流（429）' };
+    }
     if (status >= 400) {
       if (CIRCUIT_STATUSES.includes(status)) {
         errorStreak++;
         if (errorStreak >= 5) circuitOpen = true;
-      }
-      // priceoverview 有速率限制，429 时按 Retry-After 退避重试（最多 3 次）
-      if (status === 429 && (attemptsLeft == null ? 3 : attemptsLeft) > 0) {
-        const left = attemptsLeft == null ? 3 : attemptsLeft;
-        const ra = Number(res.headers && res.headers.get && res.headers.get('Retry-After')) || 2;
-        await sleepInterruptible(Math.min(ra, 10) * 1000 + randInt(0, 300));
-        if (abortRequested) return { success: false, __httpStatus: 429, message: '已中止' };
-        return jsonFetch(url, options, left - 1);
       }
       let body = null;
       try { body = await res.json(); } catch (e) { /* 429/5xx 常返回 HTML */ }
@@ -301,7 +318,7 @@
     catch (e) { return { success: false, __httpStatus: status, message: '响应不是 JSON' }; }
     // 只有真正拿到数据的响应才清零风控计数。orderbook/priceoverview 返回
     // HTTP 200 但 success:false（物品无市场价）属正常业务结果，不应清零，
-    // 否则连续的 429 会被中间的「无价」响应重置，熔断永远不触发。
+    // 否则连续的 403 会被中间的「无价」响应重置，熔断永远不触发。
     if (body && body.success === true) errorStreak = 0;
     return body;
   }
@@ -329,7 +346,7 @@
 
   const api = {
     meta: {
-      version: '1.2',
+      version: '1.4',
       currency_code: currencyCode,
       currency_name: currencyName,
       price_unit: priceUnit,
@@ -358,7 +375,9 @@
     /** 清理中止/熔断状态；面板开始新一轮操作时调用 */
     reset() {
       abortRequested = false; circuitOpen = false; errorStreak = 0;
+      onRateLimited = null;
       lastFetchAt.orderbook = 0; lastFetchAt.priceoverview = 0;
+      endpointBlockedUntil.orderbook = 0; endpointBlockedUntil.priceoverview = 0;
       // 清掉本轮可变状态，但恢复 SEE 风格 session 缓存：
       // 面板每次「抓库存」都会 reset，若直接清空 memo，刷新页面后的缓存就永远命中不到。
       priceMemo.clear();
@@ -372,6 +391,9 @@
       const includeUnsellable = !!(opts && opts.includeUnsellable);
       const sid = window.g_steamID;
       if (!sid || sid === '0') throw new Error('未登录 Steam');
+      // v1.3：每轮抓库存重置中止/熔断状态，避免上一次操作遗留的标志让分页静默中断。
+      abortRequested = false; circuitOpen = false; errorStreak = 0;
+      onRateLimited = null;
       const assets = [], descriptions = [];
       const seenPages = new Set();
       let start = null;
@@ -391,16 +413,25 @@
         };
         for (let attempt = 0; attempt < 4; attempt++) {
           const data = await jsonFetch(urlFor());
+          if (abortRequested) return data;
+          // v1.4：库存接口 429 时按 Retry-After 等待重试（最多 2 次），避免一次限流直接整轮失败。
+          if (data && data.__rateLimited) {
+            if (attempt < 2) {
+              await sleepInterruptible(Math.min(Number(data.__retryAfterMs) || 2000, 8000) + randInt(0, 300));
+              continue;
+            }
+            return data;
+          }
           const dup = data && data.success === false &&
             /duplicate|ignored this time/i.test(String(data.error || data.message || ''));
           if (!dup) return data;
-          if (abortRequested) return data;
           await sleepInterruptible(400 + attempt * 600 + randInt(0, 300));
         }
         return jsonFetch(urlFor());
       };
       for (let page = 0; page < 50 && !abortRequested && !circuitOpen; page++) {
         const data = await invFetch();
+        if (data && data.__rateLimited) throw new Error('库存接口限流（429），请稍后重试');
         if (!data || !data.success) throw new Error('库存接口返回失败: ' + JSON.stringify(data));
         (data.descriptions || []).forEach((d) => descriptions.push(d));
         (data.assets || []).forEach((a) => assets.push(a));
@@ -411,6 +442,14 @@
         seenPages.add(next);
         start = next;
         await sleepInterruptible(200);
+      }
+      // v1.3：分页循环因熔断/中止提前退出时，不能把半截库存当完整结果返回。
+      // 旧实现静默返回部分物品，面板会显示「抓到 N 件」并进入抓价，用户误以为库存完整。
+      if (circuitOpen) {
+        throw new Error('库存接口连续错误，已熔断（已读取 ' + assets.length + ' 件，库存不完整），请稍后重试');
+      }
+      if (abortRequested) {
+        throw new Error('库存抓取已中止（已读取 ' + assets.length + ' 件，库存不完整）');
       }
       const rgDesc = {};
       descriptions.forEach((d) => {
@@ -490,7 +529,7 @@
      *  ③ opts.priority（组 key 数组）让可视/已选卡片先抓。onProgress 第三参
      *  返回刚完成的物品引用，面板可实时点亮卡片价格。 */
     async fetchPrices(items, concurrent, onProgress, opts) {
-      concurrent = concurrent || 3;
+      concurrent = concurrent || 4;
       opts = opts || {};
       const total = items.length;
       // 每轮抓价都是用户主动发起的新一轮：重置风控计数与熔断，否则上一轮
@@ -499,6 +538,7 @@
       // 新一轮重置各端点节流锚点（时间戳机制下即便不重置也会自然过期；
       // 显式归零让"用户重新点抓底价"总是从即时首发开始）。续抓轮在同一调用内不重置。
       lastFetchAt.orderbook = 0; lastFetchAt.priceoverview = 0;
+      endpointBlockedUntil.orderbook = 0; endpointBlockedUntil.priceoverview = 0;
       // 运行统计供面板如实播报：最终按组状态汇总（跨续抓轮去重，不重复计数）
       const run = { total, done: 0, priced: 0, no_market: 0, failed: 0,
                     circuit_open: false, aborted: false, rounds: 0 };
@@ -548,35 +588,38 @@
           (prioIdx.has(b.key) ? prioIdx.get(b.key) : prioIdx.size + 1));
       }
 
-      // 自适应节流（v1.0.4 竞态修复）：429 后加大间隔（上限 5s），成功后逐步回落。
-      // 旧实现在 lookup 末尾用覆盖式赋值 `penalty = throttled ? +1500 : -200`，
-      // 并发下有两个竞态：① 一个 worker 的成功(-200)会覆盖另一个刚检测到的 429(+1500)，
-      // 退避被抹掉；② jsonFetch 内部 429 重试会 sleep 6~30s，这段时间 penalty 尚未抬升，
-      // 其他 worker 仍按原间隔猛发请求，放大限流雪崩。
-      // 修复：检测 429 的瞬间立即抬升（noteThrottled），回落改为「时间戳门控的渐进衰减」
-      // ——抬升后 COOLDOWN 窗口内不允许回落，窗口过后每次成功只降一小步，避免抖动。
-      let penalty = 0;
-      let penaltyRaisedAt = 0;              // 最近一次抬升的时间戳
-      const PENALTY_COOLDOWN_MS = 4000;     // 抬升后至少保持 4s 才允许回落
-      function noteThrottled() {
-        penalty = Math.min(penalty + 1500, 5000);
-        penaltyRaisedAt = Date.now();
-        // 限流即回滚提速：间隔立即回到保守档，连续成功计数清零。
-        // 实测 429 的 jsonFetch 内部 Retry-After 等待（约 2s）会让 penalty 在冷却窗口内
-        // 自然衰减，恢复阶段从 250ms 档重新爬坡即可，这里保持保守不再放宽。
-        gap.orderbook = PRICE_GAP_MS.orderbook; obStreak = 0;
-      }
-      function noteSuccess(nowTs) {
-        // 冷却窗口内不回落；窗口外每次成功只降 100ms（比旧的 -200 更平缓，抗抖动）
-        if (nowTs - penaltyRaisedAt > PENALTY_COOLDOWN_MS && penalty > 0) {
-          penalty = Math.max(0, penalty - 100);
+      // ================= 自适应节流（v1.4 重构；分端点退避） =================
+      // 每个端点独立的 penalty（429 附加间隔）：步进 +300ms、封顶 900ms；抬升后冷却 4s
+      // 才按时间衰减（每秒 -100ms）。分端点后 priceoverview 限流不会拖慢 orderbook 主路径。
+      // 旧版全局 +1500 封顶 5000 且只在成功时衰减，一次 429 就把所有请求拖慢 1.75s 以上。
+      const PENALTY_COOLDOWN_MS = 4000;
+      const PENALTY_STEP_MS = 300;
+      const PENALTY_MAX_MS = 900;
+      const PENALTY_DECAY_PER_S = 100;
+      const rlState = {
+        orderbook: { pen: 0, raisedAt: 0, decidedAt: 0 },
+        priceoverview: { pen: 0, raisedAt: 0, decidedAt: 0 },
+      };
+      function decayOne(st, now) {
+        if (!st || st.pen <= 0 || !st.raisedAt) return;
+        if (now - st.raisedAt < PENALTY_COOLDOWN_MS) return;
+        if (!st.decidedAt || st.decidedAt < st.raisedAt + PENALTY_COOLDOWN_MS) {
+          st.decidedAt = st.raisedAt + PENALTY_COOLDOWN_MS;
+        }
+        const steps = Math.floor((now - st.decidedAt) / 1000);
+        if (steps > 0) {
+          st.pen = Math.max(0, st.pen - steps * PENALTY_DECAY_PER_S);
+          st.decidedAt += steps * 1000;
+          if (st.pen === 0) { st.raisedAt = 0; st.decidedAt = 0; }
         }
       }
-      // 自适应加速（v1.0.5）：orderbook 连续成功时把间隔从 250ms 阶梯降到 150ms
-      //（每 8 次成功降 25ms），任何 429 立即回滚 250ms + penalty。priceoverview
-      // 是强限流端点（社区实测 ~20 次/分），保持 600ms 不参与提速。
+      function decayPenalty(now) {
+        decayOne(rlState.orderbook, now);
+        decayOne(rlState.priceoverview, now);
+      }
+
       const gap = { orderbook: PRICE_GAP_MS.orderbook, priceoverview: PRICE_GAP_MS.priceoverview };
-      const OB_GAP_FLOOR_MS = 150, OB_GAP_STEP_MS = 25, OB_GAP_RAMP_EVERY = 8;
+      const OB_GAP_FLOOR_MS = 100, OB_GAP_STEP_MS = 20, OB_GAP_RAMP_EVERY = 6;
       let obStreak = 0;
       function noteOrderbookOk() {
         obStreak++;
@@ -584,52 +627,76 @@
           gap.orderbook = Math.max(OB_GAP_FLOOR_MS, gap.orderbook - OB_GAP_STEP_MS);
         }
       }
+
+      // 429 检测瞬间调用：只抬升命中端点的 penalty 并设置该端点 Retry-After 冷却窗；
+      // orderbook 命中时额外回滚其提速档（priceoverview 限流不影响 orderbook 主路径速度）。
+      function noteThrottled(endpoint, raMs) {
+        const now = Date.now();
+        const targets = (endpoint && rlState[endpoint]) ? [rlState[endpoint]]
+          : [rlState.orderbook, rlState.priceoverview];
+        targets.forEach((st) => {
+          st.pen = Math.min(PENALTY_MAX_MS, st.pen + PENALTY_STEP_MS);
+          st.raisedAt = now;
+          st.decidedAt = 0;
+        });
+        if (endpoint && Object.prototype.hasOwnProperty.call(endpointBlockedUntil, endpoint)) {
+          endpointBlockedUntil[endpoint] = Math.max(
+            endpointBlockedUntil[endpoint], now + (Number(raMs) || 0));
+        }
+        if (!endpoint || endpoint === 'orderbook') {
+          gap.orderbook = PRICE_GAP_MS.orderbook;
+          obStreak = 0;
+        }
+      }
+      function noteSuccess(nowTs) { decayPenalty(nowTs); }
+      onRateLimited = noteThrottled; // v1.4：jsonFetch 429 即时通知，函数返回前清除
+
       // 缓存脏标记：一个 lookup 写入价格后只标记，批量在每轮结束时落盘。
-      // 旧实现每件物品都 savePriceCache()（全量 JSON.stringify + sessionStorage 写入），
-      // N 件物品就是 N 次全量序列化 = O(n²)，大库存时主线程明显卡顿（诊断：400 件=400 次）。
       let cacheDirty = false;
 
-      // 按端点原子占位节流：同步推进该端点的"下次可执行时间"，
-      // 多 worker 各自拿到递增时间点，醒来后不扎堆。间隔按端点取值，
-      // 并叠加当前 penalty（429 自适应退避）。返回可 await 的等待。
-      function throttleSlot(endpoint) {
-        const now = Date.now();
-        const execAt = Math.max(now, lastFetchAt[endpoint]);
-        lastFetchAt[endpoint] = execAt + gap[endpoint] + penalty;
-        const wait = execAt - now;
-        return wait > 0 ? sleepInterruptible(wait) : Promise.resolve();
+      // 按端点占位节流：readyAt = max(上次开始+该端点间隔+该端点 penalty, 端点冷却窗)。
+      // 等待循环会重算（等待期间若 penalty 抬升/冷却窗延长，自动多等一会儿）；
+      // 醒来后再占用当前时刻，多 worker 不会扎堆。返回可 await 的等待。
+      async function throttleSlot(endpoint) {
+        for (;;) {
+          const now = Date.now();
+          decayPenalty(now);
+          const pen = rlState[endpoint] ? rlState[endpoint].pen : 0;
+          const readyAt = Math.max(
+            lastFetchAt[endpoint] + gap[endpoint] + pen,
+            endpointBlockedUntil[endpoint] || 0);
+          if (readyAt > now) {
+            await sleepInterruptible(readyAt - now);
+            if (abortRequested || circuitOpen) return;
+            continue;
+          }
+          lastFetchAt[endpoint] = now;
+          return;
+        }
       }
 
       // 取单个物品价格：优先 orderbook，回退 priceoverview。
-      // 返回 { value: {lowest,buy}|null, definitive: bool }：
-      //   definitive=true 表示市场明确返回「无挂单/无价格数据」（HTTP 200 的业务应答），
-      //   可以安全缓存为 null 避免重试；请求失败（429 耗尽/4xx/网络错误/熔断短路）
-      //   一律 definitive=false —— 失败结果绝不缓存，否则一次限流就把整批物品
-      //   永久标记成「无市场价」（真实 bug：底价只抓到 27/139 后全部误判）。
+      // 返回 { value, definitive, rateLimited }：
+      //   definitive=true：市场明确无挂单/无记录，可缓存 null；
+      //   rateLimited=true：命中 429，物品交回队列稍后重试（不缓存、不回落另一端点）；
+      //   其余失败（403/网络/熔断）：不缓存，留待下一轮续抓。
       async function lookup(item) {
         let result = null, definitive = false, obDefinitive = false;
         // orderbook：/market/orderbook?q=Load&qp=["appid","name"] → 整数最小单位
         try {
-          // 与 SEE getCurrentOrderBook 完全一致：qp = JSON.stringify([item.appid, market_name])
-          // 内部 item.appid 统一存字符串，这里转回数字（SEE 直接用库存 JSON 的数字 appid）
           await throttleSlot('orderbook');
-          if (abortRequested || circuitOpen) return { value: null, definitive: false };
+          if (abortRequested || circuitOpen) return { value: null, definitive: false, rateLimited: false };
           const appidForQp = Number(item.appid);
           const qp = JSON.stringify([isNaN(appidForQp) ? item.appid : appidForQp, item.name]);
-          const d = await jsonFetch('/market/orderbook/?q=Load&qp=' + encodeURIComponent(qp));
-          if (d && d.__httpStatus === 429) noteThrottled();
-          // 提速连续成功只在「orderbook 真正有效应答」时累加（v1.1.4 bug 修复）：
-          // 旧实现在 HTTP 层用 `!d || !d.__httpStatus` 判定，把 success:false 的限流软失败、
-          // 熔断短路(__circuit/__httpStatus:0)、空响应都算成成功 —— 限流时反而加速，
-          // 与注释「200 正常应答才计入」矛盾，越撞限流越快。改为在下方业务解析
-          // 确认有效应答（d.success 且 node 存在且内层 success!==false）后才 noteOrderbookOk。
-          // SEE buildOrderBook 读的是 response.data.data（jQuery /ajax 对 orderbook
-          // 会再包一层），但不同 Steam 端点版本也可能只有一层 data —— 两种都支持，
-          // 之前的 bug 就是只读了一层导致主路径永远失败、静默回退 priceoverview。
+          const d = await jsonFetch('/market/orderbook/?q=Load&qp=' + encodeURIComponent(qp), null, 'orderbook');
+          // v1.4：orderbook 被 429 限流时不回落 priceoverview —— 两个端点共享 IP 限流，
+          // 回落只会再吃一次 429 并浪费更严格的 priceoverview 配额；直接稍后重试。
+          if (d && d.__rateLimited) return { value: null, definitive: false, rateLimited: true };
+          // SEE buildOrderBook 读 response.data.data（jQuery /ajax 会再包一层），
+          // 也兼容只有一层 data 的端点版本。
           const node = d && d.data && d.data.data ? d.data.data : (d && d.data);
-          // SEE buildOrderBook 同时校验内层 success；内层明示失败时不当作有效底价。
           if (d && d.success && node && node.success !== false) {
-            noteOrderbookOk(); // 仅有效业务应答计入提速阶梯
+            noteOrderbookOk(); // 仅有效业务应答计入提速阶梯（软失败不算成功）
             const low = parseInt(node.amtMinSellOrder != null ? node.amtMinSellOrder
               : node.lowest_sell_order, 10);
             if (!isNaN(low) && low > 0) {
@@ -637,27 +704,21 @@
                 : node.highest_buy_order, 10);
               result = { lowest: low, buy_price: !isNaN(buy) && buy > 0 ? buy : 0 };
             } else {
-              // 200 且 success 且内层 success：在售挂单为 0。这是权威应答
-              //（priceoverview 的 lowest_price 与 orderbook 出自同一挂单数据），
-              // v1.0.5 起不再调 priceoverview 兜底 —— 徽章/纪念品等大量无挂单物品
-              // 各省一次请求，无挂单多的库存整体提速接近一半。
+              // 在售挂单为 0：权威应答，v1.0.5 起不再调 priceoverview 兜底。
               definitive = true; obDefinitive = true;
             }
           }
-          // 注意：orderbook 顶层 success:false 不算「明确无数据」——限流时 Steam
-          // 也可能返回这种软失败，交由 priceoverview 兜底决定。
+          // 顶层 success:false 属软失败，交由 priceoverview 兜底判定。
         } catch (e) { /* 回退 priceoverview */ }
 
-        // priceoverview 兜底：仅在 orderbook 未给出权威结论（软失败/请求错误）时走。
-        // 它的 200 应答是权威判定，但只要 priceoverview 本身失败（429/4xx/网络错误），
-        // 就不能下「无市场价」结论。
+        // priceoverview 兜底：仅在 orderbook 未给出权威结论时走。
         if (!result && !obDefinitive) {
           try {
             await throttleSlot('priceoverview');
-            if (abortRequested || circuitOpen) return { value: null, definitive: false };
+            if (abortRequested || circuitOpen) return { value: null, definitive: false, rateLimited: false };
             const url = `/market/priceoverview/?appid=${item.appid}&currency=${currencyCode}&market_hash_name=${encodeURIComponent(item.name)}`;
-            const d = await jsonFetch(url);
-            if (d && d.__httpStatus === 429) noteThrottled();
+            const d = await jsonFetch(url, null, 'priceoverview');
+            if (d && d.__rateLimited) return { value: null, definitive: false, rateLimited: true };
             if (d && d.success) {
               const low = parsePrice(d.lowest_price);
               if (low > 0) {
@@ -671,31 +732,34 @@
             } else if (d && d.success === false && !d.__httpStatus && !d.__circuit) {
               definitive = true; // HTTP 200 + success:false：Steam 明确说该物品无市场记录
             } else {
-              definitive = false; // priceoverview 自身失败（429/4xx/熔断短路）：不下结论
+              definitive = false; // priceoverview 自身失败（4xx/熔断短路）：不下结论
             }
           } catch (e) {
             definitive = false; // 网络错误：不下结论，绝不缓存
           }
         }
-        // 成功回落走门控衰减：只在距上次 429 超过冷却窗口后小幅降，且不再覆盖式赋值，
-        // 避免并发 worker 之间互相抹掉对方的退避状态。
         if (result) noteSuccess(Date.now());
-        return { value: result, definitive: definitive && !result };
+        return { value: result, definitive: definitive && !result, rateLimited: false };
       }
 
-      // 跑一轮待抓队列。每件物品解析为三种终态之一：
-      //   priced（有价）/ no_market（市场明确无数据）→ resolved；
-      //   请求失败 → 保持未解析，等下一轮续抓（绝不缓存失败结果）。
+      // 跑一轮待抓队列（v1.4 动态队列）：
+      //   - 每件解析为 priced / no_market → resolved；请求失败保持未解析等下一轮续抓；
+      //   - 429 不阻塞 worker：物品放回队尾稍后重试（每轮每组最多重试 2 次），
+      //     worker 立刻继续处理后面的物品；
+      //   - 连续 8 次 429 且中间没有任何成功 → 判定本端点持续限流，提前结束本轮
+      //     进入冷却续抓（而不是像旧版那样熔断整批）。
+      const RL_RETRIES_PER_ROUND = 2;
+      const RL_STREAK_PAUSE = 4; // 连续 4 次 429 且无任何成功 → 暂停本轮，进入冷却续抓
       async function runRound(list) {
-        let idx = 0;
+        const queue = list.slice();
+        const rlCount = new Map();
+        let idx = 0, rlStreak = 0, paused = false;
         async function worker() {
-          while (idx < list.length && !abortRequested && !circuitOpen) {
-            // 节流已下沉到 lookup() 内按端点分别占位（见 throttleSlot）。
-            // 缓存命中的组在下方命中后直接跳过 lookup，不再占用任何节流槽。
-            const g = list[idx++];
-            // 双保险：其他 worker 可能已抓到同名组；readMemo 带 TTL 判定
+          while (!abortRequested && !circuitOpen && !paused) {
+            const g = idx < queue.length ? queue[idx++] : null;
+            if (!g) break;
             const hit = readMemo(g.key);
-            let value, definitive;
+            let value, definitive, rateLimited = false;
             if (hit.found) {
               value = hit.value;
               definitive = value ? false : true; // 缓存的 null=明确无数据
@@ -703,15 +767,26 @@
               const r = await lookup(g.ref);
               value = r.value;
               definitive = r.definitive;
+              rateLimited = !!r.rateLimited;
               if (value) {
                 writeMemo(g.key, value);          // 真实价格入缓存（带时间戳）
                 cacheDirty = true;
+                rlStreak = 0;
+                if (paused) paused = false;       // 已有成功应答：限流窗口已过，继续处理队列
               } else if (definitive && !abortRequested && !circuitOpen) {
                 writeMemo(g.key, null);           // 市场明确无数据才缓存 null
                 cacheDirty = true;
+                rlStreak = 0;
+                if (paused) paused = false;
+              } else if (rateLimited) {
+                rlStreak++;
+                const n = (rlCount.get(g.key) || 0) + 1;
+                rlCount.set(g.key, n);
+                if (n <= RL_RETRIES_PER_ROUND && !abortRequested && !circuitOpen) queue.push(g);
+                if (rlStreak >= RL_STREAK_PAUSE) paused = true;
+                continue;
               }
-              // 请求失败（限流/网络错误）绝不缓存：下一轮续抓自动重试这些物品。
-              // 落盘改为脏标记 + 每轮结束批量写入（见 runRound 末尾），不再逐件全量序列化。
+              // 请求失败（403/网络错误）绝不缓存：下一轮续抓自动重试这些物品。
             }
             if (value) {
               applyGroup(g, value);
@@ -727,17 +802,15 @@
             }
           }
         }
-        await Promise.all(Array.from({ length: Math.min(concurrent, list.length) }, worker));
-        // 每轮结束统一落盘一次：无论本轮抓了 1 件还是 200 件都只序列化一次，
-        // 把缓存写入从 O(n²) 降到 O(轮数)。中止时也保存已抓到的价格供下次续抓命中。
+        await Promise.all(Array.from({ length: Math.min(concurrent, Math.max(1, list.length)) }, worker));
+        // 每轮结束统一落盘一次（把缓存写入从 O(n²) 降到 O(轮数)）；中止时也保存已取到的价格。
         if (cacheDirty) { savePriceCache(); cacheDirty = false; }
       }
 
       // 主循环：首轮 + 自动续抓轮。失败/熔断后冷却再续抓剩余未取到的物品；
       // 点「停止」立即退出，不再续抓。
-      // 冷却序列从 15/25/40/60s（累计 140s）收紧为 8/12/16/24s（累计 60s）：
-      // 仍在 429 退避与熔断自保的保护下给 Steam 恢复窗口，但用户等到补齐的
-      // 最坏时间缩短一半以上。限流本身由 penalty（最高 5s）+ 逐端点间隔兜底。
+      // 默认冷却 8/12/16/24s（累计 60s），每轮开始把 penalty 收敛到 300ms 温和重启档，
+      // 避免上一轮累计的退避把恢复阶段拖慢；面板侧还有 3 次自动补抓兜底。
       const resumeDelays = (Array.isArray(opts.resumeDelays) && opts.resumeDelays.length)
         ? opts.resumeDelays.map(Number) : [8000, 12000, 16000, 24000];
       let pending = todo;
@@ -746,6 +819,10 @@
           const delay = resumeDelays[run.rounds - 1];
           if (delay == null) break; // 续抓轮次用尽：剩余件保持未取到，等待用户再点
           errorStreak = 0; circuitOpen = false; // 续抓轮重置风控与熔断
+          Object.keys(rlState).forEach((ep) => {
+            const st = rlState[ep];
+            if (st.pen > 300) { st.pen = 300; st.raisedAt = Date.now(); st.decidedAt = 0; }
+          });
           if (onProgress) onProgress(done, total, null);
           await sleepInterruptible(delay);
           if (abortRequested) break;
@@ -766,6 +843,7 @@
       });
       run.done = run.priced + run.no_market + run.failed;
       api.lastPriceRun = run;
+      onRateLimited = null; // v1.4：本轮结束，摘掉 429 即时退避钩子
       return items;
     },
 
@@ -806,6 +884,7 @@
     async sell(items, opts) {
       opts = opts || {};
       abortRequested = false;
+      onRateLimited = null; // 出售阶段不参与抓价节流钩子
       const delayMin = opts.delayMin != null ? opts.delayMin : 1200;
       const delayMax = opts.delayMax != null ? opts.delayMax : 1800;
       const retryMin = opts.retryWaitMin != null ? opts.retryWaitMin : 30000;
@@ -857,9 +936,13 @@
             if (ok) break;
             const low = message.toLowerCase();
             if (FATAL_MARKERS.some((m) => low.includes(m))) { isFatal = true; break; }
-            if (RETRY_MESSAGES.some((m) => message.startsWith(m)) && attempt < maxRetries) {
+            const rateLimited = !!(d && d.__rateLimited);
+            if ((rateLimited || RETRY_MESSAGES.some((m) => message.startsWith(m))) && attempt < maxRetries) {
               attempt++;
-              await sleepInterruptible(randInt(retryMin, retryMax));
+              // v1.4：429 按 Retry-After（封顶 10s）等待，其余可重试错误用 30-45s 退避
+              await sleepInterruptible(rateLimited
+                ? Math.min(Number(d.__retryAfterMs) || 2000, 10000)
+                : randInt(retryMin, retryMax));
               // 可中断睡眠返回后必须复查：stop() 可能已在睡眠中置位
               if (abortRequested) { abortInRetry = true; break; }
               continue;

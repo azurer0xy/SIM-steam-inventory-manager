@@ -443,10 +443,11 @@ async function run() {
     });
     const items = [{ appid: '730', contextid: '2', name: 'SOFT_FAIL', lowest: null }];
     await env.api.fetchPrices(items, 1, null, { resumeDelays: [30, 30, 30, 30] });
-    // 每轮 lookup 消耗 4 次 priceoverview 调用；自动续抓共 5 轮（1 初始 + 4 续抓）→ 20 次
+    // v1.4：429 不再在 jsonFetch 内内联重试 3 次；改为队尾重试（每组每轮最多 3 次尝试），
+    // 自动续抓共 5 轮（1 初始 + 4 续抓）→ 5 × 3 = 15 次
     const run = env.api.lastPriceRun;
     assert(run.rounds === 5, '续抓轮次用尽应为 5 轮, 实际 ' + run.rounds);
-    assert(pvCalls === 20, '5 轮 × 4 次 = 20 次 priceoverview 调用, 实际 ' + pvCalls);
+    assert(pvCalls === 15, '5 轮 × 3 次 = 15 次 priceoverview 调用, 实际 ' + pvCalls);
     assert(items[0].lowest == null && items[0].no_market !== true,
       '限流轮不应标记 no_market（失败结论绝不缓存）');
     assert(run.failed === 1, '失败件应计入 run.failed, 实际 ' + (run && run.failed));
@@ -713,8 +714,8 @@ async function run() {
       threw = true;
     }
     assert(!threw, '连续 429 不应向上传播异常');
-    // 5 轮（1 初始 + 4 续抓）× 每轮 lookup 最多 4 次 priceoverview = 20 次
-    assert(env.state.priceCalls === 20, '自动续抓后应共 20 次请求, 实际 ' + env.state.priceCalls);
+    // v1.4：5 轮（1 初始 + 4 续抓）× 每轮每组最多 3 次尝试（初始 + 队尾重试 2 次）= 15 次
+    assert(env.state.priceCalls === 15, '自动续抓后应共 15 次请求, 实际 ' + env.state.priceCalls);
     const run = env.api.lastPriceRun;
     assert(run.rounds === 5 && run.failed === 1, '5 轮 / 1 失败, 实际 ' +
       JSON.stringify({ r: run.rounds, f: run.failed }));
@@ -772,22 +773,87 @@ async function run() {
     assert(items[0].lowest === 1234, 'JPY 应为 1234 最小单位, 实际 ' + items[0].lowest);
   });
 
-  await test('风控熔断：连续 5 次 429 停止请求；新一轮抓价自动重置（修复「点了没反应」）', async () => {
+  await test('429 不是熔断错误（v1.4）：持续 429 有界重试、不触发熔断、不抛异常；新一轮可继续', async () => {
     const env = makeEnv({ headers: { 'Retry-After': '0.001' },
       priceHandler: () => ({ __httpStatus: 429, body: { __notJson: true } }) });
     const many = Array.from({ length: 8 }, (_, i) =>
       ({ appid: '730', contextid: '2', name: 'I' + i, lowest: null }));
     await env.api.fetchPrices(many, 1, null, { resumeDelays: [30, 30, 30, 30] });
-    assert((await env.api.status()).circuit_open === true, '应触发熔断');
-    assert(env.api.lastPriceRun.rounds === 5, '自动续抓轮次用尽应为 5 轮');
+    // v1.4：429 走「退避 + 队尾重试」而不是 400/401/403 的熔断；轮次仍受续抓预算约束
+    assert((await env.api.status()).circuit_open === false, '429 不应触发熔断');
+    assert(env.api.lastPriceRun.circuit_open === false, 'run.circuit_open 应为 false');
+    assert(env.api.lastPriceRun.rounds === 5, '自动续抓轮次用尽应为 5 轮, 实际 ' + env.api.lastPriceRun.rounds);
+    assert(env.api.lastPriceRun.failed === 8, '8 件都应计为未取到, 实际 ' + env.api.lastPriceRun.failed);
+    assert(many.every((i) => i.no_market !== true), '429 不得误判为 no_market');
     const before = env.state.priceCalls;
-    // 旧版：熔断后下轮零请求、表现为「点了没反应」；v1.0.0 修复：每轮用户主动
-    // 发起时重置风控并重试（失败件未缓存），持续 429 时会再次熔断自保。
-    await env.api.fetchPrices(many, 1, null, { resumeDelays: [30, 30, 30, 30] });
-    assert(env.state.priceCalls > before, '新一轮应重置熔断并重试');
-    assert((await env.api.status()).circuit_open === true, '持续 429 应再次熔断自保');
+    // 用户再点一次/面板自动补抓：新一轮重置节流与退避，失败件未缓存所以会重新请求
+    await env.api.fetchPrices(many.slice(0, 1), 1, null, { resumeDelays: [30, 30, 30, 30] });
+    assert(env.state.priceCalls > before, '新一轮应继续重试');
+    assert((await env.api.status()).circuit_open === false, '持续 429 仍不应熔断');
     env.api.reset();
-    assert((await env.api.status()).circuit_open === false, 'reset 应清熔断');
+    assert((await env.api.status()).circuit_open === false, 'reset 后 circuit_open=false');
+  });
+
+  await test('429 不阻塞整批：首次 429 后队尾重试成功，一轮内全部补齐且不回落 priceoverview（v1.4 抓全率核心）', async () => {
+    const seen = new Map();
+    const env = makeEnv({
+      headers: { 'Retry-After': '0.001' },
+      orderbookHandler: (url) => {
+        const n = (seen.get(url) || 0) + 1;
+        seen.set(url, n);
+        return n === 1 ? { __httpStatus: 429, body: {} }
+                       : { success: true, data: { amtMinSellOrder: '700' } };
+      },
+    });
+    const items = Array.from({ length: 4 }, (_, i) =>
+      ({ appid: '730', contextid: '2', name: 'RL' + i, lowest: null }));
+    const t0 = Date.now();
+    await env.api.fetchPrices(items, 4, null, { resumeDelays: [30, 30, 30, 30] });
+    const elapsed = Date.now() - t0;
+    const run = env.api.lastPriceRun;
+    assert(items.every((i) => i.lowest === 700), '4 件应在同一轮全部补齐, 实际 ' +
+      items.filter((i) => i.lowest === 700).length + '/4');
+    assert(run.rounds === 1, '不需要冷却续抓轮，应为 1 轮, 实际 ' + run.rounds);
+    assert(run.failed === 0 && run.priced === 4, '统计应为 4 有价 / 0 失败');
+    assert(run.circuit_open === false, '不应熔断');
+    assert(env.state.priceCalls === 0, 'orderbook 429 不应回落 priceoverview, 实际 pv=' + env.state.priceCalls);
+    assert(elapsed < 12000, '队尾重试不应被 Retry-After 内联重试拖慢, 实际 ' + elapsed + 'ms');
+  });
+
+  await test('429 退避不内联阻塞 worker：Retry-After=1s 时整批等待有界（v1.4）', async () => {
+    const seen = new Map();
+    const env = makeEnv({
+      headers: { 'Retry-After': '1' },
+      orderbookHandler: (url) => {
+        const n = (seen.get(url) || 0) + 1;
+        seen.set(url, n);
+        return n === 1 ? { __httpStatus: 429, body: {} }
+                       : { success: true, data: { amtMinSellOrder: '800' } };
+      },
+    });
+    const items = Array.from({ length: 4 }, (_, i) =>
+      ({ appid: '730', contextid: '2', name: 'RB' + i, lowest: null }));
+    const t0 = Date.now();
+    await env.api.fetchPrices(items, 4);
+    const elapsed = Date.now() - t0;
+    assert(items.every((i) => i.lowest === 800), '4 件重试后都应拿到 800');
+    // 旧版：每个 429 内联 sleep 1s×3，4 个物品串行最坏 >12s；
+    // 新版：Retry-After 冷却窗按端点生效（连续 429 依次顺延 4×1s），之后统一重试；
+    // 耗时约 4×1s 冷却 + 重试槽位 ≈ 7s，仍明显小于旧版串行内联重试。
+    assert(elapsed < 10000, '整批应在冷却窗后有界完成, 实际 ' + elapsed + 'ms');
+    assert(env.state.priceCalls === 0, '不应回落 priceoverview');
+  });
+
+  await test('sellitem 429：按 Retry-After 重试成功（v1.4）', async () => {
+    const env = makeEnv({
+      headers: { 'Retry-After': '0.001' },
+      sellHandler: (body, n) => (n === 1 ? { __httpStatus: 429, body: {} } : { success: true }),
+    });
+    const items = [{ name: 'S429', assetid: 's1', appid: '730', contextid: '2', amount: 1,
+                     market_fee: null, lowest: 1000 }];
+    const rep = await env.api.sell(items, { delayMin: 0, delayMax: 0, retryWaitMin: 0, retryWaitMax: 0 });
+    assert(rep.success === 1 && rep.failed === 0, '429 后应重试成功, 实际 ' + JSON.stringify({ s: rep.success, f: rep.failed }));
+    assert(env.state.sellCalls.length === 2, '应提交 2 次, 实际 ' + env.state.sellCalls.length);
   });
 
   await test('抓底价可中止：stop() 后不再发请求，也不自动续抓', async () => {
@@ -918,7 +984,7 @@ async function run() {
       '大图应被替换为缩略图');
   });
 
-  await test('分级节流：orderbook 主路径 ~250ms、priceoverview 回退保持 >=560ms（v1.0.2 提速）', async () => {
+  await test('分级节流：orderbook 主路径 ~200ms、priceoverview 回退保持 >=560ms（v1.0.2/v1.4 提速）', async () => {
     // 主路径 orderbook 限流宽松，间隔放宽到 250ms 提速；回退端点限流严格，
     // 仍须 >=560ms 防扎堆。两端点各自独立占位，互不干扰。
     const obStamps = [];
@@ -932,8 +998,9 @@ async function run() {
     assert(obStamps.length === 6, '应发出 6 次 orderbook 请求, 实际 ' + obStamps.length);
     const obGaps = obStamps.slice(1).map((t, i) => t - obStamps[i]);
     const obMin = Math.min.apply(null, obGaps);
-    assert(obMin >= 200 && obMin < 560,
-      'orderbook 间隔应在 ~250ms 档(提速), 实际最小 ' + obMin + 'ms: ' + JSON.stringify(obGaps));
+    // v1.4：基础间隔 250→200ms（计时器抖动 ±几 ms，阈值取 170ms）
+    assert(obMin >= 170 && obMin < 560,
+      'orderbook 间隔应在 ~200ms 档(提速), 实际最小 ' + obMin + 'ms: ' + JSON.stringify(obGaps));
 
     // 回退路径：orderbook 全部软失败 → priceoverview，间隔仍须 >=560ms
     const pvStamps = [];
@@ -969,7 +1036,7 @@ async function run() {
     assert(Array.isArray(inv), '最终应返回库存数组');
   });
 
-  await test('orderbook 限流软失败不计入提速：连续软失败后恢复成功仍从 ~250ms 起步（v1.1.4 bug 回归）', async () => {
+  await test('orderbook 限流软失败不计入提速：连续软失败后恢复成功仍从 ~200ms 起步（v1.1.4/v1.4 bug 回归）', async () => {
     // bug：旧实现在 HTTP 层用 `!d || !d.__httpStatus` 判定提速成功，把 success:false
     // 软失败（HTTP 200 的限流软信号）也算成成功，导致间隔一路降到 150ms —— 越限流越快。
     // 修复后仅有效业务应答计入，故大量软失败后切到成功仍应从 250ms 档起步。
@@ -991,8 +1058,29 @@ async function run() {
     const after = stamps.slice(SOFT + 1);
     const gaps = after.slice(1).map((t, i) => t - after[i]);
     const first4avg = gaps.slice(0, 4).reduce((a, b) => a + b, 0) / Math.min(4, gaps.length);
-    assert(first4avg >= 225,
-      '软失败不应触发提速，恢复成功后起步间隔应 >=225ms（250ms 档），实际 ' + Math.round(first4avg) + 'ms');
+    assert(first4avg >= 175,
+      '软失败不应触发提速，恢复成功后起步间隔应 >=175ms（200ms 档），实际 ' + Math.round(first4avg) + 'ms');
+  });
+
+
+  await test('orderbook 自适应提速阶梯：连续有效成功逐步降到 100ms 档（v1.4）', async () => {
+    const stamps = [];
+    const env = makeEnv({
+      orderbookHandler: () => {
+        stamps.push(Date.now());
+        return { success: true, data: { amtMinSellOrder: '1000' } };
+      },
+    });
+    const items = Array.from({ length: 42 }, (_, i) =>
+      ({ appid: '730', contextid: '2', name: 'SPD' + i, lowest: null }));
+    await env.api.fetchPrices(items, 1);
+    assert(stamps.length === 42, '应发 42 次请求, 实际 ' + stamps.length);
+    const gaps = stamps.slice(1).map((t, i) => t - stamps[i]);
+    const last8avg = gaps.slice(-8).reduce((a, b) => a + b, 0) / 8;
+    // 基础 200，每 6 次有效成功降 20 → 第 30 次成功起 100ms 下限
+    assert(last8avg < 150, '连续成功后应降到 ~100ms 档, 实际末尾 8 次均值 ' + Math.round(last8avg) + 'ms');
+    const early = gaps.slice(0, 4).reduce((a, b) => a + b, 0) / 4;
+    assert(early >= 180 && early < 320, '起始应保持在 ~200ms 档, 实际 ' + Math.round(early) + 'ms');
   });
 
   /* ---------------------------------------------------------------- */

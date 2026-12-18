@@ -34,9 +34,9 @@
   </style>
 </head>
 <body>
-  <div class="hd"><img src="icons/icon32.png" width="20" height="20" alt="" style="border-radius:5px;margin-right:8px;vertical-align:middle"><h3>SIM <span class="ver">v1.1.3</span></h3></div>
+  <div class="hd"><img src="icons/icon32.png" width="20" height="20" alt="" style="border-radius:5px;margin-right:8px;vertical-align:middle"><h3>SIM <span class="ver" id="ver"></span></h3></div>
   <div class="content">
-    <p id="intro">选择在 <span class="dot">steamcommunity.com</span> 打开的游戏库存，面板自动抓库存；应用筛选后自动抓底价。</p>
+    <p id="intro">选择在 <span class="dot">steamcommunity.com</span> 打开的游戏库存，面板自动抓库存并接着抓底价（筛选只影响展示）。</p>
     <label for="game" id="gamelabel">游戏库存</label>
     <select id="game">
       <option value="730_2">Counter-Strike 2</option>
@@ -45,7 +45,7 @@
       <option value="753_6">Steam 卡牌</option>
     </select>
     <button class="btn" id="open" type="button">打开库存页 →</button>
-    <div class="tip" id="tip">无需先进市场页。打开后浮动面板自动抓库存、自动抓底价；所有请求在 Steam 页面同源执行，不带后端。</div>
+    <div class="tip" id="tip">无需先进市场页。打开后浮动面板自动抓库存并接着抓底价；所有请求在 Steam 页面同源执行，不带后端。</div>
     <div class="ft">SIM · Steam Inventory Manager</div>
   </div>
   <script src="popup.js"></script>
