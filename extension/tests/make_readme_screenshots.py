@@ -110,7 +110,7 @@ def handler(route):
 
 def main():
     with tempfile.TemporaryDirectory(prefix="shot-ext-") as profile, sync_playwright() as p:
-        kwargs = dict(user_data_dir=profile, headless=False,
+        kwargs = dict(user_data_dir=profile, headless=True,
                       viewport={"width": 1280, "height": 1500}, device_scale_factor=2,
                       args=[f"--disable-extensions-except={EXT}", f"--load-extension={EXT}",
                             "--no-sandbox"])
