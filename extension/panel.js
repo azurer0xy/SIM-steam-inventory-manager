@@ -772,6 +772,7 @@
   let bgSeedPromise = null;
   let bgSeedAt = 0;
   let bgSeedGeneration = 0;
+  let tpPrefetchState = null; // { key, at, promise } 第三方批量表预取，库存加载完即开始、抓价时直接复用
   let userStopRequested = false;
   let leasePreempted = false;
   // v1.5：确认上架弹窗上下文（打开时快照，取消/确认后清空）
@@ -1962,6 +1963,8 @@
     } catch (e) { ok = false; log(T('库存失败：', 'Inventory failed: ') + humanErr(e)); }
     if (ok) {
       reportWalletToBg(); reportInventoryToBg();
+      // 库存一就绪就开始拉第三方批量表：与渲染/筛选/用户操作重叠，抓价时直接复用
+      prefetchThirdPartyPrices();
       // 若随后没有进入页面内抓价（如只点“抓库存”），短延迟后唤醒后台静默补齐底价
       setTimeout(() => {
         if (!pricing && !busy && !selling && items.length) bgSend('sim:kick', {}, 1000);
@@ -2121,11 +2124,18 @@
     if (!Object.keys(prices).length) return Promise.resolve();
     return bgSend('sim:prices', { prices: prices, currency: m ? m.currency_code : null }, 1500);
   }
-  // 多平台第三方批量底价（Skinport / Market.CSGO，后台 SW 跨域拉取并缓存 5 分钟）
-  function fetchThirdPartyPrices(targets) {
+  // 多平台第三方批量底价（Skinport / Market.CSGO / Waxpeer，后台 SW 跨域拉取并缓存 5 分钟）
+  function tpTargetsKey(targets) {
+    const m = window.SteamSeller && window.SteamSeller.meta || {};
+    const names = [];
+    (targets || []).forEach((it) => {
+      if (it && it.name && it.sellable !== false) names.push(String(it.appid) + '|' + it.name);
+    });
+    names.sort();
+    return String(m.currency_name || 'USD').toUpperCase() + '|' + (Number(m.price_unit) || 100) + '|' + names.join('\u0001');
+  }
+  function requestThirdPartyPrices(targets) {
     const m = window.SteamSeller && window.SteamSeller.meta;
-    // 小库存直接用 Steam orderbook 更快（几件几十毫秒）；>=8 件才值得先拉一次第三方批量表
-    if (!m || !targets || targets.length < 8) return Promise.resolve(null);
     const byApp = new Map();
     targets.forEach((it) => {
       if (!it || !it.name) return;
@@ -2152,8 +2162,34 @@
           if (p && p.id) providers[p.id] = !!(providers[p.id] || p.ok);
         });
       });
-      return ok ? { prices, matched, providers } : null;
+      return ok && matched ? { prices, matched, providers } : null;
     }).catch(() => null);
+  }
+  // 同一库存相同币种的第三方请求只发一次：库存加载完就预取，后续点抓底价/自动抓价直接复用结果
+  function fetchThirdPartyPrices(targets) {
+    const m = window.SteamSeller && window.SteamSeller.meta;
+    // 小库存直接用 Steam orderbook 更快（几件几十毫秒）；>=8 件才值得先拉一次第三方批量表
+    if (!m || !targets || targets.length < 8) return Promise.resolve(null);
+    const key = tpTargetsKey(targets);
+    if (tpPrefetchState && tpPrefetchState.key === key && Date.now() - tpPrefetchState.at < 60000) {
+      return tpPrefetchState.promise;
+    }
+    const promise = requestThirdPartyPrices(targets);
+    const state = { key, at: Date.now(), promise };
+    tpPrefetchState = state;
+    promise.then((tp) => {
+      if (tpPrefetchState !== state) return;
+      if (!tp) { tpPrefetchState = null; return; }
+      state.at = Date.now(); // 成功结果 60 秒内直接复用，不重复请求后台
+    });
+    return promise;
+  }
+  // 库存加载完成即提前触发第三方批量表（与用户浏览库存/筛选的时间重叠），
+  // 之后无论自动抓价还是手动点抓底价，都能直接命中已到位的价格。
+  function prefetchThirdPartyPrices() {
+    const sellable = (items || []).filter((it) => it && it.sellable !== false && it.name);
+    if (sellable.length < 8) return;
+    fetchThirdPartyPrices(sellable);
   }
 
   // 多标签前台抓价租约：返回 {held, aborted}；后台不可用（null）时降级为本地直接抓
@@ -2267,7 +2303,7 @@
         if (targets.length >= 30) {
           const tpFast = await Promise.race([
             tpPromise.catch(() => null),
-            new Promise((r) => setTimeout(() => r(null), 4500)),
+            new Promise((r) => setTimeout(() => r(null), 1500)),
           ]);
           if (myToken !== priceRunToken || userStopRequested || leasePreempted) return false;
           applyTp(tpFast);

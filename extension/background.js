@@ -339,6 +339,7 @@ var TP_PROVIDERS = [
       for (var i = 0; i < body.length; i++) {
         var row = body[i];
         if (!row || !row.market_hash_name) continue;
+        if (row.quantity != null && Number(row.quantity) <= 0) continue;
         var p = Number(row.min_price);
         if (isFinite(p) && p > 0) map.set(normTpName(row.market_hash_name), p);
       }
@@ -358,6 +359,7 @@ var TP_PROVIDERS = [
       for (var i = 0; i < arr.length; i++) {
         var row = arr[i];
         if (!row || !row.market_hash_name) continue;
+        if (row.volume != null && Number(row.volume) <= 0) continue;
         var p = Number(row.price);
         if (isFinite(p) && p > 0) map.set(normTpName(row.market_hash_name), p);
       }
@@ -379,6 +381,7 @@ var TP_PROVIDERS = [
       for (var i = 0; i < arr.length; i++) {
         var row = arr[i];
         if (!row || !row.name) continue;
+        if (row.count != null && Number(row.count) <= 0) continue;
         var raw = Number(row.min);
         // min 单位 1/1000 USD → 统一换算成 USD 数值，后续再乘钱包最小单位系数
         if (isFinite(raw) && raw > 0) map.set(normTpName(row.name), raw / 1000);
@@ -389,6 +392,85 @@ var TP_PROVIDERS = [
 ];
 var tpMemCache = {};
 var tpInflight = {};
+var tpFailUntil = {};
+var TP_SESSION_KEY = 'sim_tp_maps_v1';
+var TP_SESSION_MAX_CHARS = 6500000;
+var tpSessionLoaded = false;
+var tpSessionLoading = null;
+function tpSessionArea() {
+  try {
+    if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.session && chrome.storage.session.get) return chrome.storage.session;
+  } catch (e) {}
+  return null;
+}
+// SW 被回收后内存缓存会丢；把已拉取的平台映射放进 storage.session（清浏览器即清），
+// 下次后台 tick / 面板请求直接复用，无需重新下载 7MB 的 Waxpeer / Skinport 全量表。
+function loadTpSession() {
+  if (tpSessionLoaded) return Promise.resolve();
+  if (tpSessionLoading) return tpSessionLoading;
+  var area = tpSessionArea();
+  if (!area) { tpSessionLoaded = true; return Promise.resolve(); }
+  tpSessionLoading = new Promise(function (resolve) {
+    var done = false;
+    function fin() { if (done) return; done = true; tpSessionLoaded = true; tpSessionLoading = null; resolve(); }
+    try {
+      area.get([TP_SESSION_KEY], function (d) {
+        try {
+          var pack = d && d[TP_SESSION_KEY];
+          var entries = pack && pack.entries;
+          if (entries && typeof entries === 'object') {
+            var now = Date.now();
+            Object.keys(entries).forEach(function (k) {
+              var e = entries[k];
+              if (!e || !Array.isArray(e.items) || !(now - Number(e.at) < TP_TTL_MS)) return;
+              if (tpMemCache[k]) return;
+              var m = new Map();
+              for (var i = 0; i < e.items.length; i++) {
+                var pair = e.items[i];
+                if (!pair || pair.length < 2) continue;
+                var price = Number(pair[1]);
+                if (isFinite(price) && price > 0) m.set(String(pair[0]), price);
+              }
+              if (m.size) tpMemCache[k] = { id: String(e.id || ''), at: Number(e.at), map: m, fromSession: true };
+            });
+          }
+        } catch (e) {}
+        fin();
+      });
+      setTimeout(fin, 1500);
+    } catch (e) { fin(); }
+  });
+  return tpSessionLoading;
+}
+function saveTpSession() {
+  var area = tpSessionArea();
+  if (!area) return;
+  try {
+    var now = Date.now();
+    var keys = Object.keys(tpMemCache).filter(function (k) {
+      return tpMemCache[k] && tpMemCache[k].map && now - tpMemCache[k].at < TP_TTL_MS;
+    }).sort(function (a, b) { return (tpMemCache[b].at || 0) - (tpMemCache[a].at || 0); });
+    var entries = {};
+    var used = 0;
+    for (var i = 0; i < keys.length; i++) {
+      var k = keys[i], c = tpMemCache[k];
+      var items = [];
+      c.map.forEach(function (v, name) { items.push([name, v]); });
+      var obj = { id: c.id, at: c.at, items: items };
+      var len = JSON.stringify(obj).length;
+      if (used > 0 && used + len > TP_SESSION_MAX_CHARS) continue;
+      entries[k] = obj;
+      used += len;
+      if (used >= TP_SESSION_MAX_CHARS) break;
+    }
+    var pack = { v: 1, entries: entries };
+    try {
+      area.set({ sim_tp_maps_v1: pack }, function () { try { void (chrome.runtime && chrome.runtime.lastError); } catch (e) {} });
+    } catch (e) {
+      area.set({ sim_tp_maps_v1: pack }).catch(function () {});
+    }
+  } catch (e) {}
+}
 function pruneTpCache() {
   var now = Date.now();
   var keys = Object.keys(tpMemCache);
@@ -432,18 +514,27 @@ function getProviderMap(prov, appid, currency) {
   var now = Date.now();
   if (tpMemCache[key] && now - tpMemCache[key].at < TP_TTL_MS) return Promise.resolve(tpMemCache[key]);
   if (tpInflight[key]) return tpInflight[key];
-  var p = fetchJsonWithTimeout(prov.url(appid, currency), 8500).then(function (body) {
-    var map = prov.parse(body);
-    var res = { id: prov.id, at: Date.now(), map: map };
-    tpMemCache[key] = res;
-    pruneTpCache();
-    delete tpInflight[key];
-    return res;
-  }, function (err) {
-    delete tpInflight[key];
-    throw err;
+  if (tpFailUntil[key] && tpFailUntil[key] > now) return Promise.reject(new Error('provider cooldown'));
+  var p = loadTpSession().then(function () {
+    var cur = tpMemCache[key];
+    if (cur && Date.now() - cur.at < TP_TTL_MS) return cur;
+    var t0 = Date.now();
+    return fetchJsonWithTimeout(prov.url(appid, currency), 8500).then(function (body) {
+      var map = prov.parse(body);
+      var res = { id: prov.id, at: Date.now(), map: map, fetchMs: Date.now() - t0 };
+      tpMemCache[key] = res;
+      delete tpFailUntil[key];
+      pruneTpCache();
+      try { setTimeout(saveTpSession, 0); } catch (e) { saveTpSession(); }
+      return res;
+    }, function (err) {
+      // 平台临时 5xx/超时/断网：60 秒内不再反复阻塞等待该平台，直接走其它平台或精准抓价
+      tpFailUntil[key] = Date.now() + 60000;
+      throw err;
+    });
   });
   tpInflight[key] = p;
+  p.then(function () { delete tpInflight[key]; }, function () { delete tpInflight[key]; });
   return p;
 }
 // 返回 { ok, prices: {'appid|name': {p, ts, ttl, src}}, matched, providers }
@@ -477,22 +568,28 @@ function getThirdPartyPrices(appid, currencyName, priceUnit, names) {
       var maps = results.filter(function (r) { return r && r.map; });
       var prices = {};
       var matched = 0;
-      var providers = results.map(function (r) { return { id: r.id, ok: !!r.map, size: r.map ? r.map.size : 0, error: r.error ? String(r.error.message || r.error) : null }; });
+      var providers = results.map(function (r) {
+        return { id: r.id, ok: !!r.map, size: r.map ? r.map.size : 0, ms: r.ms || 0, error: r.error ? String(r.error.message || r.error) : null };
+      });
       uniq.forEach(function (u) {
-        var best = null;
-        var srcs = [];
+        var vals = [];
         maps.forEach(function (r) {
           var v = r.map.get(u.norm);
-          if (isFinite(v) && v > 0) {
-            if (best == null || v < best) best = v;
-            if (srcs.indexOf(r.id) < 0) srcs.push(r.id);
-          }
+          if (isFinite(v) && v > 0) vals.push({ id: r.id, v: v });
         });
-        if (best != null) {
-          var minor = Math.max(1, Math.round(best * (Number(priceUnit) || 100)));
-          prices[appid + '|' + u.name] = { p: minor, ts: Date.now(), ttl: TP_TTL_MS, src: srcs.join('+') };
-          matched++;
-        }
+        if (!vals.length) return;
+        vals.sort(function (a, b) { return a.v - b.v; });
+        var pick = vals[0];
+        // 极端离群保护：仅一个平台低到其它平台 1/5 以下（常见于长期未成交的挂单/脏数据），
+        // 不拿它当底价，改用次低价，避免把上架价压到不合理低位。
+        if (vals.length >= 2 && vals[0].v * 5 < vals[1].v) pick = vals[1];
+        var srcs = [];
+        vals.forEach(function (x) {
+          if (Math.abs(x.v - pick.v) < Math.max(1e-9, pick.v * 1e-6) && srcs.indexOf(x.id) < 0) srcs.push(x.id);
+        });
+        var minor = Math.max(1, Math.round(pick.v * (Number(priceUnit) || 100)));
+        prices[appid + '|' + u.name] = { p: minor, ts: Date.now(), ttl: TP_TTL_MS, src: srcs.join('+') };
+        matched++;
       });
       return { ok: true, prices: prices, matched: matched, providers: providers, ts: Date.now() };
     }
@@ -504,17 +601,18 @@ function getThirdPartyPrices(appid, currencyName, priceUnit, names) {
       resolve(aggregate());
     }
     specs.forEach(function (prov) {
+      var startedAt = Date.now();
       getProviderMap(prov, appid, currencyName).then(function (res) {
-        results.push({ id: prov.id, map: res.map });
+        results.push({ id: prov.id, map: res.map, ms: Date.now() - startedAt });
         settled++;
         if (settled === specs.length) { finish(); return; }
         if (aggregate().matched > 0 && !graceTimer) {
-          // 给已经/即将返回的其它平台一个 120ms 合流窗口，取多平台最低价；
+          // 给已经/即将返回的其它平台一个 180ms 合流窗口，取多平台最低价；
           // 慢平台不会阻塞本次响应，它完成后会进缓存供后续请求合并。
-          graceTimer = setTimeout(finish, 120);
+          graceTimer = setTimeout(finish, 180);
         }
       }, function (err) {
-        results.push({ id: prov.id, error: err || true });
+        results.push({ id: prov.id, error: err || true, ms: Date.now() - startedAt });
         settled++;
         if (settled === specs.length) finish();
       });

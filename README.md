@@ -31,7 +31,7 @@ A quick look at the three main surfaces. Click an image to open the full-size ve
 ## Highlights
 
 - **Real inventory categories** — lists only categories you actually own; switching category reloads inventory and prices, and interrupts any in-progress price fetch immediately.
-- **Faster price engine** — large inventories fetch public bulk price lists from **Skinport / Market.CSGO / Waxpeer** in parallel (lowest across sources; cached 5 minutes); items without a bulk price — including niche Steam trading cards — fall back to precise per-item `orderbook` → `priceoverview` lookups (150→70 ms adaptive gap). Prices fill card by card as they arrive.
+- **Faster price engine** — large inventories fetch public bulk price lists from **Skinport / Market.CSGO / Waxpeer** in parallel (lowest across sources, outlier-guarded; 5-minute cache persisted in `storage.session`, failed feeds cooled down 60 s); the bulk request starts as soon as inventory loads, then at most 1.5 s is awaited before precise fallback for items without a bulk price — including niche Steam trading cards — via per-item `orderbook` → `priceoverview` lookups (150→70 ms adaptive gap). Prices fill card by card as they arrive. Note: Steam's UAH (Ukraine) market currently lists whole hryvnias only, so `x.00` UAH prices reflect Steam's pricing rule rather than plugin rounding.
 - **Multi-tab & background** — visible-tab lease prevents two inventory tabs from fetching at once; the MV3 service worker keeps refreshing tracked inventories silently in the background and serves cached prices instantly when you open another inventory page.
 - **Non-blocking workflow** — select and list already-priced items before a fetch reaches 100%; the fetch stops cleanly when you confirm a sale.
 - **Prices stay fresh** — fetched lows are written to `sessionStorage` immediately (5-minute TTL) and missing items auto-resume with short backoff.
@@ -52,7 +52,7 @@ A quick look at the three main surfaces. Click an image to open the full-size ve
 ## How it works
 
 1. **Inventory** — opening the selected category's inventory page fetches all pages; unsellable / untradable items are hidden and counted.
-2. **Prices** — for ≥8 pending stacks, SIM requests public bulk price feeds from Skinport, Market.CSGO and Waxpeer (CS2, Dota 2, TF2, Rust where supported, matching the wallet currency) and takes the lowest listing. Items missing from every feed (e.g. niche cards or other apps) are priced precisely via Steam `orderbook` and then `priceoverview`; failures never become a fake "no market price".
+2. **Prices** — for ≥8 pending stacks, SIM prefetches public bulk price feeds from Skinport, Market.CSGO and Waxpeer as soon as inventory loads (CS2, Dota 2, TF2, Rust where supported, matching the wallet currency), takes the lowest listing with an extreme-outlier guard, keeps the 5-minute cache in `storage.session` across service-worker restarts, and cools down a failed feed for 60 s. Items missing from every feed (e.g. niche cards or other apps) are priced precisely via Steam `orderbook` and then `priceoverview`; failures never become a fake "no market price".
 3. **Pricing** — undercut 0 follows the lowest asking price; higher values go below it by that amount in the wallet's smallest currency unit.
 4. **Listing** — the confirmation dialog shows totals and lets you fine-tune each row; confirmed listings are submitted one item at a time with randomized delays and can be stopped anytime.
 
