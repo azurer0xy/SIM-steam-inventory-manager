@@ -79,9 +79,15 @@ def main():
 
     manifest = json.loads((ROOT / "manifest.json").read_text(encoding="utf-8"))
     check(manifest["manifest_version"] == 3, "manifest MV3")
-    check("permissions" not in manifest, "manifest 最小权限（无未使用的 activeTab/scripting）")
+    perms = set(manifest.get("permissions", []))
+    check(perms == {"storage", "alarms"} and "activeTab" not in perms and "scripting" not in perms,
+          "manifest 最小权限（仅 storage/alarms，无 activeTab/scripting）")
+    hosts = set(manifest.get("host_permissions", []))
+    check(hosts == {"*://steamcommunity.com/*", "https://api.skinport.com/*",
+                    "https://market.csgo.com/*", "https://api.waxpeer.com/*"},
+          "host_permissions 仅 Steam + 三个公开批量价源")
     check(all((ROOT / v).exists() for v in manifest["icons"].values()), "工具栏图标 16/48/128 齐全")
-    check(manifest["content_scripts"][0]["world"] == "MAIN", "content script 注入 MAIN world")
+    check(any(cs.get("world") == "MAIN" for cs in manifest["content_scripts"]), "content script 注入 MAIN world")
 
     with tempfile.TemporaryDirectory(prefix="sbs-ext-") as profile, sync_playwright() as p:
         kwargs = dict(user_data_dir=profile, headless=True,
@@ -163,11 +169,11 @@ def main():
               "UI: 停止按钮 Steam 渐变样式")
         check("linear-gradient" in css("#inv", "backgroundImage"),
               "UI: 普通按钮 Steam 蓝色渐变")
-        check(css(".hd2", "color") == "rgb(102, 192, 244)",
-              "UI: 分区标题 Steam 蓝 #66c0f4")
-        check(css(".panel", "borderRadius") == "4px", "UI: 面板方正小圆角")
-        check("-apple-system" in css(".panel", "fontFamily"), "UI: 现代化系统字体栈")
-        check(css(".fab", "borderRadius") == "14px", "UI: 悬浮球圆角方块（提取图标）")
+        check(css(".hd2", "color") == "rgb(219, 233, 245)",
+              "UI: 分区标题浅蓝正文 + 蓝色左边线")
+        check(css(".panel", "borderRadius") == "3px", "UI: 面板方正小圆角")
+        check("Segoe UI" in css(".panel", "fontFamily") or "PingFang SC" in css(".panel", "fontFamily"), "UI: 现代系统字体栈")
+        check(css(".fab", "borderRadius") == "7px", "UI: 悬浮球小圆角方块")
 
         check(not errors, "无页面 JS 异常: " + str(errors[:2]))
         ctx.close()

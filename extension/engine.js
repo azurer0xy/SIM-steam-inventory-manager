@@ -202,6 +202,8 @@
   let onRateLimited = null;
   // 可选中止搜索请求：所有物品已由 orderbook 解决或用户停止时立即取消在途搜索
   let activeSearchAbort = null;
+  // v1.3.1：可中止当前抓价轮的所有在途市场请求（用户停止/其他标签页抢占时立即收口，不再等 15s 超时）
+  let activePriceAbort = null;
   // 分端点节流（v1.0.2 提速）：Steam 两个市场端点的限流强度不同——
   //   /market/orderbook  主路径，返回整数最小单位，限流宽松（SEE 同款），间隔 250ms；
   //   /market/priceoverview 回退路径，本地化字符串、限流严格，保留 600ms。
@@ -211,7 +213,7 @@
   // 429 自适应退避（penalty，见 fetchPrices）在两者之上统一叠加。
   // v1.4：orderbook 基础间隔 250→200ms，连续有效成功可降到 100ms；遇到 429 立即回滚 200ms。
   // v1.9：新增 search 端点用于批量扫描热门列表；orderbook 仍是逐件主路径。
-  const PRICE_GAP_MS = { search: 800, orderbook: 260, priceoverview: 600 };
+  const PRICE_GAP_MS = { search: 800, orderbook: 150, priceoverview: 600 };
   // 每端点独立的"上次请求开始时刻"，保证同一端点相邻请求间隔稳定、不扎堆。
   const lastFetchAt = { search: 0, orderbook: 0, priceoverview: 0 };
   // v1.4：429 的 Retry-After 冷却窗口（按端点），冷却期间该端点所有 worker 的槽位自动顺延，
@@ -274,7 +276,7 @@
         priceMemo.delete(key);
         return { found: false, value: null };
       }
-      return { found: true, value: v.value || null };
+      return { found: true, value: v.value || null, ts: v.ts, ttl: ttl };
     }
     priceMemo.delete(key);
     return { found: false, value: null };
@@ -301,11 +303,12 @@
     const extSignal = options && options.signal;
     if (typeof AbortController !== 'undefined') {
       abortCtl = new AbortController();
-      if (extSignal) {
-        if (extSignal.aborted) abortCtl.abort();
-        else {
-          try { extSignal.addEventListener('abort', () => { try { abortCtl.abort(); } catch (e) {} }, { once: true }); } catch (e) {}
-        }
+      const sigs = [];
+      if (extSignal) sigs.push(extSignal);
+      if (activePriceAbort && activePriceAbort.signal) sigs.push(activePriceAbort.signal);
+      for (const sig of sigs) {
+        if (sig.aborted) { try { abortCtl.abort(); } catch (e) {} break; }
+        try { sig.addEventListener('abort', () => { try { abortCtl.abort(); } catch (e) {} }, { once: true }); } catch (e) {}
       }
       timeoutTimer = setTimeout(() => { timedOut = true; try { abortCtl.abort(); } catch (e) {} }, 15000);
     }
@@ -557,7 +560,7 @@
 
   const api = {
     meta: {
-      version: '1.3',
+      version: '1.3.1',
       channel: '',
       currency_code: currencyCode,
       currency_name: currencyName,
@@ -590,6 +593,8 @@
       onRateLimited = null;
       if (activeSearchAbort) { try { activeSearchAbort.abort(); } catch (e) {} }
       activeSearchAbort = null;
+      if (activePriceAbort) { try { activePriceAbort.abort(); } catch (e) {} }
+      activePriceAbort = null;
       lastFetchAt.search = 0; lastFetchAt.orderbook = 0; lastFetchAt.priceoverview = 0;
       endpointBlockedUntil.search = 0; endpointBlockedUntil.orderbook = 0; endpointBlockedUntil.priceoverview = 0;
       searchPoorUntil.clear();
@@ -773,6 +778,9 @@
       concurrent = concurrent || 4;
       opts = opts || {};
       const total = items.length;
+      // 每轮抓价一个中止控制器：stop()/抢占时中止在途 fetch，避免阻塞到 15s 超时
+      const priceCtl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+      activePriceAbort = priceCtl;
       // 每轮抓价都是用户主动发起的新一轮：重置风控计数与熔断，否则上一轮
       // 熔断后本函数的 worker 循环会立即退出，表现为「点了没反应/全无市场价」。
       errorStreak = 0; circuitOpen = false; abortRequested = false;
@@ -817,24 +825,27 @@
       let done = 0;
 
       // 把查询结果写回整组（result 为 null 表示无市场价，保持字段为空）
-      function applyGroup(g, result) {
+      function applyGroup(g, result, ts) {
         if (!result) return;
+        const pts = (typeof ts === 'number' && ts > 0) ? ts : Date.now();
         g.members.forEach((it) => {
           it.lowest = result.lowest;
           it.buy_price = result.buy_price || null;
           it.no_market = false;
+          it.price_ts = pts; // 供面板回传后台时保留原始抓取时间，避免缓存反复刷新时效
         });
       }
-      function markNoMarket(g) {
+      function markNoMarket(g, ts) {
+        const pts = (typeof ts === 'number' && ts > 0) ? ts : Date.now();
         g.members.forEach((it) => {
-          it.lowest = null; it.buy_price = null; it.no_market = true;
+          it.lowest = null; it.buy_price = null; it.no_market = true; it.price_ts = pts;
         });
       }
       // 本轮需要重新请求的组先清掉上一次的旧价/旧判定，避免请求失败后残留过期价格
       // 被当成最新价，或旧 no_market=true 被误当成「市场明确无挂单」。
       function clearPendingGroup(g) {
         g.members.forEach((it) => {
-          it.lowest = null; it.buy_price = null; it.no_market = false;
+          it.lowest = null; it.buy_price = null; it.no_market = false; it.price_ts = 0;
         });
       }
 
@@ -845,8 +856,8 @@
         if (hit.found) {
           g.resolved = true;
           g.state = hit.value ? 'priced' : 'no_market';
-          if (hit.value) applyGroup(g, hit.value);
-          else markNoMarket(g);
+          if (hit.value) applyGroup(g, hit.value, hit.ts);
+          else markNoMarket(g, hit.ts);
           done += g.members.length;
         } else {
           clearPendingGroup(g);
@@ -900,7 +911,7 @@
       const gap = { search: searchCfg.gapStart,
                     orderbook: PRICE_GAP_MS.orderbook, priceoverview: PRICE_GAP_MS.priceoverview };
       let searchStreak = 0;
-      const OB_GAP_FLOOR_MS = 150, OB_GAP_STEP_MS = 20, OB_GAP_RAMP_EVERY = 8;
+      const OB_GAP_FLOOR_MS = 70, OB_GAP_STEP_MS = 20, OB_GAP_RAMP_EVERY = 4;
       let obStreak = 0;
       function noteOrderbookOk() {
         obStreak++;
@@ -951,6 +962,11 @@
         for (;;) {
           const now = Date.now();
           decayPenalty(now);
+          // 首请求不空等一个间隔：重置锚点后 0 时刻直接发首件（旧实现会先白等 150-260ms）
+          if (!lastFetchAt[endpoint] && !endpointBlockedUntil[endpoint]) {
+            lastFetchAt[endpoint] = now;
+            return;
+          }
           const pen = rlState[endpoint] ? rlState[endpoint].pen : 0;
           const readyAt = Math.max(
             lastFetchAt[endpoint] + gap[endpoint] + pen,
@@ -1045,9 +1061,10 @@
               const g = needed.get(row.hash_name) || neededNorm.get(normMarketName(row.hash_name));
               if (!g || g.resolved) continue;
               const val = { lowest: row.sell_price, buy_price: 0 };
+              const hitTs = Date.now();
               writeMemo(g.key, val);
               cacheDirty = true;
-              applyGroup(g, val);
+              applyGroup(g, val, hitTs);
               g.resolved = true; g.state = 'priced';
               done += g.members.length;
               run.search_hits += g.members.length;
@@ -1207,11 +1224,11 @@
                 // 请求失败（403/网络错误）绝不缓存：下一轮续抓自动重试这些物品。
               }
               if (value) {
-                applyGroup(g, value);
+                applyGroup(g, value, hit.found ? hit.ts : Date.now());
                 g.resolved = true; g.state = 'priced';
               } else if (definitive) {
                 // 标记「市场明确无挂单」：面板据此区分真无价与抓取失败
-                markNoMarket(g);
+                markNoMarket(g, hit.found ? hit.ts : Date.now());
                 g.resolved = true; g.state = 'no_market';
               }
               if (g.resolved) {
@@ -1272,6 +1289,7 @@
       if (cacheDirty) { savePriceCache(); cacheDirty = false; }
       run.circuit_open = circuitOpen;
       run.aborted = abortRequested;
+      if (activePriceAbort === priceCtl) activePriceAbort = null; // 不再阻断后续轮/出售
       // 最终统计按组状态汇总：续抓轮里先失败后成功的组只计成功，不重复计数
       groups.forEach((g) => {
         const n = g.members.length;
@@ -1296,6 +1314,7 @@
     stop() {
       abortRequested = true;
       if (activeSearchAbort) { try { activeSearchAbort.abort(); } catch (e) {} }
+      if (activePriceAbort) { try { activePriceAbort.abort(); } catch (e) {} }
     },
 
     /** 批量上架。opts: {priceMode:'undercut'|'fixed', undercut:分, fixedPrice:分,

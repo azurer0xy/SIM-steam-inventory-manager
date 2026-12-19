@@ -1,7 +1,7 @@
 # SIM — Steam Inventory Manager
 
 > Price and bulk-sell your Steam inventory from a compact panel inside `steamcommunity.com`.
-> Same-origin requests reuse your browser login — **no backend, no proxy, no API key, no desktop app**.
+> Steam requests reuse your browser login — **no backend, no proxy, no API key, no desktop app**.
 
 **Install from Microsoft Edge Add-ons:** [English](https://microsoftedge.microsoft.com/addons/detail/lhpdegggfikmhhimiecllojedddpldbf?hl=en-US) · [简体中文](https://microsoftedge.microsoft.com/addons/detail/lhpdegggfikmhhimiecllojedddpldbf?hl=zh-CN)
 
@@ -11,7 +11,7 @@
 
 **English** · [简体中文](#简体中文)
 
-> **v1.3 stable** — faster price fetching, live card prices, non-blocking selection/listing, instant category switching and price sorting. *(2026-12-19 revision: fixed 0-progress price fetching and added optional background price caching, still v1.3.)*
+> **v1.3 stable** — faster price fetching, live card prices, non-blocking selection/listing, instant category switching and price sorting. *(Unreleased v1.3.1: multi-tab price-fetch lease, background silent refresh, multi-platform bulk bottom prices, and per-item Steam fallback.)*
 
 ---
 
@@ -31,7 +31,8 @@ A quick look at the three main surfaces. Click an image to open the full-size ve
 ## Highlights
 
 - **Real inventory categories** — lists only categories you actually own; switching category reloads inventory and prices, and interrupts any in-progress price fetch immediately.
-- **Faster price engine** — concurrent search scan + `orderbook` (150→70 ms adaptive gap), visible cards first, and `priceoverview` fallback. Prices fill card by card as they arrive.
+- **Faster price engine** — large inventories fetch public bulk price lists from **Skinport / Market.CSGO / Waxpeer** in parallel (lowest across sources; cached 5 minutes); items without a bulk price — including niche Steam trading cards — fall back to precise per-item `orderbook` → `priceoverview` lookups (150→70 ms adaptive gap). Prices fill card by card as they arrive.
+- **Multi-tab & background** — visible-tab lease prevents two inventory tabs from fetching at once; the MV3 service worker keeps refreshing tracked inventories silently in the background and serves cached prices instantly when you open another inventory page.
 - **Non-blocking workflow** — select and list already-priced items before a fetch reaches 100%; the fetch stops cleanly when you confirm a sale.
 - **Prices stay fresh** — fetched lows are written to `sessionStorage` immediately (5-minute TTL) and missing items auto-resume with short backoff.
 - **Flexible pricing** — undercut the current lowest listing, edit prices per row in the confirm dialog, or set a minimum received.
@@ -51,14 +52,14 @@ A quick look at the three main surfaces. Click an image to open the full-size ve
 ## How it works
 
 1. **Inventory** — opening the selected category's inventory page fetches all pages; unsellable / untradable items are hidden and counted.
-2. **Prices** — categories with ≥8 pending stacks scan Steam's popular market list concurrently with `orderbook` (the scan gets a 120 ms head start, then the two run in parallel); low-hit scans stop early. Failures never become a fake "no market price".
+2. **Prices** — for ≥8 pending stacks, SIM requests public bulk price feeds from Skinport, Market.CSGO and Waxpeer (CS2, Dota 2, TF2, Rust where supported, matching the wallet currency) and takes the lowest listing. Items missing from every feed (e.g. niche cards or other apps) are priced precisely via Steam `orderbook` and then `priceoverview`; failures never become a fake "no market price".
 3. **Pricing** — undercut 0 follows the lowest asking price; higher values go below it by that amount in the wallet's smallest currency unit.
 4. **Listing** — the confirmation dialog shows totals and lets you fine-tune each row; confirmed listings are submitted one item at a time with randomized delays and can be stopped anytime.
 
 ## Tests
 
 ```bash
-node extension/tests/engine_stress_test.js   # 72 engine stress / boundary cases
+node extension/tests/engine_stress_test.js   # 74 engine stress / boundary cases
 node extension/tests/simulation_test.js      # 11 real-scenario simulations
 python3 extension/tests/test_update_e2e.py   # update checker: metadata / fallbacks / stable & pre-release
 # Full E2E suite (20 files): load the unpacked extension in Chromium with mocked Steam
@@ -69,7 +70,7 @@ See [`extension/README.md`](extension/README.md) for full features and parameter
 ## Safety & privacy
 
 - No account credentials are stored or uploaded; the extension only reuses your existing Steam browser session.
-- No backend, no proxy, no remote code; price cache stays in `sessionStorage` and expires in 5 minutes.
+- No backend, no proxy, no remote code, no API key; local caches expire after 5 minutes. Public price feeds receive only app id / currency (no cookies, account data, or item names).
 - Selling is irreversible. Try one low-value item first, keep volume moderate, and be aware of Steam's terms and risk controls.
 
 ---
@@ -79,13 +80,13 @@ See [`extension/README.md`](extension/README.md) for full features and parameter
 # SIM — Steam 库存管理器
 
 > 在 `steamcommunity.com` 页面内用紧凑面板抓底价、批量出售 Steam 库存。
-> 同源请求直接复用浏览器登录态 —— **无后端、无代理、无 API Key、无桌面程序**。
+> Steam 请求直接复用浏览器登录态 —— **无后端、无代理、无 API Key、无桌面程序**。
 
 **Microsoft Edge 加载项安装：** [简体中文](https://microsoftedge.microsoft.com/addons/detail/lhpdegggfikmhhimiecllojedddpldbf?hl=zh-CN) · [English](https://microsoftedge.microsoft.com/addons/detail/lhpdegggfikmhhimiecllojedddpldbf?hl=en-US)
 
 [English](#sim--steam-inventory-manager) · **简体中文**
 
-> **v1.3 正式版** —— 底价抓取更快、卡片逐件实时出价、抓价中也能选择与上架、切换分类立即中断旧抓价、支持价格排序。（2026-12-19 修订：修复底价抓取卡 0 进度并接入可选后台静默缓存，版本号仍为 v1.3。）
+> **v1.3 正式版** —— 底价抓取更快、卡片逐件实时出价、抓价中也能选择与上架、切换分类立即中断旧抓价、支持价格排序。（未发布的 v1.3.1：多标签抓价租约、后台静默刷新、多平台批量底价、无覆盖物品逐件精准抓价。）
 
 ---
 
@@ -105,7 +106,8 @@ See [`extension/README.md`](extension/README.md) for full features and parameter
 ### 核心功能
 
 - **真实库存分类** —— 只列出你实际拥有的分类；切换分类自动重抓库存与底价，并立即中断上一轮底价抓取
-- **更快抓价** —— 搜索扫描与 `orderbook` 并发（最多等搜索 120ms）、并发 6、间隔 150→70ms 自适应、可视卡片优先，回退 `priceoverview`；价格逐件实时刷新到卡片
+- **更快抓价** —— 大库存先并行拉取 **Skinport / Market.CSGO / Waxpeer** 公共批量价格表（多平台取最低价，缓存 5 分钟）；批量表没有的物品（含小众卡牌）逐件走 Steam `orderbook` → `priceoverview` 精准抓价（并发 6、间隔 150→70ms 自适应）；价格逐件实时刷新到卡片
+- **多标签与后台** —— 可见标签页租约避免多个库存页同时抓价；MV3 后台静默刷新已记录库存，打开新的库存页直接复用缓存价
 - **流程不阻塞** —— 底价未到 100% 时也可勾选、确认并上架已有底价的物品；确认出售会自动中止未完成抓价
 - **价格不丢不旧** —— 底价实时写入 `sessionStorage`（5 分钟 TTL），未抓完自动短冷却续抓
 - **灵活定价** —— 在最低价基础上压价、确认窗逐行改价与 ± 微调，或设置最低到手价
@@ -125,14 +127,14 @@ See [`extension/README.md`](extension/README.md) for full features and parameter
 ### 使用流程
 
 1. **库存** —— 打开所选分类的库存页自动分页抓取；不可售 / 不可交易物品自动隐藏并按原因统计
-2. **底价** —— 同一分类 ≥8 种待抓物品会并发扫描热门列表与 `orderbook`（搜索先手 120ms），低命中早停；失败绝不误判为「无市场价」
+2. **底价** —— 同一分类 ≥8 种待抓物品会并行请求 Skinport / Market.CSGO / Waxpeer 公共批量底价（按钱包币种，多平台取最低价）；没有任何平台收录的物品（如小众卡牌）逐件用 Steam `orderbook`、再 `priceoverview` 精准抓价；失败绝不误判为「无市场价」
 3. **定价** —— 压价 0 跟随市场最低价；更高压价按钱包最小货币单位降低买家挂牌价
 4. **上架** —— 确认窗展示汇总并支持逐行微调；确认后逐件串行提交并随机间隔，可随时停止
 
 ### 测试
 
 ```bash
-node extension/tests/engine_stress_test.js   # 72 项引擎压力 / 边界测试
+node extension/tests/engine_stress_test.js   # 74 项引擎压力 / 边界测试
 node extension/tests/simulation_test.js      # 11 个真实场景模拟
 python3 extension/tests/test_update_e2e.py   # 检查更新：元数据 / 回退 / 正式版与预发行提示
 # 完整 E2E 共 20 个文件：真实 Chromium 加载扩展 + mock Steam
@@ -143,5 +145,5 @@ python3 extension/tests/test_update_e2e.py   # 检查更新：元数据 / 回退
 ### 安全与隐私
 
 - 不保存或上传账号密码，仅复用浏览器已有 Steam 登录态
-- 无后端、无代理、无远程代码；价格缓存仅存于 `sessionStorage`，5 分钟过期
+- 无后端、无代理、无远程代码、无 API Key；本地价格缓存 5 分钟过期；公共价格源仅收到 appid / 币种，不发送 Cookie、账号信息或物品名
 - 出售不可逆：建议先用 1 件低价物品走通流程并控制频率，注意 Steam 条款与风控

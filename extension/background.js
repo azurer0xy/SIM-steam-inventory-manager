@@ -1,43 +1,22 @@
 /* =============================================================================
- * background.js v1.1.0 —— SIM 静默后台定时抓底价（MV3 Service Worker）
+ * background.js v1.3.1 —— SIM 静默后台底价抓取（MV3 Service Worker）
  *
- * 目标：用户打开扩展面板时底价已经在手里，0 等待。
- * 节奏：不追极限速度，只保证“打开就能用”——有价 4 分钟刷一次（页面缓存 TTL 5 分钟），
- *       无挂单 25 分钟刷一次（页面 TTL 30 分钟）；大库存时按“最旧优先”轮转，
- *       尽量让每一件都不超过 15 分钟（serveTTLMs），页面仍可先用缓存价立即出价。
+ * 目标：浏览器启动后持续静默维护所有已知库存分类的底价；打开/切换库存页
+ *       直接复用后台缓存，多标签页之间用前台抓价租约互斥，避免互相抢 Steam。
  *
- * 登录态：依赖浏览器本来就有的 Steam 登录 cookie（不读不偷）。
- *   manifest 的 host_permissions 覆盖 steamcommunity.com 后，Service Worker 里
- *   fetch(credentials:'include') 会自动带上登录态，接口与页面内请求等价。
- *
- * 调度（chrome.alarms 每分钟醒一次；Chrome 会把空闲 ~30s 的 SW 挂起，靠 alarm 唤醒）：
- *   读 sim_bg_inventory（内容端自动上报）/ sim_bg_prices（价格表）
- *   → 挑出该刷新的条目（按 ts 最旧优先）→ 每批 perBatch 件调用 price-search-batch.js
- *   → 结果写回 sim_bg_prices: { 'appid|name': { p, ts, ttl } }
- *   一次唤醒内循环多批，直到刷完或触及预算（默认 210s，留在 SW 单事件 5 分钟上限内）。
- *   每批结束立即落盘：SW 被回收也不会丢进度。
- *
- * 提醒（chrome.notifications，全部节流去重）：
- *   · 首次：开始建价格表时提醒“共 N 件，约 X 分钟，期间打开面板可能仍需等待”；
- *           全部覆盖后提醒“后台价格已就绪”。
- *   · 掉登录：模块记 login_required → 提醒“登录态失效已暂停，请重新登录 steamcommunity.com”，
- *           点击通知直接打开库存页；恢复后提示一次“已恢复”。
- *   · 长等待：抓取进行超过 60s 或面板打开时仍有大量待刷新 → 提醒进度与预计剩余时间。
- *   · 依赖 manifest permissions 里的 "notifications"；没有权限时所有提醒自动静默跳过。
- *
- * 防限流：
- *   · 429 → 整轮立刻停，整体冷却 cooldownOn429Ms（默认 30 分钟；Steam 429 是小时级惩罚，
- *     惩罚期内继续请求会续期）。不自动在 SW 里长时间等待。
- *   · 401/403/非 JSON（登录页）→ 暂停后台，等 sim:login-ok 恢复。
- *   · 用户正在面板里手动抓价（sim:busy）→ 后台让路，不叠加请求。
- *   · 后台节奏比页面保守：起始 2.2~3.2s，稳后最快 1.4~2.0s，429 后抬到 6~9s 档。
- *
- * 消息（bridge.js 中继 MAIN world，或 ISOLATED 直连）：
- *   sim:inventory { items } | sim:wallet { currency, priceUnit } | sim:busy { on }
- *   sim:getPrices → { ok, prices } | sim:login-ok | sim:kick | sim:status
+ * 线程/标签一致性（v1.3.1 新增）：
+ *   · 前台抓价租约：面板抓价前必须向后台申请按标签页区分的租约（25s TTL +
+ *     8s 心跳）；任一标签页持有租约时后台立即 PS.stop() 让路，释放后立刻 tick()。
+ *   · 可见标签可抢占隐藏标签的旧租约，后台通过 tabs.sendMessage 通知旧标签停止。
+ *   · 关闭标签（tabs.onRemoved）/租约过期自动清理，不会因标签崩溃永久暂停。
+ *   · 所有 read-modify-write 走 storage 串行队列，杜绝 lost-update 把暂停写回。
+ *   · 持久化 runnerId + heartbeatAt 识别 SW 崩溃遗留的 busyUntil，重启后可接管。
+ *   · 库存按 scope（appid_contextid）持久化在 sim_bg_inventories，关闭浏览器后
+ *     下次启动仍按所有已知分类持续刷新，而不是只保留最后一个分类。
  *
  * 数据（chrome.storage.local）：
- *   sim_bg_cfg / sim_bg_inventory / sim_bg_wallet / sim_bg_prices / sim_bg_state / sim_bg_notify
+ *   sim_bg_cfg / sim_bg_inventory(legacy 最近分类) / sim_bg_inventories(按分类) /
+ *   sim_bg_wallet / sim_bg_prices / sim_bg_state(含 leases) / sim_bg_notify
  * ========================================================================== */
 'use strict';
 
@@ -45,31 +24,39 @@ importScripts('price-search-batch.js');
 var PS = self.SIMPriceSearch;
 
 var ALARM = 'sim-price-tick';
+var NEXT_ALARM = 'sim-price-next';
 var BASE = 'https://steamcommunity.com';
-var KEYS = ['sim_bg_cfg', 'sim_bg_inventory', 'sim_bg_prices', 'sim_bg_state', 'sim_bg_wallet'];
+var KEYS = ['sim_bg_cfg', 'sim_bg_inventory', 'sim_bg_inventories', 'sim_bg_prices', 'sim_bg_state', 'sim_bg_wallet'];
 var ICON = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAIAAAACACAYAAADDPmHLAAAA8klEQVR42u3SMQ0AAAjAMHzgEfMIABsk9JiBpZHVo7+FCQAYAYAAEAACQAAIAAEgAASAABAAAkAACAABIAAEgAAQAAJAAAgAASAABIAAEAACQAAIAAEgAASAABAAAkAACAABIAAEgAAQAAJAAAgAASAABIAAEAACQAAIAAEgAASAABAAAkAACAABIAAEgAAQAAJAAAgAASAABIAAEAACQAAIAAEgAASAABAAAgAAEwAwAgABIAAEgAAQAAJAAAgAASAABIAAEAACQAAIAAEgAASAABAAAkAACAABIAAEgAAQAAJAAAgAASAABIAAEAACQDdaE8zJQwURtEsAAAAASUVORK5CYII=';
 
 var DEFAULTS = {
   refreshMs: 4 * 60 * 1000,          // 有价：4 分钟刷一次（页面缓存 TTL 5 分钟 → 打开时新鲜）
   noMarketRefreshMs: 25 * 60 * 1000, // 无挂单：25 分钟刷一次（页面 TTL 30 分钟）
-  serveTTLMs: 15 * 60 * 1000,        // 写进价格表的有效 TTL：大库存轮不过来时，页面仍可先用 15 分钟内的缓存价秒出价
-  perBatch: 16,                      // 一批抓多少条（一次 fetchPrices 调用）
+  serveTTLMs: 15 * 60 * 1000,        // 大库存轮不过来时页面可先用 15 分钟内的缓存价秒出价
+  perBatch: 36,                      // 一批抓多少条（保持提速阶梯连续，减少批间重置）
   runBudgetMs: 210 * 1000,           // 单次唤醒最长运行时间（SW 单事件 5 分钟上限，留余量）
   cooldownOn429Ms: 30 * 60 * 1000,   // 被 429 后整体冷却
-  idleRetryMs: 60 * 1000,            // 一轮 0 进展（网络异常等）后多久再试
-  maxInventory: 3000,                // 库存清单上限
-  maxRequestsPerBatch: 80,           // 单批请求上限（模块 maxRequests）
+  idleRetryMs: 60 * 1000,            // 一轮 0 进展后多久再试
+  maxInventory: 3000,                // 所有分类合计库存上限
+  maxScopes: 12,                     // 最多记住多少个库存分类
+  maxRequestsPerBatch: 90,           // 单批请求上限
   maxPriceoverviewPerRun: 0,         // 后台只用 orderbook（priceoverview 重限流）
-  maxOrderbookPerRun: 24,            // 单批 orderbook 预算
-  gapMin: 700, gapMax: 1100,         // 后台节奏档（模块自适应会降到 floor）
-  gapFloorMin: 500, gapFloorMax: 750,
-  gapCeilMin: 4000, gapCeilMax: 6000,
+  maxOrderbookPerRun: 40,            // 单批 orderbook 预算
+  gapMin: 450, gapMax: 650,          // 后台节奏档（启动稍保守，连续成功后降到 floor）
+  gapFloorMin: 280, gapFloorMax: 420,
+  gapCeilMin: 3000, gapCeilMax: 5000,
   maxPriceAgeMs: 6 * 3600 * 1000,    // 价格表里超过 6 小时的条目清掉
-  slowNotifyAfterMs: 60 * 1000,      // 单轮运行超过多久提醒一次进度
+  slowNotifyAfterMs: 60 * 1000,
+  leaseTtlMs: 25 * 1000,             // 前台抓价租约 TTL
+  heartbeatStaleMs: 45 * 1000,       // 后台 runner 心跳超过该时间视为 SW 已崩溃，可接管
+  watchDogMs: 60000,                 // 单批看门狗
 };
 
 var running = false;
-var pageBusyUntil = 0;
+var pendingTick = false;
+var memLeases = null;       // { owner: { tabId, visible, until, at } }
+var leaseInitPromise = null;
+var storageChain = Promise.resolve();
 
 function logErr(e) { try { console.warn('[SIM bg]', e && e.message ? e.message : e); } catch (x) {} }
 
@@ -83,8 +70,128 @@ function localSet(obj) {
     try { chrome.storage.local.set(obj, function () { resolve(); }); } catch (e) { resolve(); }
   });
 }
+// 所有读-改-写必须走 serial()，避免套餐/心跳/钱包并发更新互相覆盖
+function serial(fn) {
+  var p = storageChain.then(fn, fn);
+  storageChain = p.catch(function () {});
+  return p;
+}
 function itemKey(it) { return String(it.appid) + '|' + String(it.name); }
-function estMinutes(n) { return Math.max(1, Math.ceil((Number(n) || 0) * 2.6 / 60)); }
+function estMinutes(n) { return Math.max(1, Math.ceil((Number(n) || 0) * 0.45 / 60)); }
+
+// ---- 前臺抓价租约 -----------------------------------------------------------------
+function pruneLeases(leases, now) {
+  var out = {};
+  leases = (leases && typeof leases === 'object') ? leases : {};
+  Object.keys(leases).forEach(function (k) {
+    var l = leases[k];
+    if (l && typeof l.until === 'number' && l.until > now) out[k] = l;
+  });
+  return out;
+}
+function loadLeasesOnce() {
+  if (memLeases) return Promise.resolve(memLeases);
+  if (!leaseInitPromise) {
+    leaseInitPromise = localGet(['sim_bg_state']).then(function (d) {
+      if (!memLeases) memLeases = pruneLeases((d.sim_bg_state || {}).leases || {}, Date.now());
+      return memLeases;
+    }).catch(function () { memLeases = memLeases || {}; return memLeases; });
+  }
+  return leaseInitPromise;
+}
+function saveLeasesInside() {
+  // 必须在 serial() 内调用；合并最新 state，保留 runnerId/heartbeat 等字段
+  return localGet(['sim_bg_state']).then(function (d) {
+    var s = Object.assign({}, d.sim_bg_state || {});
+    s.leases = pruneLeases(Object.assign({}, memLeases || {}), Date.now());
+    memLeases = s.leases;
+    return localSet({ sim_bg_state: s });
+  });
+}
+function activeLeaseCount() {
+  if (!memLeases) return 0;
+  memLeases = pruneLeases(memLeases, Date.now());
+  return Object.keys(memLeases).length;
+}
+function preemptTab(tabId) {
+  if (tabId == null) return;
+  try {
+    if (typeof chrome !== 'undefined' && chrome.tabs && chrome.tabs.sendMessage) {
+      chrome.tabs.sendMessage(tabId, { type: 'sim:evt', event: 'stop-fetch', reason: 'preempted' }, function () {
+        try { void chrome.runtime.lastError; } catch (e) {}
+      });
+    }
+  } catch (e) {}
+}
+function acquireLease(owner, tabId, visible) {
+  owner = String(owner || 'unknown');
+  return loadLeasesOnce().then(function () {
+    return serial(function () {
+      return localGet(['sim_bg_state']).then(function (d) {
+        var now = Date.now();
+        var leases = pruneLeases(Object.assign({}, memLeases || {}, (d.sim_bg_state || {}).leases || {}), now);
+        var others = Object.keys(leases).filter(function (k) { return k !== owner; });
+        var vis = !!visible;
+        var preempted = [];
+        if (others.length) {
+          var allHidden = others.every(function (k) { return !leases[k].visible; });
+          if (!(vis && allHidden)) {
+            memLeases = leases;
+            return { granted: false, holder: others[0], holderTabId: leases[others[0]].tabId != null ? leases[others[0]].tabId : null };
+          }
+          others.forEach(function (k) {
+            preempted.push({ owner: k, tabId: leases[k].tabId });
+            delete leases[k];
+          });
+        }
+        memLeases = leases;
+        memLeases[owner] = {
+          tabId: tabId == null ? null : tabId,
+          visible: vis,
+          until: now + DEFAULTS.leaseTtlMs,
+          at: (leases[owner] && leases[owner].at) || now,
+        };
+        return saveLeasesInside().then(function () {
+          preempted.forEach(function (x) { preemptTab(x.tabId); });
+          return { granted: true, preempted: preempted.length };
+        });
+      });
+    });
+  });
+}
+function releaseLease(owner) {
+  owner = String(owner || 'unknown');
+  return loadLeasesOnce().then(function () {
+    return serial(function () {
+      return localGet(['sim_bg_state']).then(function (d) {
+        var now = Date.now();
+        var leases = pruneLeases(Object.assign({}, memLeases || {}, (d.sim_bg_state || {}).leases || {}), now);
+        var had = !!leases[owner];
+        delete leases[owner];
+        memLeases = leases;
+        return saveLeasesInside().then(function () { return { released: had }; });
+      });
+    });
+  });
+}
+function removeTabLeases(tabId) {
+  if (tabId == null) return Promise.resolve(false);
+  return loadLeasesOnce().then(function () {
+    return serial(function () {
+      return localGet(['sim_bg_state']).then(function (d) {
+        var now = Date.now();
+        var leases = pruneLeases(Object.assign({}, memLeases || {}, (d.sim_bg_state || {}).leases || {}), now);
+        var removed = false;
+        Object.keys(leases).forEach(function (k) {
+          if (leases[k] && leases[k].tabId === tabId) { delete leases[k]; removed = true; }
+        });
+        if (!removed) return false;
+        memLeases = leases;
+        return saveLeasesInside().then(function () { return true; });
+      });
+    });
+  });
+}
 
 // ---- 系统通知（去重节流；没装 notifications 权限就静默跳过）--------------------------
 var notifyUrls = {};
@@ -111,7 +218,7 @@ function notifyOnce(id, title, message, throttleMs, onClickUrl) {
 }
 
 // ---- 数据工具 ---------------------------------------------------------------------
-// 读价格表 + 挑出该刷新的条目（最旧优先，大库存轮转时老的先补）
+// 读价格表 + 挑出该刷新的条目（最旧优先，大库存/多分类轮转时老的先补）
 function pickOverdue(inv, prices, cfg, now) {
   var out = [];
   for (var i = 0; i < inv.length; i++) {
@@ -128,84 +235,542 @@ function pickOverdue(inv, prices, cfg, now) {
   return list;
 }
 
-// 以页面最近一次上报的分类库存清单为准（替换而非并集）：
-// 用户切换 CS2 / Steam 卡牌后，后台不应该还拿旧分类的清单继续刷请求。
-function mergeInventory(items, cfg) {
-  return localGet(['sim_bg_inventory']).then(function (d) {
-    var map = {};
-    var added = 0;
-    for (var j = 0; j < (items || []).length; j++) {
-      var it = items[j];
-      if (!it || it.appid == null || it.name == null) continue;
-      var k = String(it.appid) + '|' + String(it.name);
-      if (!map[k]) { map[k] = { appid: String(it.appid), name: String(it.name) }; added++; }
+// 合并所有已知分类库存（去重 + 总量上限，最近更新的分类优先保留）
+function collectInventory(d, cfg) {
+  var scopes = (d.sim_bg_inventories && typeof d.sim_bg_inventories === 'object') ? d.sim_bg_inventories : {};
+  var keys = Object.keys(scopes);
+  var by = {};
+  var count = 0;
+  var max = Math.max(1, Number(cfg && cfg.maxInventory) || DEFAULTS.maxInventory);
+  if (keys.length) {
+    keys.sort(function (a, b) { return (scopes[b].updatedAt || 0) - (scopes[a].updatedAt || 0); });
+    for (var i = 0; i < keys.length && count < max; i++) {
+      var items = (scopes[keys[i]] && scopes[keys[i]].items) || [];
+      for (var j = 0; j < items.length && count < max; j++) {
+        var it = items[j];
+        if (!it || it.appid == null || it.name == null) continue;
+        var k = itemKey(it);
+        if (!by[k]) { by[k] = { appid: String(it.appid), name: String(it.name) }; count++; }
+      }
     }
-    var keys = Object.keys(map);
-    if (keys.length > cfg.maxInventory) keys = keys.slice(keys.length - cfg.maxInventory);
-    var list = [];
-    for (var x = 0; x < keys.length; x++) list.push(map[keys[x]]);
-    return localSet({ sim_bg_inventory: { items: list, updatedAt: Date.now() } }).then(function () { return added; });
+  } else {
+    var legacy = (d.sim_bg_inventory && d.sim_bg_inventory.items) || [];
+    for (var x = 0; x < legacy.length && count < max; x++) {
+      var l = legacy[x];
+      if (!l || l.appid == null || l.name == null) continue;
+      var lk = itemKey(l);
+      if (!by[lk]) { by[lk] = { appid: String(l.appid), name: String(l.name) }; count++; }
+    }
+  }
+  var out = [];
+  Object.keys(by).forEach(function (k) { out.push(by[k]); });
+  return out;
+}
+
+// 按 scope（appid_contextid）保存库存；兼容旧 sim_bg_inventory 供状态查询
+function mergeInventory(items, scope, cfg) {
+  scope = String(scope || 'default');
+  return serial(function () {
+    return localGet(['sim_bg_inventory', 'sim_bg_inventories']).then(function (d) {
+      var map = {};
+      var added = 0;
+      for (var j = 0; j < (items || []).length; j++) {
+        var it = items[j];
+        if (!it || it.appid == null || it.name == null) continue;
+        var k = String(it.appid) + '|' + String(it.name);
+        if (!map[k]) { map[k] = { appid: String(it.appid), name: String(it.name) }; added++; }
+      }
+      var keys = Object.keys(map);
+      var maxPerScope = Math.max(1, Number(cfg.maxInventory) || DEFAULTS.maxInventory);
+      if (keys.length > maxPerScope) keys = keys.slice(keys.length - maxPerScope);
+      var list = [];
+      for (var x = 0; x < keys.length; x++) list.push(map[keys[x]]);
+      var now = Date.now();
+      var scopes = Object.assign({}, d.sim_bg_inventories || {});
+      scopes[scope] = { items: list, updatedAt: now };
+      // 只保留最近 N 个分类，避免无限增长
+      var sk = Object.keys(scopes);
+      var maxScopes = Math.max(1, Number(cfg.maxScopes) || DEFAULTS.maxScopes);
+      if (sk.length > maxScopes) {
+        sk.sort(function (a, b) { return (scopes[b].updatedAt || 0) - (scopes[a].updatedAt || 0); });
+        sk.slice(maxScopes).forEach(function (k) { delete scopes[k]; });
+      }
+      return localSet({
+        sim_bg_inventory: { items: list, updatedAt: now, scope: scope },
+        sim_bg_inventories: scopes,
+      }).then(function () {
+        return { added: added, scope: scope, scopes: Object.keys(scopes).length };
+      });
+    });
   });
 }
 
+// ---- 多平台第三方批量底价（Skinport / Market.CSGO / Waxpeer，免 Key 公共 API）-------------
+// 说明：第三方价格直接作为底价使用（不逐件请求 Steam）；仅对平台支持的 appid/币种生效，
+// 未覆盖物品或接口异常时自动回落 Steam orderbook。数据源缓存 5 分钟（平台自身缓存周期）。
+var TP_TTL_MS = 5 * 60 * 1000;
+var TP_CURRENCY_NAMES = {
+  1: 'USD', 2: 'GBP', 3: 'EUR', 5: 'RUB', 6: 'PLN', 7: 'BRL', 8: 'JPY', 9: 'NOK',
+  10: 'SEK', 11: 'CHF', 12: 'RON', 13: 'TRY', 14: 'HKD', 15: 'AUD', 16: 'NZD',
+  17: 'SGD', 18: 'UAH', 19: 'MXN', 20: 'CAD', 21: 'ZAR', 22: 'CNY', 23: 'INR',
+  24: 'CLP', 25: 'PEN', 26: 'PHP', 27: 'TWD', 28: 'KRW', 29: 'VND', 30: 'IDR',
+  32: 'KZT', 34: 'CRC', 38: 'UYU',
+};
+function normTpName(s) {
+  try {
+    return String(s == null ? '' : s).normalize('NFC').replace(/\s+/g, ' ').trim().toLowerCase();
+  } catch (e) {
+    return String(s == null ? '' : s).replace(/\s+/g, ' ').trim().toLowerCase();
+  }
+}
+function hasKey(obj, k) { return Object.prototype.hasOwnProperty.call(obj, k); }
+var TP_PROVIDERS = [
+  {
+    id: 'skinport',
+    apps: { '730': 1, '570': 1, '440': 1 },
+    currencies: { AUD:1, BRL:1, CAD:1, CHF:1, CNY:1, CZK:1, DKK:1, EUR:1, GBP:1, HRK:1, NOK:1, PLN:1, RUB:1, SEK:1, TRY:1, USD:1 },
+    url: function (appid, cur) {
+      return 'https://api.skinport.com/v1/items?app_id=' + encodeURIComponent(appid) +
+        '&currency=' + encodeURIComponent(cur) + '&tradable=true';
+    },
+    parse: function (body) {
+      var map = new Map();
+      if (!Array.isArray(body)) return map;
+      for (var i = 0; i < body.length; i++) {
+        var row = body[i];
+        if (!row || !row.market_hash_name) continue;
+        var p = Number(row.min_price);
+        if (isFinite(p) && p > 0) map.set(normTpName(row.market_hash_name), p);
+      }
+      return map;
+    },
+  },
+  {
+    id: 'marketcsgo',
+    apps: { '730': 1 },
+    currencies: { USD:1, EUR:1, RUB:1 },
+    url: function (appid, cur) {
+      return 'https://market.csgo.com/api/v2/prices/' + encodeURIComponent(cur) + '.json';
+    },
+    parse: function (body) {
+      var map = new Map();
+      var arr = (body && Array.isArray(body.items)) ? body.items : [];
+      for (var i = 0; i < arr.length; i++) {
+        var row = arr[i];
+        if (!row || !row.market_hash_name) continue;
+        var p = Number(row.price);
+        if (isFinite(p) && p > 0) map.set(normTpName(row.market_hash_name), p);
+      }
+      return map;
+    },
+  },
+  {
+    // Waxpeer：CS2 / Dota2 / TF2 / Rust，价格整数 1000 = $1 USD（仅 USD 钱包启用）
+    id: 'waxpeer',
+    apps: { '730': 1, '570': 1, '440': 1, '252490': 1 },
+    currencies: { USD:1 },
+    url: function (appid, cur) {
+      var slug = { '730': 'csgo', '570': 'dota2', '440': 'tf2', '252490': 'rust' }[appid] || 'csgo';
+      return 'https://api.waxpeer.com/v1/prices?game=' + encodeURIComponent(slug);
+    },
+    parse: function (body) {
+      var map = new Map();
+      var arr = (body && Array.isArray(body.items)) ? body.items : [];
+      for (var i = 0; i < arr.length; i++) {
+        var row = arr[i];
+        if (!row || !row.name) continue;
+        var raw = Number(row.min);
+        // min 单位 1/1000 USD → 统一换算成 USD 数值，后续再乘钱包最小单位系数
+        if (isFinite(raw) && raw > 0) map.set(normTpName(row.name), raw / 1000);
+      }
+      return map;
+    },
+  },
+];
+var tpMemCache = {};
+var tpInflight = {};
+function pruneTpCache() {
+  var now = Date.now();
+  var keys = Object.keys(tpMemCache);
+  keys.forEach(function (k) {
+    if (!tpMemCache[k] || now - tpMemCache[k].at > TP_TTL_MS) delete tpMemCache[k];
+  });
+  keys = Object.keys(tpMemCache);
+  if (keys.length > 8) {
+    keys.sort(function (a, b) { return (tpMemCache[a].at || 0) - (tpMemCache[b].at || 0); });
+    keys.slice(0, keys.length - 8).forEach(function (k) { delete tpMemCache[k]; });
+  }
+}
+function fetchJsonWithTimeout(url, ms) {
+  return new Promise(function (resolve, reject) {
+    var ctl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+    var timer = setTimeout(function () { if (ctl) { try { ctl.abort(); } catch (e) {} } reject(new Error('timeout')); }, ms || 8500);
+    var opts = { credentials: 'omit', cache: 'no-store', headers: { 'Accept': 'application/json' } };
+    if (ctl) opts.signal = ctl.signal;
+    var req;
+    try {
+      req = fetch(url, opts);
+    } catch (e) {
+      clearTimeout(timer);
+      reject(e);
+      return;
+    }
+    req.then(function (res) {
+      if (!res || !res.ok) throw new Error('HTTP ' + (res ? res.status : 0));
+      return res.json();
+    }).then(function (body) {
+      clearTimeout(timer);
+      resolve(body);
+    }, function (err) {
+      clearTimeout(timer);
+      reject(err);
+    });
+  });
+}
+function getProviderMap(prov, appid, currency) {
+  var key = prov.id + '|' + appid + '|' + currency;
+  var now = Date.now();
+  if (tpMemCache[key] && now - tpMemCache[key].at < TP_TTL_MS) return Promise.resolve(tpMemCache[key]);
+  if (tpInflight[key]) return tpInflight[key];
+  var p = fetchJsonWithTimeout(prov.url(appid, currency), 8500).then(function (body) {
+    var map = prov.parse(body);
+    var res = { id: prov.id, at: Date.now(), map: map };
+    tpMemCache[key] = res;
+    pruneTpCache();
+    delete tpInflight[key];
+    return res;
+  }, function (err) {
+    delete tpInflight[key];
+    throw err;
+  });
+  tpInflight[key] = p;
+  return p;
+}
+// 返回 { ok, prices: {'appid|name': {p, ts, ttl, src}}, matched, providers }
+// 多个平台都返回同一物品时取最低价（底价）；只要有一个平台命中就立即返回不等慢平台，
+// 慢平台继续在后台完成并写入 5 分钟内存缓存，供下一次请求/后台静默刷新复用。
+function getThirdPartyPrices(appid, currencyName, priceUnit, names) {
+  appid = String(appid == null ? '' : appid);
+  currencyName = String(currencyName || 'USD').toUpperCase();
+  var specs = TP_PROVIDERS.filter(function (p) {
+    return hasKey(p.apps, appid) && hasKey(p.currencies, currencyName);
+  });
+  if (!specs.length || !Array.isArray(names) || !names.length) {
+    return Promise.resolve({ ok: true, prices: {}, matched: 0, providers: [] });
+  }
+  var uniq = [];
+  var seen = {};
+  names.forEach(function (n) {
+    if (n == null) return;
+    var s = String(n);
+    if (!s || seen[s]) return;
+    seen[s] = 1;
+    uniq.push({ name: s, norm: normTpName(s) });
+  });
+  return new Promise(function (resolve) {
+    var results = [];
+    var settled = 0;
+    var finished = false;
+    var graceTimer = null;
+    var timer = setTimeout(finish, 9000);
+    function aggregate() {
+      var maps = results.filter(function (r) { return r && r.map; });
+      var prices = {};
+      var matched = 0;
+      var providers = results.map(function (r) { return { id: r.id, ok: !!r.map, size: r.map ? r.map.size : 0, error: r.error ? String(r.error.message || r.error) : null }; });
+      uniq.forEach(function (u) {
+        var best = null;
+        var srcs = [];
+        maps.forEach(function (r) {
+          var v = r.map.get(u.norm);
+          if (isFinite(v) && v > 0) {
+            if (best == null || v < best) best = v;
+            if (srcs.indexOf(r.id) < 0) srcs.push(r.id);
+          }
+        });
+        if (best != null) {
+          var minor = Math.max(1, Math.round(best * (Number(priceUnit) || 100)));
+          prices[appid + '|' + u.name] = { p: minor, ts: Date.now(), ttl: TP_TTL_MS, src: srcs.join('+') };
+          matched++;
+        }
+      });
+      return { ok: true, prices: prices, matched: matched, providers: providers, ts: Date.now() };
+    }
+    function finish() {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      if (graceTimer) clearTimeout(graceTimer);
+      resolve(aggregate());
+    }
+    specs.forEach(function (prov) {
+      getProviderMap(prov, appid, currencyName).then(function (res) {
+        results.push({ id: prov.id, map: res.map });
+        settled++;
+        if (settled === specs.length) { finish(); return; }
+        if (aggregate().matched > 0 && !graceTimer) {
+          // 给已经/即将返回的其它平台一个 120ms 合流窗口，取多平台最低价；
+          // 慢平台不会阻塞本次响应，它完成后会进缓存供后续请求合并。
+          graceTimer = setTimeout(finish, 120);
+        }
+      }, function (err) {
+        results.push({ id: prov.id, error: err || true });
+        settled++;
+        if (settled === specs.length) finish();
+      });
+    });
+  });
+}
+function tpCurrencyName(wallet) {
+  if (wallet && wallet.currencyName) return String(wallet.currencyName).toUpperCase();
+  var cur = wallet && wallet.currency != null && isFinite(Number(wallet.currency)) ? Number(wallet.currency) : 1;
+  return TP_CURRENCY_NAMES[cur] || 'USD';
+}
+
 // ---- 后台抓取主流程 ---------------------------------------------------------------
+function scheduleNextTick() {
+  try { chrome.alarms.create(NEXT_ALARM, { delayInMinutes: 0.5 }); } catch (e) { logErr(e); }
+}
+function hasForegroundLeaseNow() {
+  return activeLeaseCount() > 0;
+}
+function persistBatchResult(ctx, runnerId, patch, batchPrices) {
+  return serial(function () {
+    return localGet(KEYS).then(function (d) {
+      var s = Object.assign({}, d.sim_bg_state || {});
+      var epochNow = s.priceEpoch || 0;
+      if (epochNow !== ctx.priceEpoch) return { stop: true, state: s };
+      var prices = Object.assign({}, d.sim_bg_prices || {});
+      Object.keys(batchPrices || {}).forEach(function (k) {
+        var e = batchPrices[k];
+        if (!e) return;
+        var old = prices[k];
+        if (!old || !(old.ts > e.ts)) prices[k] = e;
+      });
+      Object.keys(patch || {}).forEach(function (k) { s[k] = patch[k]; });
+      if (s.runnerId === runnerId) s.heartbeatAt = Date.now();
+      s.leases = pruneLeases(Object.assign({}, memLeases || {}, s.leases || {}), Date.now());
+      memLeases = s.leases;
+      ctx.prices = prices;
+      ctx.state = s;
+      return localSet({ sim_bg_prices: prices, sim_bg_state: s }).then(function () {
+        return { stop: false, state: s };
+      });
+    });
+  });
+}
+function releaseRunner(runnerId) {
+  return serial(function () {
+    return localGet(['sim_bg_state']).then(function (d) {
+      var s = Object.assign({}, d.sim_bg_state || {});
+      if (s.runnerId !== runnerId) return s;
+      s.busyUntil = 0;
+      s.heartbeatAt = 0;
+      s.runnerId = '';
+      s.leases = pruneLeases(Object.assign({}, memLeases || {}, s.leases || {}), Date.now());
+      memLeases = s.leases;
+      return localSet({ sim_bg_state: s }).then(function () { return s; });
+    });
+  });
+}
+
 function tick() {
-  if (running) return Promise.resolve();
+  if (running) { pendingTick = true; return Promise.resolve(); }
   running = true;
   var keep = setInterval(function () { try { chrome.runtime.getPlatformInfo(function () {}); } catch (e) {} }, 20000);
-  var state = {};
-  var prices = {};
-  return localGet(KEYS).then(function (st) {
-    var cfg = Object.assign({}, DEFAULTS, st.sim_bg_cfg || {});
-    state = Object.assign({}, st.sim_bg_state || {});
-    prices = st.sim_bg_prices || {};
-    var wallet = st.sim_bg_wallet || {};
-    var inv = (st.sim_bg_inventory && st.sim_bg_inventory.items) || [];
-    var now = Date.now();
-    if (!inv.length) return;
-    if (state.busyUntil && now < state.busyUntil) return;
-    if (state.pausedUntil && now < state.pausedUntil) return;
-    if (pageBusyUntil && now < pageBusyUntil) return;
-    if (state.cooldownUntil && now < state.cooldownUntil) return;
-    if (state.login_required) return;
-
-    var deadline = now + Math.max(30000, Number(cfg.runBudgetMs) || 210000);
-    state.busyUntil = deadline + 30000;
-    var curOverdue = pickOverdue(inv, prices, cfg, now);
-    if (!curOverdue.length) { state.busyUntil = 0; return; }
-    // 首次建价格表：先给用户一个预期
-    if (!state.firstDone) {
-      notifyOnce('sim-first-start', 'SIM 后台抓价已开始',
-        '正在后台首次建立价格表，共 ' + inv.length + ' 件，预计约 ' + estMinutes(curOverdue.length) + ' 分钟。这期间打开面板可能还需等待；完成后会提示你。', 10 * 60 * 1000);
-    }
-    return localSet({ sim_bg_state: state }).then(function () {
-      return runLoop(cfg, state, prices, wallet, inv, deadline);
-    });
-  }).catch(logErr).then(function () {
-    clearInterval(keep);
+  var runnerId = Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
+  var ctx = null;
+  var cleanup = function () {
+    try { clearInterval(keep); } catch (e) {}
     running = false;
-  });
-
-  function runLoop(cfg, state, prices, wallet, inv, deadline) {
-    var processed = 0, batches = 0, lastRun = null;
-    var hasCur = wallet.currency != null && isFinite(Number(wallet.currency));
-    var startedAt = Date.now();
-    var lastProgressAt = 0;
-    function next() {
-      if (Date.now() >= deadline) return Promise.resolve();
-      if (pageBusyUntil && Date.now() < pageBusyUntil) return Promise.resolve();
-      var now = Date.now();
-      var overdue = pickOverdue(inv, prices, cfg, now);
-      if (!overdue.length) return Promise.resolve();
-      var batch = overdue.slice(0, Math.max(1, Number(cfg.perBatch) || 12)).map(function (x) {
-        return { appid: String(x.appid), name: String(x.name), lowest: null, buy_price: null };
+    if (pendingTick) {
+      pendingTick = false;
+      setTimeout(function () { tick(); }, 60);
+    }
+  };
+  return loadLeasesOnce().then(function () {
+    return serial(function () {
+      return localGet(KEYS).then(function (st) {
+        var cfg = Object.assign({}, DEFAULTS, st.sim_bg_cfg || {});
+        var state = Object.assign({}, st.sim_bg_state || {});
+        var prices = st.sim_bg_prices || {};
+        var wallet = st.sim_bg_wallet || {};
+        var inv = collectInventory(st, cfg);
+        var now = Date.now();
+        var leases = pruneLeases(Object.assign({}, memLeases || {}, state.leases || {}), now);
+        memLeases = leases;
+        state.leases = leases;
+        if (!inv.length) return null;
+        if (activeLeaseCount() > 0) return null; // 前台有标签正在抓价：让路，释放租约时会立即唤醒
+        if (state.busyUntil && now < state.busyUntil) {
+          var hb = Number(state.heartbeatAt) || 0;
+          var stale = !hb || (now - hb) > (Number(cfg.heartbeatStaleMs) || DEFAULTS.heartbeatStaleMs);
+          if (!stale) return null;
+          // SW 崩溃/被回收遗留的 busyUntil：心跳过期后接管，避免永久卡住
+          state.busyUntil = 0;
+          state.runnerId = '';
+        }
+        // v1.3.1 起前台互斥完全由 leases 判定；清理旧版遗留的全局 pausedUntil，避免升级后误暂停
+        if (state.pausedUntil) state.pausedUntil = 0;
+        if (state.cooldownUntil && now < state.cooldownUntil) return null;
+        if (state.login_required) return null;
+        var deadline = now + Math.max(30000, Number(cfg.runBudgetMs) || 210000);
+        var overdue = pickOverdue(inv, prices, cfg, now);
+        if (!overdue.length) return null;
+        state.runnerId = runnerId;
+        state.heartbeatAt = now;
+        state.busyUntil = deadline + 30000;
+        state.leases = memLeases;
+        return localSet({ sim_bg_state: state }).then(function () {
+          ctx = {
+            cfg: cfg, state: state, prices: prices, wallet: wallet, inv: inv,
+            deadline: deadline, priceEpoch: state.priceEpoch || 0, overdueCount: overdue.length,
+            runnerId: runnerId,
+          };
+          if (!state.firstDone) {
+            notifyOnce('sim-first-start', 'SIM 后台抓价已开始',
+              '正在后台静默建立价格表，共 ' + inv.length + ' 件，预计约 ' + estMinutes(overdue.length) + ' 分钟。这期间打开面板会优先复用已缓存价格；完成后会提示你。', 10 * 60 * 1000);
+          }
+          return ctx;
+        });
       });
+    });
+  }).then(function (ready) {
+    if (!ready) return;
+    return runLoop(ready).catch(logErr);
+  }).catch(logErr).then(function () {
+    return releaseRunner(runnerId).catch(logErr);
+  }).then(cleanup, cleanup);
+}
+
+function runLoop(ctx) {
+  var cfg = ctx.cfg, state = ctx.state;
+  var processed = 0, batches = 0, lastRun = null;
+  var hasCur = ctx.wallet.currency != null && isFinite(Number(ctx.wallet.currency));
+  var startedAt = Date.now();
+  var lastProgressAt = 0;
+  var stoppedByLease = false;
+  var stoppedByState = false;
+
+  function fetchTPForBatch(batch) {
+    if (!batch || batch.length < 8) return Promise.resolve({ prices: {}, providers: {} });
+    var byApp = {};
+    batch.forEach(function (it) {
+      var app = String(it.appid);
+      if (!byApp[app]) byApp[app] = [];
+      if (byApp[app].indexOf(it.name) < 0) byApp[app].push(it.name);
+    });
+    var apps = Object.keys(byApp);
+    if (!apps.length) return Promise.resolve({ prices: {}, providers: {} });
+    var curName = tpCurrencyName(ctx.wallet);
+    var unit = ctx.wallet.priceUnit === 1 ? 1 : 100;
+    return Promise.all(apps.map(function (app) {
+      return getThirdPartyPrices(app, curName, unit, byApp[app]).catch(function () {
+        return { ok: false, prices: {}, matched: 0, providers: [] };
+      });
+    })).then(function (list) {
+      var prices = {};
+      var providers = {};
+      list.forEach(function (r) {
+        if (r && r.prices) Object.assign(prices, r.prices);
+        ((r && r.providers) || []).forEach(function (pr) {
+          if (pr && pr.id) providers[pr.id] = !!(providers[pr.id] || pr.ok);
+        });
+      });
+      return { prices: prices, providers: providers };
+    });
+  }
+
+  function finishBatch(run, batch, tpKeys) {
+    lastRun = run;
+    batches++; processed += batch.length;
+    var ts = Date.now();
+    var serveTtl = Math.max(60 * 1000, Number(cfg.serveTTLMs) || 900000);
+    var batchPrices = {};
+    for (var i = 0; i < batch.length; i++) {
+      var it = batch[i], k = itemKey(it);
+      if (it.lowest > 0) {
+        batchPrices[k] = {
+          p: it.lowest, ts: ts,
+          ttl: (tpKeys && tpKeys[k]) ? Math.min(serveTtl, TP_TTL_MS) : serveTtl,
+        };
+      } else if (it.no_market) {
+        batchPrices[k] = { p: 0, ts: ts, ttl: Math.max(serveTtl, 30 * 60 * 1000) };
+      }
+      // failed：不写 → 仍是 overdue，下次（或冷却后）再补
+    }
+    var patch = {};
+    var stopAfter = false;
+    if (run.rate_limited || run.circuit_open) {
+      patch.cooldownUntil = ts + (Number(cfg.cooldownOn429Ms) || 1800000);
+      notifyOnce('sim-cooldown', 'SIM 后台抓价已暂停（被 Steam 限流 429）',
+        '为避免延长 Steam 的限流惩罚，后台已暂停抓价约 ' + Math.round((Number(cfg.cooldownOn429Ms) || 1800000) / 60000) + ' 分钟，稍后会自动继续。', 30 * 60 * 1000);
+      stopAfter = true;
+    } else if (run.login_required) {
+      patch.login_required = true;
+      notifyOnce('sim-login-required', 'SIM 后台抓价已暂停：Steam 登录态失效',
+        '请在浏览器打开 steamcommunity.com 重新登录；登录后打开一次库存页即可自动恢复。', 6 * 3600 * 1000, 'https://steamcommunity.com/my/inventory');
+      stopAfter = true;
+    } else if (run.aborted) {
+      stopAfter = true;
+    } else if ((run.priced || 0) === 0 && (run.no_market || 0) === 0) {
+      patch.cooldownUntil = ts + (Number(cfg.idleRetryMs) || 60000);
+      stopAfter = true;
+    } else {
+      // 长等待：运行超过阈值且还有活儿 → 给个进度提醒（节流 5 分钟）
+      if (Date.now() - startedAt > (Number(cfg.slowNotifyAfterMs) || 60000) && Date.now() - lastProgressAt > 5 * 60 * 1000) {
+        lastProgressAt = Date.now();
+        var left = pickOverdue(ctx.inv, ctx.prices, cfg, Date.now()).length;
+        if (left > 0) {
+          notifyOnce('sim-progress', 'SIM 后台抓价进行中',
+            '已完成 ' + processed + ' 件，还有 ' + left + ' 件待刷新，预计约 ' + estMinutes(left) + ' 分钟；已抓到的价格打开面板即可看到。', 5 * 60 * 1000);
+        }
+      }
+    }
+    // 每批立即落盘：SW 被回收/用户打开面板中止也不丢已完成批次的价格
+    return persistBatchResult(ctx, ctx.runnerId, patch, batchPrices).then(function (out) {
+      if (out.stop) { stoppedByState = true; return; }
+      if (hasForegroundLeaseNow()) { stoppedByLease = true; return; }
+      if (!stopAfter && !stoppedByLease) return next();
+    });
+  }
+
+  function next() {
+    if (Date.now() >= ctx.deadline) return Promise.resolve();
+    if (hasForegroundLeaseNow()) { stoppedByLease = true; return Promise.resolve(); }
+    var now = Date.now();
+    var overdue = pickOverdue(ctx.inv, ctx.prices, cfg, now);
+    if (!overdue.length) return Promise.resolve();
+    var batch = overdue.slice(0, Math.max(1, Number(cfg.perBatch) || 12)).map(function (x) {
+      return { appid: String(x.appid), name: String(x.name), lowest: null, buy_price: null };
+    });
+    // 优先用多平台第三方批量底价（Skinport / Market.CSGO）：整批覆盖时 0 次 Steam 请求
+    return fetchTPForBatch(batch).then(function (tp) {
+      if (hasForegroundLeaseNow()) { stoppedByLease = true; return; }
+      var tpKeys = {};
+      if (tp && tp.prices) {
+        Object.keys(tp.prices).forEach(function (k) {
+          var e = tp.prices[k];
+          if (!e || !(Number(e.p) > 0)) return;
+          for (var bi = 0; bi < batch.length; bi++) {
+            if (itemKey(batch[bi]) === k) {
+              if (!(batch[bi].lowest > 0)) batch[bi].lowest = Number(e.p);
+              tpKeys[k] = 1;
+              break;
+            }
+          }
+        });
+      }
+      var pending = batch.filter(function (it) { return !(it.lowest > 0); });
+      if (!pending.length) {
+        return finishBatch({ priced: batch.length, no_market: 0, failed: 0, requests: 0, third_party: true }, batch, tpKeys);
+      }
       var opts = {
         baseUrl: BASE,
         fetchCredentials: 'include',
         useCache: false,
-        priceUnit: wallet.priceUnit === 1 ? 1 : 100,
-        currency: hasCur ? Number(wallet.currency) : null,
+        priceUnit: ctx.wallet.priceUnit === 1 ? 1 : 100,
+        currency: hasCur ? Number(ctx.wallet.currency) : null,
         scanPages: 0,                  // Steam 搜索端点当前 404，后台直接 orderbook
         exactFallback: false,
         priceoverviewFallback: false,
@@ -213,97 +778,93 @@ function tick() {
         retries429: 0,                 // 一遇 429 立刻停，交给后台长时间冷却（默认 30 分钟）
         autoResumeOnRateLimit: false,  // 别把 SW 事件拖到 5 分钟上限
         retryFailedRounds: 0,
-        maxRequests: Math.max(10, Number(cfg.maxRequestsPerBatch) || 80),
-        maxPriceoverviewPerRun: cfg.maxPriceoverviewPerRun != null ? Number(cfg.maxPriceoverviewPerRun) : 20,
-        maxOrderbookPerRun: cfg.maxOrderbookPerRun != null ? Number(cfg.maxOrderbookPerRun) : 20,
-        gapMin: cfg.gapMin != null ? Number(cfg.gapMin) : 2200,
-        gapMax: cfg.gapMax != null ? Number(cfg.gapMax) : 3200,
-        gapFloorMin: cfg.gapFloorMin != null ? Number(cfg.gapFloorMin) : 1400,
-        gapFloorMax: cfg.gapFloorMax != null ? Number(cfg.gapFloorMax) : 2000,
-        gapCeilMin: cfg.gapCeilMin != null ? Number(cfg.gapCeilMin) : 6000,
-        gapCeilMax: cfg.gapCeilMax != null ? Number(cfg.gapCeilMax) : 9000,
+        maxRequests: Math.max(10, Number(cfg.maxRequestsPerBatch) || 90),
+        maxPriceoverviewPerRun: cfg.maxPriceoverviewPerRun != null ? Number(cfg.maxPriceoverviewPerRun) : 0,
+        maxOrderbookPerRun: cfg.maxOrderbookPerRun != null ? Number(cfg.maxOrderbookPerRun) : 40,
+        gapMin: cfg.gapMin != null ? Number(cfg.gapMin) : 450,
+        gapMax: cfg.gapMax != null ? Number(cfg.gapMax) : 650,
+        gapFloorMin: cfg.gapFloorMin != null ? Number(cfg.gapFloorMin) : 280,
+        gapFloorMax: cfg.gapFloorMax != null ? Number(cfg.gapFloorMax) : 420,
+        gapCeilMin: cfg.gapCeilMin != null ? Number(cfg.gapCeilMin) : 3000,
+        gapCeilMax: cfg.gapCeilMax != null ? Number(cfg.gapCeilMax) : 5000,
         timeoutMs: 15000,
       };
-      // 看门狗：模块万一卡在异常请求上，45s 后中止并让出，避免整个后台 tick 永不结束
+      // 看门狗：模块万一卡在异常请求上，到时中止并让出，避免整个后台 tick 永不结束
       var timedOut = false;
       var guardTimer = null;
       var guard = new Promise(function (resolve) {
-        guardTimer = setTimeout(function () { timedOut = true; resolve('timeout'); }, 45000);
+        guardTimer = setTimeout(function () { timedOut = true; resolve('timeout'); }, Number(cfg.watchDogMs) || 60000);
       });
-      return Promise.race([PS.fetchPrices(batch, opts).then(function () { return 'done'; }), guard]).then(function (how) {
+      var tpPriced = batch.length - pending.length;
+      return Promise.race([
+        PS.fetchPrices(pending, opts).then(function () { return 'done'; }),
+        guard,
+      ]).then(function (how) {
         if (guardTimer) { clearTimeout(guardTimer); guardTimer = null; }
         if (how === 'timeout') {
           try { PS.stop(); } catch (e) {}
           state.lastError = 'batch timeout';
         }
-        var run = how === 'timeout'
-          ? { aborted: true, priced: 0, no_market: 0, failed: batch.length, requests: 0 }
+        var run = (how === 'timeout' || timedOut)
+          ? { aborted: true, priced: 0, no_market: 0, failed: pending.length, requests: 0 }
           : (PS.lastRun || {});
-        lastRun = run;
-        batches++; processed += batch.length;
-        var ts = Date.now();
-        var serveTtl = Math.max(60 * 1000, Number(cfg.serveTTLMs) || 900000);
-        for (var i = 0; i < batch.length; i++) {
-          var it = batch[i], k = itemKey(it);
-          if (it.lowest > 0) prices[k] = { p: it.lowest, ts: ts, ttl: serveTtl };
-          else if (it.no_market) prices[k] = { p: 0, ts: ts, ttl: Math.max(serveTtl, 30 * 60 * 1000) };
-          // failed：不写 → 仍是 overdue，下次（或冷却后）再补
+        if (!(how === 'timeout' || timedOut) && tpPriced > 0) {
+          run = Object.assign({}, run, { priced: (Number(run.priced) || 0) + tpPriced, third_party: true });
         }
-        var stopAfter = false;
-        if (run.rate_limited || run.circuit_open) {
-          state.cooldownUntil = ts + (Number(cfg.cooldownOn429Ms) || 1800000);
-          notifyOnce('sim-cooldown', 'SIM 后台抓价已暂停（被 Steam 限流 429）',
-            '为避免延长 Steam 的限流惩罚，后台已暂停抓价约 ' + Math.round((Number(cfg.cooldownOn429Ms) || 1800000) / 60000) + ' 分钟，稍后会自动继续。', 30 * 60 * 1000);
-          stopAfter = true;
-        } else if (run.login_required) {
-          state.login_required = true;
-          notifyOnce('sim-login-required', 'SIM 后台抓价已暂停：Steam 登录态失效',
-            '请在浏览器打开 steamcommunity.com 重新登录；登录后打开一次库存页即可自动恢复。', 6 * 3600 * 1000, 'https://steamcommunity.com/my/inventory');
-          stopAfter = true;
-        } else if (run.aborted) {
-          stopAfter = true;
-        } else if ((run.priced || 0) === 0 && (run.no_market || 0) === 0) {
-          state.cooldownUntil = ts + (Number(cfg.idleRetryMs) || 60000);
-          stopAfter = true;
-        } else {
-          // 长等待：运行超过阈值且还有活儿 → 给个进度提醒（节流 5 分钟）
-          if (Date.now() - startedAt > (Number(cfg.slowNotifyAfterMs) || 60000) && Date.now() - lastProgressAt > 5 * 60 * 1000) {
-            lastProgressAt = Date.now();
-            var left = pickOverdue(inv, prices, cfg, Date.now()).length;
-            if (left > 0) {
-              notifyOnce('sim-progress', 'SIM 后台抓价进行中',
-                '已完成 ' + processed + ' 件，还有 ' + left + ' 件待刷新，预计约 ' + estMinutes(left) + ' 分钟；已抓到的价格打开面板即可看到。', 5 * 60 * 1000);
-            }
-          }
-        }
-        // 每批立即落盘：SW 被回收/用户打开面板中止也不丢已完成批次的价格
-        return localSet({ sim_bg_prices: prices, sim_bg_state: state }).then(function () {
-          if (!stopAfter) return next();
-        });
+        return finishBatch(run, batch, tpKeys);
       }, function (e) {
         if (guardTimer) { clearTimeout(guardTimer); guardTimer = null; }
         state.lastError = String((e && e.message) || e);
+        return finishBatch({ aborted: true, priced: tpPriced, no_market: 0, failed: pending.length, requests: 0 }, batch, tpKeys);
       });
-    }
-    return next().then(function () {
-      var cutoff = Date.now() - (Number(cfg.maxPriceAgeMs) || 6 * 3600 * 1000);
-      var drop = 0;
-      Object.keys(prices).forEach(function (k) { var e = prices[k]; if (!e || !(Number(e.ts) > cutoff)) { delete prices[k]; drop++; } });
-      state.busyUntil = 0;
-      state.lastRunAt = Date.now();
-      state.lastSummary = { processed: processed, batches: batches, priced: lastRun ? lastRun.priced : 0, no_market: lastRun ? lastRun.no_market : 0, failed: lastRun ? lastRun.failed : 0, requests: lastRun ? lastRun.requests : 0 };
-      if (drop) state.pruned = drop;
-      // 全部覆盖 + 不是登录失效/冷却 → 首次就绪提醒
-      var leftNow = pickOverdue(inv, prices, cfg, Date.now()).length;
-      var ready = leftNow === 0 && !state.login_required && !state.cooldownUntil;
-      if (ready && !state.firstDone && inv.length) {
-        state.firstDone = true;
-        notifyOnce('sim-first-done', 'SIM 后台价格已就绪',
-          '共 ' + inv.length + ' 件物品底价已缓存，现在打开面板可直接看到价格。', 60 * 1000);
-      }
-      return localSet({ sim_bg_prices: prices, sim_bg_state: state });
     });
   }
+
+  return next().then(function () {
+    return serial(function () {
+      return localGet(KEYS).then(function (d) {
+        var s = Object.assign({}, d.sim_bg_state || {});
+        if (s.runnerId !== ctx.runnerId) return { left: 0 };
+        var prices = Object.assign({}, d.sim_bg_prices || {});
+        var cutoff = Date.now() - (Number(cfg.maxPriceAgeMs) || 6 * 3600 * 1000);
+        var drop = 0;
+        Object.keys(prices).forEach(function (k) {
+          var e = prices[k];
+          if (!e || !(Number(e.ts) > cutoff)) { delete prices[k]; drop++; }
+        });
+        s.busyUntil = 0;
+        s.heartbeatAt = 0;
+        s.runnerId = '';
+        s.lastRunAt = Date.now();
+        s.lastSummary = {
+          processed: processed, batches: batches,
+          priced: lastRun ? lastRun.priced : 0,
+          no_market: lastRun ? lastRun.no_market : 0,
+          failed: lastRun ? lastRun.failed : 0,
+          requests: lastRun ? lastRun.requests : 0,
+        };
+        if (drop) s.pruned = drop;
+        s.leases = pruneLeases(Object.assign({}, memLeases || {}, s.leases || {}), Date.now());
+        memLeases = s.leases;
+        var leftNow = pickOverdue(ctx.inv, prices, cfg, Date.now()).length;
+        var ready = leftNow === 0 && !s.login_required && !(s.cooldownUntil && s.cooldownUntil > Date.now());
+        if (ready && !s.firstDone && ctx.inv.length) {
+          s.firstDone = true;
+          notifyOnce('sim-first-done', 'SIM 后台价格已就绪',
+            '共 ' + ctx.inv.length + ' 件物品底价已缓存，现在打开面板可直接看到价格。', 60 * 1000);
+        }
+        return localSet({ sim_bg_prices: prices, sim_bg_state: s }).then(function () {
+          return { left: leftNow, state: s };
+        });
+      });
+    }).then(function (res) {
+      // 还有待刷新且不是冷却/登录失效/前台抢占 → 提前安排下一次（不等整整 1 分钟周期）
+      if (res && res.left > 0 && !stoppedByLease && !hasForegroundLeaseNow()) {
+        var st = res.state || {};
+        if (!st.login_required && !(st.cooldownUntil && st.cooldownUntil > Date.now())) scheduleNextTick();
+      }
+    });
+  });
 }
 
 function ensureAlarm() {
@@ -313,7 +874,18 @@ function ensureAlarm() {
 if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.onInstalled) {
   chrome.runtime.onInstalled.addListener(function () { ensureAlarm(); tick(); });
   chrome.runtime.onStartup.addListener(function () { ensureAlarm(); tick(); });
-  chrome.alarms.onAlarm.addListener(function (a) { if (a && a.name === ALARM) tick(); });
+  chrome.alarms.onAlarm.addListener(function (a) {
+    if (!a || (a.name !== ALARM && a.name !== NEXT_ALARM)) return;
+    if (a.name === NEXT_ALARM) { try { chrome.alarms.clear(NEXT_ALARM); } catch (e) {} }
+    tick();
+  });
+  if (chrome.tabs && chrome.tabs.onRemoved) {
+    chrome.tabs.onRemoved.addListener(function (tabId) {
+      removeTabLeases(tabId).then(function (removed) {
+        if (removed) tick();
+      }).catch(logErr);
+    });
+  }
   if (chrome.notifications && chrome.notifications.onClicked) {
     chrome.notifications.onClicked.addListener(function (nid) {
       var url = notifyUrls[nid];
@@ -325,116 +897,185 @@ if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.onInstalle
   }
   chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
     if (!msg || typeof msg !== 'object') return;
+    var tabId = sender && sender.tab ? sender.tab.id : null;
+
     if (msg.type === 'sim:getPrices') {
-      localGet(['sim_bg_prices']).then(function (d) {
-        sendResponse({ ok: true, prices: d.sim_bg_prices || {} });
+      localGet(['sim_bg_prices', 'sim_bg_wallet']).then(function (d) {
+        sendResponse({ ok: true, prices: d.sim_bg_prices || {}, wallet: d.sim_bg_wallet || {} });
       });
       return true;
     }
+
+    if (msg.type === 'sim:prices') {
+      var incoming = (msg.prices && typeof msg.prices === 'object') ? msg.prices : {};
+      serial(function () {
+        return localGet(['sim_bg_prices', 'sim_bg_wallet']).then(function (d) {
+          var wallet = d.sim_bg_wallet || {};
+          if (msg.currency != null && wallet.currency != null &&
+              isFinite(Number(msg.currency)) && isFinite(Number(wallet.currency)) &&
+              Number(msg.currency) !== Number(wallet.currency)) {
+            return { ok: false, staleCurrency: true, merged: 0 };
+          }
+          var prices = Object.assign({}, d.sim_bg_prices || {});
+          var now = Date.now();
+          var merged = 0;
+          Object.keys(incoming).forEach(function (k) {
+            var e = incoming[k];
+            if (!e || typeof e.ts !== 'number' || !isFinite(e.ts)) return;
+            var p = Math.max(0, Math.round(Number(e.p) || 0));
+            var ttl = Number(e.ttl) > 0 ? Math.min(30 * 60 * 1000, Math.max(60 * 1000, Number(e.ttl))) : (p > 0 ? 5 * 60 * 1000 : 30 * 60 * 1000);
+            var old = prices[k];
+            if (old && typeof old.ts === 'number' && old.ts > e.ts) return;
+            // 未来时间戳拒绝（防止错误时钟污染“永久新鲜”）
+            if (e.ts > now + 60 * 1000) return;
+            prices[k] = { p: p, ts: e.ts, ttl: ttl };
+            merged++;
+          });
+          if (!merged) return { ok: true, merged: 0 };
+          return localSet({ sim_bg_prices: prices }).then(function () {
+            return { ok: true, merged: merged };
+          });
+        });
+      }).then(function (res) { sendResponse(res || { ok: false }); }, function () { sendResponse({ ok: false }); });
+      return true;
+    }
+
+    if (msg.type === 'sim:tp-prices') {
+      getThirdPartyPrices(msg.appid, msg.currencyName, msg.priceUnit, msg.names).then(function (res) {
+        sendResponse(res);
+      }, function () { sendResponse({ ok: false, prices: {}, matched: 0, providers: [] }); });
+      return true;
+    }
+
     if (msg.type === 'sim:inventory') {
       localGet(['sim_bg_cfg']).then(function (d) {
         var cfg = Object.assign({}, DEFAULTS, d.sim_bg_cfg || {});
-        return mergeInventory(msg.items, cfg);
-      }).then(function (added) {
-        sendResponse({ ok: true, added: added });
-        if (added > 0) tick();
+        var scope = msg.scope || ('tab-' + (tabId != null ? tabId : '0'));
+        return mergeInventory(msg.items, scope, cfg);
+      }).then(function (res) {
+        sendResponse({ ok: true, added: res && res.added || 0, scope: res && res.scope });
+        // 不再在这里立即 tick：面板紧接着就要抓价，先让页面拿到前台租约，
+        // 由租约释放（或周期性 alarm）唤醒后台，避免首次抓价与后台抢请求。
       }, function () { sendResponse({ ok: false }); });
       return true;
     }
+
     if (msg.type === 'sim:wallet') {
-      var w = { currency: msg.currency != null && isFinite(Number(msg.currency)) ? Number(msg.currency) : null, priceUnit: msg.priceUnit === 1 ? 1 : 100 };
-      localGet(['sim_bg_wallet', 'sim_bg_prices', 'sim_bg_state']).then(function (d) {
-        var oldW = d.sim_bg_wallet || {};
-        var changed = w.currency != null && oldW.currency != null && Number(oldW.currency) !== w.currency;
-        var s2 = Object.assign({}, d.sim_bg_state || {});
-        var wasLogin = !!s2.login_required;
-        if (changed) {
-          // 钱包币种变了：旧价格数值不可复用，清空后台价格表让页面以新币种重抓
-          s2.firstDone = false;
-          s2.cooldownUntil = 0;
-        }
-        var recovered = w.currency != null && wasLogin && !changed;
-        if (w.currency != null) {
-          s2.login_required = false;
-          s2.cooldownUntil = 0;
-        }
-        var patch = { sim_bg_wallet: w };
-        if (changed) patch.sim_bg_prices = {};
-        if (changed || recovered) patch.sim_bg_state = s2;
-        return localSet(patch).then(function () {
-          sendResponse({ ok: true });
-          if (recovered) {
-            notifyOnce('sim-login-ok', 'SIM 后台抓价已恢复', '登录态有效，后台继续按节奏刷新底价。', 60 * 1000);
-            tick();
-          } else if (changed) {
-            tick();
+      var w = {
+        currency: msg.currency != null && isFinite(Number(msg.currency)) ? Number(msg.currency) : null,
+        currencyName: msg.currencyName ? String(msg.currencyName).toUpperCase() : null,
+        priceUnit: msg.priceUnit === 1 ? 1 : 100,
+      };
+      if (!w.currencyName && w.currency != null) w.currencyName = TP_CURRENCY_NAMES[Number(w.currency)] || null;
+      serial(function () {
+        return localGet(['sim_bg_wallet', 'sim_bg_prices', 'sim_bg_state']).then(function (d) {
+          var oldW = d.sim_bg_wallet || {};
+          var oldCur = oldW.currency != null && isFinite(Number(oldW.currency)) ? Number(oldW.currency) : null;
+          var newCur = w.currency;
+          var changed = newCur != null && oldCur != null && oldCur !== newCur;
+          var s2 = Object.assign({}, d.sim_bg_state || {});
+          var wasLogin = !!s2.login_required;
+          if (changed) {
+            // 钱包币种变了：旧价格数值不可复用，清空价格表并通知正在跑的 run 丢弃结果
+            s2.firstDone = false;
+            s2.cooldownUntil = 0;
+            s2.priceEpoch = (Number(s2.priceEpoch) || 0) + 1;
           }
+          var recovered = newCur != null && oldCur != null && wasLogin && oldCur === newCur;
+          var firstWallet = newCur != null && oldCur == null;
+          if (newCur != null) {
+            s2.login_required = false;
+            if (firstWallet) s2.cooldownUntil = 0;
+          }
+          var patch = { sim_bg_wallet: w };
+          if (changed) patch.sim_bg_prices = {};
+          if (changed || recovered || firstWallet || wasLogin) patch.sim_bg_state = s2;
+          return localSet(patch).then(function () {
+            return { ok: true, changed: changed, recovered: recovered, wasLogin: wasLogin };
+          });
         });
+      }).then(function (res) {
+        sendResponse({ ok: true });
+        if (res && res.recovered) {
+          notifyOnce('sim-login-ok', 'SIM 后台抓价已恢复', '登录态有效，后台继续按节奏刷新底价。', 60 * 1000);
+          tick();
+        }
+        // 正常钱包上报不主动 tick（面板抓价持有租约/马上要申请租约）
       }).catch(function () { sendResponse({ ok: false }); });
       return true;
     }
+
     if (msg.type === 'sim:busy') {
-      // 页面正在手动抓价：立刻中止后台在途批次，避免两边同时抢 Steam 触发 429
+      var owner = String(msg.owner || ('tab-' + (tabId != null ? tabId : '0')));
       if (msg.on) {
-        pageBusyUntil = Date.now() + 180000;
-        try { PS.stop(); } catch (e) {}
-      } else {
-        pageBusyUntil = 0;
-      }
-      localGet(['sim_bg_state']).then(function (d) {
-        var s = d.sim_bg_state || {};
-        s.busyUntil = 0;
-        s.pausedUntil = msg.on ? (Date.now() + 180000) : 0;
-        return localSet({ sim_bg_state: s }).then(function () {
-          // 页面手动抓价结束：立即唤醒后台补齐剩余价格（不用等 1 分钟 alarm）
-          if (!msg.on) try { tick(); } catch (e) { logErr(e); }
-        });
-      }).then(function () { sendResponse({ ok: true }); });
-      // 用户打开面板正在等：如果掉登录 / 还在首次建表，顺手提醒一下
-      if (msg.on) {
-        localGet(KEYS).then(function (d) {
-          var cfg = Object.assign({}, DEFAULTS, d.sim_bg_cfg || {});
-          var s = d.sim_bg_state || {};
-          var inv = (d.sim_bg_inventory && d.sim_bg_inventory.items) || [];
-          var prices = d.sim_bg_prices || {};
-          if (s.login_required) {
-            notifyOnce('sim-login-required', 'SIM 后台抓价已暂停：Steam 登录态失效',
-              '请打开 steamcommunity.com 重新登录；登录后打开一次库存页即可自动恢复。', 10 * 60 * 1000, 'https://steamcommunity.com/my/inventory');
-            return;
+        // 立刻中止在途后台批次（即使租约申请排队失败，也确保后台不抢带宽）
+        if (!msg.heartbeat) {
+          try { PS.stop(); } catch (e) {}
+        }
+        var vis = msg.visible != null ? !!msg.visible : true;
+        acquireLease(owner, tabId, vis).then(function (res) {
+          sendResponse(Object.assign({ ok: true }, res || {}));
+          if (res && res.granted && !msg.heartbeat) {
+            // 顺手提示首次建表/大量待刷新（不阻塞响应）
+            localGet(KEYS).then(function (d) {
+              var cfg = Object.assign({}, DEFAULTS, d.sim_bg_cfg || {});
+              var s = d.sim_bg_state || {};
+              var inv = collectInventory(d, cfg);
+              var prices = d.sim_bg_prices || {};
+              if (s.login_required) {
+                notifyOnce('sim-login-required', 'SIM 后台抓价已暂停：Steam 登录态失效',
+                  '请打开 steamcommunity.com 重新登录；登录后打开一次库存页即可自动恢复。', 10 * 60 * 1000, 'https://steamcommunity.com/my/inventory');
+                return;
+              }
+              if (!inv.length) return;
+              var overdue = pickOverdue(inv, prices, cfg, Date.now()).length;
+              if (!s.firstDone && overdue > 0) {
+                notifyOnce('sim-wait-first', 'SIM 后台仍在建价格表',
+                  '还有 ' + overdue + ' 件未抓，预计约 ' + estMinutes(overdue) + ' 分钟；已抓到的价格会立即显示。', 5 * 60 * 1000);
+              } else if (overdue > inv.length * 0.5 && overdue > 20) {
+                notifyOnce('sim-wait-many', 'SIM 后台正在刷新大量价格',
+                  '还有 ' + overdue + ' 件待更新（预计约 ' + estMinutes(overdue) + ' 分钟），页面会先用已有缓存价显示。', 10 * 60 * 1000);
+              }
+            }).catch(logErr);
           }
-          if (!inv.length) return;
-          var overdue = pickOverdue(inv, prices, cfg, Date.now()).length;
-          if (!s.firstDone && overdue > 0) {
-            notifyOnce('sim-wait-first', 'SIM 后台仍在建价格表',
-              '还有 ' + overdue + ' 件未抓，预计约 ' + estMinutes(overdue) + ' 分钟；已抓到的价格会立即显示。', 5 * 60 * 1000);
-          } else if (overdue > inv.length * 0.5 && overdue > 20) {
-            notifyOnce('sim-wait-many', 'SIM 后台正在刷新大量价格',
-              '还有 ' + overdue + ' 件待更新（预计约 ' + estMinutes(overdue) + ' 分钟），页面会先用已有缓存价显示。', 10 * 60 * 1000);
-          }
-        }).catch(logErr);
+        }, function () { sendResponse({ ok: true, granted: true, fallback: true }); });
+        return true;
       }
+      releaseLease(owner).then(function () {
+        sendResponse({ ok: true });
+        try { tick(); } catch (e) { logErr(e); }
+      }, function () { sendResponse({ ok: false }); });
       return true;
     }
+
     if (msg.type === 'sim:login-ok') {
-      localGet(['sim_bg_state']).then(function (d) {
-        var s = d.sim_bg_state || {};
-        var was = !!s.login_required;
-        s.login_required = false;
-        s.cooldownUntil = 0;
-        return localSet({ sim_bg_state: s }).then(function () {
-          if (was) notifyOnce('sim-login-ok', 'SIM 后台抓价已恢复', '登录态有效，后台继续按节奏刷新底价。', 60 * 1000);
+      serial(function () {
+        return localGet(['sim_bg_state']).then(function (d) {
+          var s = Object.assign({}, d.sim_bg_state || {});
+          var was = !!s.login_required;
+          s.login_required = false;
+          s.cooldownUntil = 0;
+          return localSet({ sim_bg_state: s }).then(function () { return was; });
         });
-      }).then(function () { sendResponse({ ok: true }); tick(); });
+      }).then(function (was) {
+        sendResponse({ ok: true });
+        if (was) notifyOnce('sim-login-ok', 'SIM 后台抓价已恢复', '登录态有效，后台继续按节奏刷新底价。', 60 * 1000);
+        tick();
+      }).catch(function () { sendResponse({ ok: false }); });
       return true;
     }
-    if (msg.type === 'sim:kick') { tick(); sendResponse({ ok: true }); return; }
+    if (msg.type === 'sim:kick') { sendResponse({ ok: true }); tick(); return; }
     if (msg.type === 'sim:status') {
       localGet(KEYS).then(function (d) {
+        var cfg = Object.assign({}, DEFAULTS, d.sim_bg_cfg || {});
+        var scopes = d.sim_bg_inventories || {};
         sendResponse({
           ok: true,
           state: d.sim_bg_state || {},
           prices: Object.keys(d.sim_bg_prices || {}).length,
-          inventory: ((d.sim_bg_inventory && d.sim_bg_inventory.items) || []).length,
+          inventory: collectInventory(d, cfg).length,
+          scopes: Object.keys(scopes).length,
+          leases: activeLeaseCount(),
           wallet: d.sim_bg_wallet || {},
         });
       });
@@ -445,5 +1086,10 @@ if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.onInstalle
 
 // Node 测试用（Service Worker 里 module 不存在，此段不执行）
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { tick: tick, mergeInventory: mergeInventory, pickOverdue: pickOverdue, DEFAULTS: DEFAULTS };
+  module.exports = {
+    tick: tick, mergeInventory: mergeInventory, pickOverdue: pickOverdue,
+    collectInventory: collectInventory, acquireLease: acquireLease,
+    releaseLease: releaseLease, removeTabLeases: removeTabLeases,
+    DEFAULTS: DEFAULTS,
+  };
 }

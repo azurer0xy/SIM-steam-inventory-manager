@@ -4,17 +4,18 @@ Last updated: 2026-12-19
 
 ## 摘要（中文）
 
-SIM 是一个开源浏览器扩展，只在 `steamcommunity.com` 范围内运行。**不收集、不存储、不传输任何个人信息给第三方**；没有账号体系、没有遥测、没有统计分析、没有广告、没有第三方服务、没有远程代码。页面内价格缓存存于浏览器 `sessionStorage`（含时间戳、5 分钟过期），关闭标签页即清除；可选的 MV3 后台 Service Worker 会把你最近一次加载的物品清单（appid、物品名）、钱包币种与底价缓存存于浏览器本地 `chrome.storage.local`，仅用于下次打开面板时提前给出底价，数据不会离开本机浏览器。所有市场请求都发往 `steamcommunity.com` 的 Steam 端点，复用浏览器已有的 Steam 登录态；扩展不读取、不导出、不上传 Cookie 或会话令牌。所有上架操作都需要你手动点击并在浏览器确认对话框中确认。
+SIM 是一个开源浏览器扩展，只在 `steamcommunity.com` 范围内运行。**不收集、不存储、不传输任何个人信息给第三方**；没有账号体系、没有遥测、没有统计分析、没有广告、没有远程代码。为加速底价抓取，扩展会向 Skinport、Market.CSGO、Waxpeer 的公开价格列表接口发送只含 appid 与币种的匿名只读请求（不带 Cookie、账号信息或物品名），匹配在本地完成。页面内价格缓存存于浏览器 `sessionStorage`（含时间戳、5 分钟过期），关闭标签页即清除；可选的 MV3 后台 Service Worker 会把你最近一次加载的物品清单（appid、物品名）、钱包币种与底价缓存存于浏览器本地 `chrome.storage.local`，仅用于下次打开面板时提前给出底价，数据不会离开本机浏览器。Steam 市场请求发往 `steamcommunity.com` 的 Steam 端点并复用浏览器已有的 Steam 登录态；扩展不读取、不导出、不上传 Cookie 或会话令牌。所有上架操作都需要你手动点击并在浏览器确认对话框中确认。
 
 ## Data collection and use
 
-SIM does **not** collect, read, store, or transmit personal information to any third party. There is no account system, no telemetry, no analytics, no crash reporting, no advertising, and no communication with any server other than `steamcommunity.com` itself.
+SIM does **not** collect, read, store, or transmit personal information to any third party. There is no account system, no telemetry, no analytics, no crash reporting, and no advertising. Besides `steamcommunity.com`, the extension may send anonymous read-only requests containing only an app id and currency to public price-list endpoints (`api.skinport.com`, `market.csgo.com`, `api.waxpeer.com`). These requests use `credentials: omit`: no cookies, account data, or item names are sent.
 
 ## How the extension works
 
 - Content scripts (`engine.js` and `panel.js`, Manifest V3, `world: "MAIN"`) are injected only into `steamcommunity.com` inventory pages. They add a floating button and an optional in-page panel using a Shadow DOM. A small isolated relay (`bridge.js`) forwards explicitly typed messages between the page and the background worker; it does not read or forward cookies.
 - An optional Manifest V3 background service worker (`background.js`, using `price-search-batch.js`) periodically queries Steam's `/market/orderbook/` endpoint only for items in the most recently loaded inventory category and stores the resulting lowest prices locally. It pauses automatically while the in-page panel is fetching prices, on login expiry, and after HTTP 429 rate limits. It uses the browser's existing Steam session, so no API key, token, or credential is configured or stored by the extension.
-- All network requests are Steam endpoint requests: `/inventory/...` (inventory), `/market/orderbook/` and `/market/priceoverview/` (current listing prices), and `/market/sellitem/` (listing an item for sale). They rely on the browser's existing Steam session.
+- Steam endpoints used: `/inventory/...` (inventory), `/market/orderbook/` and `/market/priceoverview/` (precise per-item prices, also used as fallback for items absent from public feeds such as niche cards), and `/market/sellitem/` (listing an item for sale). They rely on the browser's existing Steam session.
+- Public bulk price feeds: `https://api.skinport.com/v1/items` (app id + currency), `https://market.csgo.com/api/v2/prices/{currency}.json`, and `https://api.waxpeer.com/v1/prices?game=...` (game slug). Responses are matched locally against the inventory and cached in memory for 5 minutes; no inventory, cookie, token, or account identifier is sent.
 - The extension never reads, copies, or exports cookies, session IDs, or authentication tokens to any destination other than Steam in the course of those requests.
 
 ## Local storage
@@ -24,7 +25,7 @@ SIM does **not** collect, read, store, or transmit personal information to any t
 
 ## Permissions
 
-- `host_permissions: ["*://steamcommunity.com/*"]` — inject the panel, relay messages, and call Steam endpoints from the page and background worker.
+- `host_permissions: ["*://steamcommunity.com/*", "https://api.skinport.com/*", "https://market.csgo.com/*", "https://api.waxpeer.com/*"] — inject the panel, relay messages, call Steam endpoints, and fetch public price lists from the background worker.
 - `storage` — keep the local background price cache and settings in `chrome.storage.local`.
 - `alarms` — wake the background service worker periodically to refresh cached prices.
 - No other origins, tabs, history, downloads, or device capabilities are accessed.
@@ -39,7 +40,7 @@ No item is listed automatically. Every batch or single-item sale requires an exp
 
 ## Disclosure and third parties
 
-No data is sold, shared, or disclosed to third parties. The extension is open source and its full source can be audited at https://github.com/azurer0xy/SIM-steam-inventory-manager.
+No data is sold or shared with third parties; public price-list servers only receive an app id / currency or game slug, never cookies, account data, or item names. The extension is open source and its full source can be audited at https://github.com/azurer0xy/SIM-steam-inventory-manager.
 
 ## Contact
 

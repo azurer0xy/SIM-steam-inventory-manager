@@ -1,7 +1,7 @@
 """检查更新功能端到端测试：加载真实扩展，mock GitHub API / version.json 与 Steam 页面。
 
 覆盖场景：
-  1) 当前为 1.3 正式版：读取 version.json 判定已是最新
+  1) 当前为 1.3.1 开发版（未发布）：version.json 仍为 v1.3，判定当前高于已发布版本
   1b) 发现更高正式版 / 更高预发行版：分别显示更新链接与预发行警告
   3) version.json 失败 -> Releases 列表兜底（包含预发行版并正确比较语义版本）
   4) version.json + Releases 均失败（API 403 限流）-> Tags 兜底并选出最高版本
@@ -86,8 +86,8 @@ def main():
         results.append((msg, True))
 
     # 静态检查
-    check(CUR_VERSION == "1.3", "manifest 版本为 1.3: " + CUR_VERSION)
-    check(MANIFEST.get("version_name") == "1.3", "manifest version_name 为 1.3 正式版")
+    check(CUR_VERSION == "1.3.1", "manifest 版本为 1.3.1: " + CUR_VERSION)
+    check(MANIFEST.get("version_name") == "1.3.1", "manifest version_name 为 1.3.1 开发版")
     panel_src = (ROOT / "panel.js").read_text(encoding="utf-8")
     check("raw.githubusercontent.com/${REPO}/main/version.json" in panel_src
           and "azurer0xy/SIM-steam-inventory-manager" in panel_src,
@@ -129,8 +129,8 @@ def main():
 
     scenarios = [
         # name, handler, lang, expects(list str in text), absent(list), expect_link, extra(fn(seen,text))
-        ("当前 1.3 正式版已最新", make_handler(raw=meta_cur), "zh",
-         ["已是最新版本", "v1.3"], ["预发行"], False),
+        ("当前 1.3.1 高于已发布 v1.3", make_handler(raw=meta_cur), "zh",
+         ["高于已发布版本", "v1.3.1", "v1.3"], ["预发行"], False),
         ("发现更高正式版 1.4", make_handler(raw=meta_new), "zh",
          ["发现新版本", "v1.4", "查看更新"], ["预发行"], True),
         ("发现更高预发行版 v1.4-beta", make_handler(raw=meta_new_pre), "zh",
@@ -143,8 +143,8 @@ def main():
          ["检查失败", "手动查看"], [], True),
         ("英文预发行提示无残留中文", make_handler(raw=meta_new_pre), "en",
          ["Pre-release", "v1.4-beta", "may be unstable", "stable v1.3", "View →"], ["正式版"], True),
-        ("英文当前稳定版无残留中文", make_handler(raw=meta_cur), "en",
-         ["Up to date", "v1.3"], ["正式版"], False),
+        ("英文当前开发版高于发布版无残留中文", make_handler(raw=meta_cur), "en",
+         ["is ahead of published", "v1.3.1", "v1.3"], ["正式版"], False),
     ]
 
     exe = edge_executable()
@@ -171,10 +171,10 @@ def main():
                 page.wait_for_timeout(1200)
                 host = page.locator("#__sbs_host__")
                 check(host.count() == 1, f"[{name}] 面板注入成功")
-                # 1.3 正式版：顶栏应显示 v1.3，不再带 Beta
+                # 1.3.1 开发版（不发布）：顶栏显示 v1.3.1
                 ver_txt = host.locator("css=#ver").inner_text()
-                check(ver_txt.strip() == "v1.3",
-                      f"[{name}] 顶栏版本标识应为 v1.3 正式版，实际: {ver_txt!r}")
+                check(ver_txt.strip() == "v1.3.1",
+                      f"[{name}] 顶栏版本标识应为 v1.3.1 开发版，实际: {ver_txt!r}")
                 host.locator("css=#fab").click()
                 page.wait_for_timeout(200)
                 host.locator("css=#upd").click()

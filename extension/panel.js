@@ -766,11 +766,19 @@
   let autoResumeTries = 0;
   let abortAutoResume = false;
   let autoResumeTimer = null;
+  let resumeOnVisible = false;
+  // v1.3.1：后台缓存预取 / 多标签前台抓价租约状态
+  const PAGE_ID = 'page-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
+  let bgSeedPromise = null;
+  let bgSeedAt = 0;
+  let bgSeedGeneration = 0;
+  let userStopRequested = false;
+  let leasePreempted = false;
   // v1.5：确认上架弹窗上下文（打开时快照，取消/确认后清空）
   let confirmCtx = null;
   { const vm = (window.SteamSeller && window.SteamSeller.meta) || {};
     const ch = vm.channel ? (' ' + String(vm.channel).charAt(0).toUpperCase() + String(vm.channel).slice(1)) : '';
-    $('ver').textContent = 'v' + (vm.version || '1.3') + ch; }
+    $('ver').textContent = 'v' + (vm.version || '1.3.1') + ch; }
 
   // ---- v1.0.8 中英双语 ----
   // 规范：代码里一律写中文源串；L() 按当前语言翻译。静态节点在初始化时记录原文，
@@ -1832,6 +1840,7 @@
     return gamePair();
   }
   async function tryAutoFetch() {
+    if (document.hidden) return; // 后台标签页不抢抓价；切回可见时由 visibilitychange 触发
     if (!statusOk || busy || selling || !window.SteamSeller || confirmCtx) return;
     const pair = inventoryHashPair();
     if (!pair) return;
@@ -1885,6 +1894,26 @@
   // 自动抓一次，切游戏后面板一直停在旧库存）。监听 hashchange 重新走自动流程；
   // 若当时正忙，loadInventory / fetchPrices 收尾时会再次调用 tryAutoFetch 补触发。
   window.addEventListener('hashchange', () => { tryAutoFetch(); });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) return;
+    const key = location.href;
+    if (autoGuardKey !== key) { tryAutoFetch(); return; }
+    if (pricesLoaded && !pricing && !busy && !selling && !abortAutoResume &&
+        pendingPriceItems().length > 0 && autoResumeTries < AUTO_RESUME_MAX) {
+      scheduleAutoResume();
+    }
+  });
+  // 其他可见标签页抢占抓价租约时，后台会转发 stop-fetch 事件让本标签立即让出
+  window.addEventListener('message', (e) => {
+    if (e.source !== window) return;
+    const d = e.data;
+    if (!d || d.__sim !== 'evt' || d.event !== 'stop-fetch') return;
+    leasePreempted = true;
+    if (window.SteamSeller && (pricing || activePricePromise)) {
+      if (window.SteamSeller.stop) window.SteamSeller.stop();
+      log(T('其他标签页开始抓取底价，本标签页已暂停让出…', 'Another tab started pricing; this tab paused to yield…'));
+    }
+  });
 
   // 抓库存（按钮与库存页自动流程共用）
   async function loadInventory(auto) {
@@ -1897,8 +1926,10 @@
     busy = true; refreshSell();
     // v1.1.5：新一轮库存 = 新的抓价会话，取消上一轮遗留的自动补抓、重置计数与中止标志。
     if (autoResumeTimer) { clearTimeout(autoResumeTimer); autoResumeTimer = null; }
-    autoResumeTries = 0; abortAutoResume = false;
+    autoResumeTries = 0; abortAutoResume = false; leasePreempted = false;
     window.SteamSeller.reset();
+    // 库存翻页期间并行预取后台静默缓存，收益隐藏在库存加载时间里（不再在抓价前阻塞等 600ms）
+    startBgPricePrefetch();
     items = [];
     clearPreview();
     hiddenInfo = { total: 0, hidden: 0, reasons: {} };
@@ -1929,7 +1960,13 @@
           `Note: items carry a legacy trade-hold marker from a token reset (${hiddenInfo.coolDownDays} days); following SEE rules they are treated as listable and not blocked.`));
       }
     } catch (e) { ok = false; log(T('库存失败：', 'Inventory failed: ') + humanErr(e)); }
-    if (ok) { reportWalletToBg(); reportInventoryToBg(); }
+    if (ok) {
+      reportWalletToBg(); reportInventoryToBg();
+      // 若随后没有进入页面内抓价（如只点“抓库存”），短延迟后唤醒后台静默补齐底价
+      setTimeout(() => {
+        if (!pricing && !busy && !selling && items.length) bgSend('sim:kick', {}, 1000);
+      }, 1600);
+    }
     hideProgress();
     busy = false; renderGrid(); refreshSell(); refreshResumeButton();
     // v1.3：忙碌期间若有 hashchange，收尾时补触发自动流程（同 URL 由 autoGuardKey 拦截）。
@@ -2033,7 +2070,7 @@
   function reportWalletToBg() {
     const m = window.SteamSeller && window.SteamSeller.meta;
     if (!m) return;
-    bgSend('sim:wallet', { currency: m.currency_code, priceUnit: m.price_unit });
+    bgSend('sim:wallet', { currency: m.currency_code, currencyName: m.currency_name, priceUnit: m.price_unit });
   }
   function reportInventoryToBg() {
     const map = new Map();
@@ -2042,7 +2079,101 @@
       const k = String(it.appid) + '|' + it.name;
       if (!map.has(k)) map.set(k, { appid: String(it.appid), name: String(it.name) });
     });
-    if (map.size) bgSend('sim:inventory', { items: Array.from(map.values()) });
+    const pair = gamePair();
+    const scope = String(pair[0]) + '_' + String(pair[1]);
+    if (map.size) bgSend('sim:inventory', { items: Array.from(map.values()), scope }, 1500);
+  }
+
+  // 预取后台价格表并灌入引擎缓存。面板 reset 后立即调用，通常与库存翻页耗时重叠完成。
+  function startBgPricePrefetch() {
+    const gen = ++bgSeedGeneration;
+    bgSeedPromise = bgSend('sim:getPrices', {}, 1500).then((resp) => {
+      if (gen !== bgSeedGeneration) return 0;
+      bgSeedAt = Date.now();
+      if (!resp || !resp.prices || !window.SteamSeller || !window.SteamSeller.seedPrices) return 0;
+      // 丢弃币种不一致的缓存价格（钱包切换后后台会清空价格表）
+      const cur = (window.SteamSeller.meta || {}).currency_code;
+      const rw = resp.wallet && resp.wallet.currency;
+      if (cur != null && rw != null && Number(cur) !== Number(rw)) return 0;
+      return window.SteamSeller.seedPrices(resp.prices);
+    }).catch(() => { bgSeedAt = Date.now(); return 0; });
+    return bgSeedPromise;
+  }
+  async function waitForBgSeed(maxMs) {
+    let p = bgSeedPromise;
+    if (!p || Date.now() - bgSeedAt > 30000) p = startBgPricePrefetch();
+    if (!p) return 0;
+    const timeout = new Promise((resolve) => setTimeout(() => resolve(-1), maxMs || 280));
+    const n = await Promise.race([p, timeout]);
+    return (typeof n === 'number' && n > 0) ? n : 0;
+  }
+  function reportPricesToBg(targets) {
+    const m = window.SteamSeller && window.SteamSeller.meta;
+    const now = Date.now();
+    const prices = {};
+    (targets || []).forEach((it) => {
+      if (!it || !it.name) return;
+      const k = String(it.appid) + '|' + it.name;
+      const ts = Math.min(now, Number(it.price_ts) > 0 ? Number(it.price_ts) : now);
+      if (it.lowest > 0) prices[k] = { p: it.lowest, ts: ts, ttl: 5 * 60 * 1000 };
+      else if (it.no_market) prices[k] = { p: 0, ts: ts, ttl: 30 * 60 * 1000 };
+    });
+    if (!Object.keys(prices).length) return Promise.resolve();
+    return bgSend('sim:prices', { prices: prices, currency: m ? m.currency_code : null }, 1500);
+  }
+  // 多平台第三方批量底价（Skinport / Market.CSGO，后台 SW 跨域拉取并缓存 5 分钟）
+  function fetchThirdPartyPrices(targets) {
+    const m = window.SteamSeller && window.SteamSeller.meta;
+    // 小库存直接用 Steam orderbook 更快（几件几十毫秒）；>=8 件才值得先拉一次第三方批量表
+    if (!m || !targets || targets.length < 8) return Promise.resolve(null);
+    const byApp = new Map();
+    targets.forEach((it) => {
+      if (!it || !it.name) return;
+      const app = String(it.appid);
+      if (!byApp.has(app)) byApp.set(app, new Set());
+      byApp.get(app).add(it.name);
+    });
+    const groups = Array.from(byApp.entries()).filter(([, set]) => set.size);
+    if (!groups.length) return Promise.resolve(null);
+    const curName = String(m.currency_name || 'USD').toUpperCase();
+    const unit = Number(m.price_unit) || 100;
+    return Promise.all(groups.map(([app, set]) => bgSend('sim:tp-prices', {
+      appid: app, currencyName: curName, priceUnit: unit, names: Array.from(set),
+    }, 9500))).then((list) => {
+      const prices = {};
+      let matched = 0, ok = false;
+      const providers = {};
+      list.forEach((resp) => {
+        if (!resp || !resp.ok) return;
+        ok = true;
+        matched += Number(resp.matched) || 0;
+        Object.assign(prices, resp.prices || {});
+        (resp.providers || []).forEach((p) => {
+          if (p && p.id) providers[p.id] = !!(providers[p.id] || p.ok);
+        });
+      });
+      return ok ? { prices, matched, providers } : null;
+    }).catch(() => null);
+  }
+
+  // 多标签前台抓价租约：返回 {held, aborted}；后台不可用（null）时降级为本地直接抓
+  async function acquirePageLease(myToken) {
+    let announced = false;
+    for (;;) {
+      if (myToken !== priceRunToken || userStopRequested || leasePreempted) return { held: false, aborted: true };
+      const r = await bgSend('sim:busy', { on: true, owner: PAGE_ID, visible: !document.hidden }, 1600);
+      if (r == null) return { held: false, aborted: false }; // 后台未响应/无权限：本地直接抓
+      if (r.granted) return { held: true, aborted: false };
+      if (!announced) {
+        announced = true;
+        log(T('另一标签页正在抓取底价，等待其完成…', 'Another tab is fetching prices; waiting for it to finish…'));
+      }
+      showProgress(T('等待其他标签页完成抓价…', 'Waiting for another tab to finish pricing…'), null);
+      for (let i = 0; i < 10; i++) {
+        await new Promise((res) => setTimeout(res, 50));
+        if (myToken !== priceRunToken || userStopRequested || leasePreempted) return { held: false, aborted: true };
+      }
+    }
   }
 
   // v1.1.5：自动化抓不全时的有限自愈。引擎内部已续抓 4 轮（累计 60s），仍失败多为
@@ -2056,6 +2187,12 @@
     autoResumeTimer = setTimeout(() => {
       autoResumeTimer = null;
       if (abortAutoResume) return;
+      // 隐藏标签页不自动抓价：等切回可见后再继续（不消耗次数）
+      if (document.hidden) {
+        autoResumeTries = Math.max(0, autoResumeTries - 1);
+        resumeOnVisible = true;
+        return;
+      }
       // 弹窗检查/出售/其他操作进行中：不抢跑、不消耗补抓次数，稍后重排
       if (confirmCtx || pricing || busy || selling || !apiReady()) {
         autoResumeTries = Math.max(0, autoResumeTries - 1);
@@ -2070,35 +2207,80 @@
 
   async function fetchPrices(auto) {
     if (!apiReady() || busy || selling || pricing || confirmCtx) return false;
+    if (auto && document.hidden) return false; // 隐藏标签页不启动自动抓价
     if (!items.length) { log(L('请先抓库存')); return false; }
     // v1.4：手动/筛选补抓开始时取消尚未触发的自动补抓定时器，避免重复触发。
     if (autoResumeTimer) { clearTimeout(autoResumeTimer); autoResumeTimer = null; }
     const myToken = ++priceRunToken;
+    userStopRequested = false;
+    leasePreempted = false;
     pricing = true; refreshSell();
     const targets = items.filter((i) => i.sellable !== false);
     // 优先级：当前展示（可视筛选后）的种先抓 —— 首屏卡片几秒内出价
     const prioKeys = Array.from(new Set(shownItems().map((i) => String(i.appid) + '|' + i.name)));
-    reportWalletToBg();
-    bgSend('sim:busy', { on: true });
-    let seeded = 0;
-    try {
-      const bgResp = await bgSend('sim:getPrices', {}, 600);
-      if (bgResp && bgResp.prices && window.SteamSeller.seedPrices) {
-        seeded = window.SteamSeller.seedPrices(bgResp.prices);
-      }
-    } catch (e) { /* 无后台/未授权时静默降级 */ }
-    if (seeded) log(T(`已载入后台缓存 ${seeded} 条底价（命中项 0 请求直接出价）`,
-      `Loaded ${seeded} background-cached prices (cache hits cost 0 requests)`));
-    log(T(`抓取 ${targets.length} 件底价…（orderbook 并发直查 / 可视卡片优先，可随时停止或切换分类）`,
-      `Fetching prices for ${targets.length} items… (parallel orderbook / visible cards first, Stop or switch category anytime)`));
-    let last = 0;
-    $('price').textContent = T('抓底价 ', 'Fetching ') + '0/' + targets.length;
-    showProgress(L('抓取 ') + L('件底价…'), null);
+    let leaseHeld = false;
+    let leaseTimer = null;
     const myPromise = (async () => {
       try {
-        // 仅对可售物品请求底价；不可售物品保留在 items 中供面板按开关显示，但绝不提交。
-        // fetchPrices 原地修改对象，targets 与 items 共享同一引用，无需重新赋值。
-        await window.SteamSeller.fetchPrices(targets, 4, (done, total, ref, meta) => {
+        // 1) 多标签互斥：先拿前台抓价租约；拿不到就等待（隐藏自动流程会被取消）
+        const lease = await acquirePageLease(myToken);
+        if (lease.aborted || myToken !== priceRunToken) {
+          if (auto && document.hidden) autoGuardKey = ''; // 切回可见时重新走自动流程
+          return false;
+        }
+        leaseHeld = !!lease.held;
+        if (leaseHeld) {
+          leaseTimer = setInterval(() => {
+            bgSend('sim:busy', { on: true, owner: PAGE_ID, visible: !document.hidden, heartbeat: true }, 1200)
+              .then((r) => {
+                if (r && r.granted === false) {
+                  leasePreempted = true;
+                  if (window.SteamSeller && window.SteamSeller.stop) window.SteamSeller.stop();
+                }
+              });
+          }, 8000);
+        }
+        // 2) 钱包/缓存：库存加载阶段已预取后台价格；同时并行请求多平台第三方批量价，
+        //    第三方结果一到就 seedPrices 进引擎，尚未处理的组直接命中缓存不再请求 Steam。
+        reportWalletToBg();
+        const tpPromise = fetchThirdPartyPrices(targets);
+        const seeded = await waitForBgSeed(280);
+        if (seeded) log(T(`已载入后台缓存 ${seeded} 条底价（命中项 0 请求直接出价）`,
+          `Loaded ${seeded} background-cached prices (cache hits cost 0 requests)`));
+        let tpApplied = false;
+        const applyTp = (tp) => {
+          if (tpApplied || !tp || !tp.prices || !tp.matched) return;
+          if (myToken !== priceRunToken || !window.SteamSeller || !window.SteamSeller.seedPrices) return;
+          const n = window.SteamSeller.seedPrices(tp.prices);
+          if (n > 0) {
+            tpApplied = true;
+            const names = Object.keys(tp.providers || {}).filter((k) => tp.providers[k])
+              .map((k) => (k === 'skinport' ? 'Skinport' : (k === 'marketcsgo' ? 'Market.CSGO' : (k === 'waxpeer' ? 'Waxpeer' : k))));
+            const src = names.length ? '（' + names.join(' / ') + '）' : '';
+            log(T(`第三方价格源${src}已载入 ${n} 条底价，未处理物品将直接复用（不再逐件请求 Steam）`,
+              `Third-party feed${names.length ? ' (' + names.join(' / ') + ')' : ''} loaded ${n} bottom prices; remaining items reuse them without per-item Steam requests`));
+            patchAllPricedCards();
+          }
+        };
+        // 大库存先等第三方批量表一小会儿：命中后整批 0 次 Steam 请求；
+        // 超时或接口不可用就立刻逐件精准抓价（小众卡牌/未收录物品走 orderbook → priceoverview）。
+        if (targets.length >= 30) {
+          const tpFast = await Promise.race([
+            tpPromise.catch(() => null),
+            new Promise((r) => setTimeout(() => r(null), 4500)),
+          ]);
+          if (myToken !== priceRunToken || userStopRequested || leasePreempted) return false;
+          applyTp(tpFast);
+        }
+        tpPromise.then(applyTp).catch(() => {});
+        if (myToken !== priceRunToken || userStopRequested || leasePreempted) return false;
+        log(T(`抓取 ${targets.length} 件底价…（orderbook 并发直查 / 可视卡片优先，可随时停止或切换分类）`,
+          `Fetching prices for ${targets.length} items… (parallel orderbook / visible cards first, Stop or switch category anytime)`));
+        let last = 0;
+        $('price').textContent = T('抓底价 ', 'Fetching ') + '0/' + targets.length;
+        showProgress(L('抓取 ') + L('件底价…'), null);
+        // 3) 并发 6、orderbook 150→70ms：首件即时发出，连续成功快速阶梯提速
+        await window.SteamSeller.fetchPrices(targets, 6, (done, total, ref, meta) => {
           if (myToken !== priceRunToken) return;
           if (ref) patchCardPrice(ref);
           else patchAllPricedCards();
@@ -2158,16 +2340,20 @@
       } catch (e) {
         if (myToken === priceRunToken) log(T('底价失败：', 'Price fetch failed: ') + humanErr(e));
         return false;
+      } finally {
+        if (leaseTimer) { clearInterval(leaseTimer); leaseTimer = null; }
+        // 先回传本轮抓到的价格（保留原始 ts），再释放租约唤醒后台，避免后台重复抓同一批
+        try { await reportPricesToBg(targets); } catch (e) { /* 忽略 */ }
+        if (leaseHeld) {
+          try { await bgSend('sim:busy', { on: false, owner: PAGE_ID, visible: !document.hidden }, 1600); } catch (e) { /* 忽略 */ }
+        }
       }
     })();
     activePricePromise = myPromise;
     try {
       return await myPromise;
     } finally {
-      if (activePricePromise === myPromise) {
-        activePricePromise = null;
-        bgSend('sim:busy', { on: false });
-      }
+      if (activePricePromise === myPromise) activePricePromise = null;
       if (myToken === priceRunToken) {
         hideProgress();
         $('price').textContent = L('抓底价');
@@ -2601,6 +2787,7 @@
   $('stop').addEventListener('click', () => {
     // v1.1.5：用户主动停止即放弃后续自动补抓，避免"点了停止又悄悄继续抓"。
     abortAutoResume = true;
+    userStopRequested = true;
     if (autoResumeTimer) { clearTimeout(autoResumeTimer); autoResumeTimer = null; }
     if (window.SteamSeller) { window.SteamSeller.stop(); log(T('已发送停止请求…', 'Stop requested…')); }
   });

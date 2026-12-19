@@ -51,11 +51,11 @@
 
 **Single Purpose Description**
 
-> To let a Steam user list multiple items from their own Steam Community Market inventory for sale in one controlled batch, using current market prices, entirely inside the steamcommunity.com page with no external service.
+> To let a Steam user list multiple items from their own Steam Community Market inventory for sale in one controlled batch, using current market prices, inside the steamcommunity.com page, with optional public bulk price feeds and no backend or account.
 
 **Permission justification**
 
-> `*://steamcommunity.com/*` is required to inject the panel, relay messages, and call Steam's endpoints (/inventory, /market/orderbook, /market/priceoverview, /market/sellitem) from both the page and the background service worker using the browser's existing session. `storage` keeps the local background price cache and settings in chrome.storage.local; `alarms` periodically refreshes cached lowest prices. No other origins, tabs, history, downloads or device capabilities are accessed.
+> `*://steamcommunity.com/*` injects the panel, relays messages, and calls Steam endpoints (/inventory, /market/orderbook, /market/priceoverview, /market/sellitem) using the browser's existing session. `https://api.skinport.com/*`, `https://market.csgo.com/*`, and `https://api.waxpeer.com/*` allow the background worker to fetch public bulk price lists (requests contain only app id / game slug and currency, never cookies or item names). `storage` keeps the local background price cache and settings in chrome.storage.local; `alarms` periodically refreshes cached lowest prices. No other origins, tabs, history, downloads or device capabilities are accessed.
 
 **Are you using remote code?**
 
@@ -81,7 +81,7 @@
 ```
 SIM - Steam Inventory Manager is a lightweight, open-source browser extension that helps you list many Steam Community Market items in a few clicks, right from your own inventory page.
 
-Instead of a separate backend or bridge application, SIM injects a compact in-page panel into steamcommunity.com. All requests are same-origin fetches from the page itself, so your existing Steam session is used - no API keys, no tokens, no credentials to configure, and no data leaves Steam.
+Instead of a separate backend or bridge application, SIM injects a compact in-page panel into steamcommunity.com. Steam requests are same-origin fetches from the page, so your existing Steam session is used - no API keys, no tokens, no credentials to configure. Public bulk price lists are optional anonymous GETs with credentials omitted (app id / game slug and currency only).
 
 What it does:
 - Load and group your inventory by item name, with stack counts, thumbnails, category filters (cases only / exclude cases / all), wallet balance and login status.
@@ -102,7 +102,7 @@ Note: listing items on the Steam Community Market requires a Steam account with 
 ```
 SIM（Steam Inventory Manager）是一个轻量、开源的浏览器扩展，帮助你在自己的 Steam 库存页里一次性批量上架多件社区市场物品。
 
-SIM 不需要后端或桥接程序：面板直接注入 steamcommunity.com 页面，所有请求都是页面同源 fetch，自动复用浏览器已有的 Steam 登录态——无需配置 API Key、令牌或账号密码，数据也不会离开 Steam。
+SIM 不需要后端或桥接程序：面板直接注入 steamcommunity.com 页面，Steam 请求都是页面同源 fetch，自动复用浏览器已有的 Steam 登录态——无需配置 API Key、令牌或账号密码。公共批量价格表只发送 appid/游戏标识与币种，不带 Cookie 或物品名。
 
 主要功能：
 - 抓取并同名归并库存，显示堆叠数量、缩略图、钱包余额、登录状态，支持「仅武器箱 / 排除武器箱 / 全部」分类筛选。
@@ -145,7 +145,7 @@ How to test (a Steam account with Community Market access is required; we cannot
 6. The log shows per-item results and a final success/failure/skipped summary.
 
 Scope and safety notes:
-- The extension activates only on steamcommunity.com; all requests go to Steam endpoints and use the browser's existing session. No API keys, tokens, credentials, cookies or personal data are read, stored, exported or transmitted to any third party.
+- The extension activates only on steamcommunity.com; Steam requests use the browser's existing session. Public price feeds receive only app id / currency (no API keys, tokens, credentials, cookies, item names or personal data are sent).
 - There is no remotely hosted code: all JS is inside the package (Manifest V3). No analytics, telemetry or advertising.
 - Page prices are cached locally in sessionStorage with a 5-minute TTL (cleared when the tab closes). The optional background service worker stores the latest loaded item names, wallet currency and lowest prices in chrome.storage.local so prices can appear instantly; it pauses during manual fetches, on login expiry and after rate limits. Nothing leaves the local device.
 - Nothing is listed automatically: every sale needs an explicit click plus confirmation. Listing requests are serial with a safety delay. The extension does not bypass Steam market restrictions, trade holds or cooldowns.

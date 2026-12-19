@@ -41,4 +41,16 @@
       reply(false, null);
     }
   }, false);
+
+  // v1.3.1：后台 → 页面事件（如可见标签页抢占抓价租约时通知旧标签停止）
+  try {
+    if (chrome.runtime && chrome.runtime.onMessage) {
+      chrome.runtime.onMessage.addListener(function (msg) {
+        if (!msg || typeof msg !== 'object' || msg.type !== 'sim:evt') return;
+        try {
+          window.postMessage({ __sim: 'evt', event: msg.event || '', data: msg.data || null, reason: msg.reason || '' }, '*');
+        } catch (e) {}
+      });
+    }
+  } catch (e) {}
 })();

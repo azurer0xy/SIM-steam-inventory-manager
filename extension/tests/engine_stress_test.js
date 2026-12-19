@@ -1111,7 +1111,7 @@ async function run() {
   });
 
 
-  await test('orderbook 自适应提速阶梯：连续有效成功逐步降到 150ms 档（v1.3 实测阈值）', async () => {
+  await test('orderbook 自适应提速阶梯：首件立即发出，连续有效成功快速降到 70ms 档（v1.3.1 实测阈值）', async () => {
     const stamps = [];
     const env = makeEnv({
       orderbookHandler: () => {
@@ -1125,12 +1125,12 @@ async function run() {
     assert(stamps.length === 42, '应发 42 次请求, 实际 ' + stamps.length);
     const gaps = stamps.slice(1).map((t, i) => t - stamps[i]);
     const last8avg = gaps.slice(-8).reduce((a, b) => a + b, 0) / 8;
-    // v1.3：基础 260，每 8 次有效成功降 20，下限 150ms；约第 40 次成功触底
-    assert(last8avg < 200 && last8avg >= 140,
-      '连续成功后应降到 ~150-180ms 档, 实际末尾 8 次均值 ' + Math.round(last8avg) + 'ms');
+    // v1.3.1：基础 150，每 4 次有效成功降 20，下限 70ms；约第 16 次成功触底
+    assert(last8avg < 120 && last8avg >= 55,
+      '连续成功后应降到 ~70-90ms 档, 实际末尾 8 次均值 ' + Math.round(last8avg) + 'ms');
     const early = gaps.slice(0, 4).reduce((a, b) => a + b, 0) / 4;
-    assert(early >= 220 && early < 380, '起始应保持在 ~260ms 档, 实际 ' + Math.round(early) + 'ms');
-    assert(last8avg < early - 30, '末尾间隔应明显低于起始');
+    assert(early >= 120 && early < 220, '起始应保持在 ~150ms 档, 实际 ' + Math.round(early) + 'ms');
+    assert(last8avg < early - 45, '末尾间隔应明显低于起始');
 
 
   });
