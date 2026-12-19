@@ -779,7 +779,7 @@
   let confirmCtx = null;
   { const vm = (window.SteamSeller && window.SteamSeller.meta) || {};
     const ch = vm.channel ? (' ' + String(vm.channel).charAt(0).toUpperCase() + String(vm.channel).slice(1)) : '';
-    $('ver').textContent = 'v' + (vm.version || '1.3.1') + ch; }
+    $('ver').textContent = 'v' + (vm.version || '1.4') + ch; }
 
   // ---- v1.0.8 中英双语 ----
   // 规范：代码里一律写中文源串；L() 按当前语言翻译。静态节点在初始化时记录原文，

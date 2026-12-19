@@ -5,13 +5,13 @@
 
 **Install from Microsoft Edge Add-ons:** [English](https://microsoftedge.microsoft.com/addons/detail/lhpdegggfikmhhimiecllojedddpldbf?hl=en-US) · [简体中文](https://microsoftedge.microsoft.com/addons/detail/lhpdegggfikmhhimiecllojedddpldbf?hl=zh-CN)
 
-![version](https://img.shields.io/badge/version-1.3_stable-brightgreen)
+![version](https://img.shields.io/badge/version-1.4_stable-brightgreen)
 ![platform](https://img.shields.io/badge/platform-Chrome%20%7C%20Edge%20%7C%20Firefox-7289da)
 ![manifest](https://img.shields.io/badge/manifest-V3-orange)
 
 **English** · [简体中文](#简体中文)
 
-> **v1.3 stable** — faster price fetching, live card prices, non-blocking selection/listing, instant category switching and price sorting. *(Unreleased v1.3.1: multi-tab price-fetch lease, background silent refresh, multi-platform bulk bottom prices, and per-item Steam fallback.)*
+> **v1.4 stable** — multi-platform bulk bottom prices (Skinport / Market.CSGO / Waxpeer) with persistent session cache and precise Steam fallback, multi-tab pricing lease, silent background refresh, faster first price fetch, non-blocking selection/listing and price sorting.
 
 ---
 
@@ -61,8 +61,9 @@ A quick look at the three main surfaces. Click an image to open the full-size ve
 ```bash
 node extension/tests/engine_stress_test.js   # 74 engine stress / boundary cases
 node extension/tests/simulation_test.js      # 11 real-scenario simulations
+node extension/tests/api_feed_test.js        # 11 third-party price API integration / fault-tolerance cases
 python3 extension/tests/test_update_e2e.py   # update checker: metadata / fallbacks / stable & pre-release
-# Full E2E suite (20 files): load the unpacked extension in Chromium with mocked Steam
+# Full E2E suite (22 files): load the unpacked extension in Chromium with mocked Steam
 ```
 
 See [`extension/README.md`](extension/README.md) for full features and parameters, [`OPTIMIZATION_REPORT.md`](OPTIMIZATION_REPORT.md) for engineering notes, and [`docs/PRIVACY.md`](docs/PRIVACY.md) for privacy.
@@ -86,7 +87,7 @@ See [`extension/README.md`](extension/README.md) for full features and parameter
 
 [English](#sim--steam-inventory-manager) · **简体中文**
 
-> **v1.3 正式版** —— 底价抓取更快、卡片逐件实时出价、抓价中也能选择与上架、切换分类立即中断旧抓价、支持价格排序。（未发布的 v1.3.1：多标签抓价租约、后台静默刷新、多平台批量底价、无覆盖物品逐件精准抓价。）
+> **v1.4 正式版** —— 多平台公共批量底价（Skinport / Market.CSGO / Waxpeer，缓存跨 Service Worker 休眠复用，无覆盖物品走 Steam 精准抓价）、多标签抓价租约、后台静默刷新、首次抓价提速、卡片逐件实时出价、非阻塞选择/上架与价格排序。
 
 ---
 
@@ -136,8 +137,9 @@ See [`extension/README.md`](extension/README.md) for full features and parameter
 ```bash
 node extension/tests/engine_stress_test.js   # 74 项引擎压力 / 边界测试
 node extension/tests/simulation_test.js      # 11 个真实场景模拟
+node extension/tests/api_feed_test.js        # 11 项第三方价格 API 集成 / 故障容错测试
 python3 extension/tests/test_update_e2e.py   # 检查更新：元数据 / 回退 / 正式版与预发行提示
-# 完整 E2E 共 20 个文件：真实 Chromium 加载扩展 + mock Steam
+# 完整 E2E 共 22 个文件：真实 Chromium 加载扩展 + mock Steam（含 UAH 钱包专项）
 ```
 
 完整功能与参数见 [`extension/README.md`](extension/README.md)，工程优化记录见 [`OPTIMIZATION_REPORT.md`](OPTIMIZATION_REPORT.md)，隐私说明见 [`docs/PRIVACY.md`](docs/PRIVACY.md)。

@@ -40,6 +40,23 @@ wallet_fee_percent:0.05,wallet_publisher_fee_percent_default:0.10,
 wallet_fee_minimum:1,wallet_fee_base:0};
 document.cookie='sessionid=TESTSESSION';</script><h1>Mock Steam</h1></body></html>"""
 
+INIT_SEARCH = """(function () {
+  var _s;
+  Object.defineProperty(window, 'SteamSeller', {
+    configurable: true,
+    get: function () { return _s; },
+    set: function (v) {
+      _s = v;
+      if (v && v.fetchPrices) {
+        var orig = v.fetchPrices.bind(v);
+        v.fetchPrices = function (items, c, p, o) {
+          return orig(items, c, p, Object.assign({}, o, { searchScan: true }));
+        };
+      }
+    }
+  });
+})();"""
+
 SEARCH_CALLS = []
 OB_CALLS = []
 PV_CALLS = []
@@ -124,6 +141,7 @@ def main():
                 kwargs["executable_path"] = exe
             ctx = p.chromium.launch_persistent_context(**kwargs)
             page = ctx.new_page()
+            page.add_init_script(INIT_SEARCH)
             errors = []
             page.on("pageerror", lambda e: errors.append(str(e)))
             page.route("**/*", handler)

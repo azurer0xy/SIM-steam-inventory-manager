@@ -1,7 +1,7 @@
 """检查更新功能端到端测试：加载真实扩展，mock GitHub API / version.json 与 Steam 页面。
 
 覆盖场景：
-  1) 当前为 1.3.1 开发版（未发布）：version.json 仍为 v1.3，判定当前高于已发布版本
+  1) 当前为 1.4 正式版：模拟线上 version.json 仍为旧版 v1.3，判定当前高于已发布版本
   1b) 发现更高正式版 / 更高预发行版：分别显示更新链接与预发行警告
   3) version.json 失败 -> Releases 列表兜底（包含预发行版并正确比较语义版本）
   4) version.json + Releases 均失败（API 403 限流）-> Tags 兜底并选出最高版本
@@ -86,8 +86,8 @@ def main():
         results.append((msg, True))
 
     # 静态检查
-    check(CUR_VERSION == "1.3.1", "manifest 版本为 1.3.1: " + CUR_VERSION)
-    check(MANIFEST.get("version_name") == "1.3.1", "manifest version_name 为 1.3.1 开发版")
+    check(CUR_VERSION == "1.4", "manifest 版本为 1.4: " + CUR_VERSION)
+    check(MANIFEST.get("version_name") == "1.4", "manifest version_name 为 1.4 正式版")
     panel_src = (ROOT / "panel.js").read_text(encoding="utf-8")
     check("raw.githubusercontent.com/${REPO}/main/version.json" in panel_src
           and "azurer0xy/SIM-steam-inventory-manager" in panel_src,
@@ -106,22 +106,22 @@ def main():
                    "url": "https://github.com/azurer0xy/SIM-steam-inventory-manager/releases/tag/v1.3"},
     }
     meta_new = {
-        "version": "1.4", "tag": "v1.4", "prerelease": False,
-        "url": "https://github.com/azurer0xy/SIM-steam-inventory-manager/releases/tag/v1.4",
-        "stable": {"tag": "v1.4",
-                   "url": "https://github.com/azurer0xy/SIM-steam-inventory-manager/releases/tag/v1.4"},
+        "version": "1.5", "tag": "v1.5", "prerelease": False,
+        "url": "https://github.com/azurer0xy/SIM-steam-inventory-manager/releases/tag/v1.5",
+        "stable": {"tag": "v1.5",
+                   "url": "https://github.com/azurer0xy/SIM-steam-inventory-manager/releases/tag/v1.5"},
     }
     meta_new_pre = {
-        "tag": "v1.4-beta", "prerelease": True,
-        "url": "https://github.com/azurer0xy/SIM-steam-inventory-manager/releases/tag/v1.4-beta",
+        "tag": "v1.5-beta", "prerelease": True,
+        "url": "https://github.com/azurer0xy/SIM-steam-inventory-manager/releases/tag/v1.5-beta",
         "stable": {"tag": "v1.3",
                    "url": "https://github.com/azurer0xy/SIM-steam-inventory-manager/releases/tag/v1.3"},
     }
     releases_payload = [
         {"tag_name": "v1.3", "prerelease": False, "draft": False,
          "html_url": "https://github.com/azurer0xy/SIM-steam-inventory-manager/releases/tag/v1.3"},
-        {"tag_name": "v1.4-beta", "prerelease": True, "draft": False,
-         "html_url": "https://github.com/azurer0xy/SIM-steam-inventory-manager/releases/tag/v1.4-beta"},
+        {"tag_name": "v1.5-beta", "prerelease": True, "draft": False,
+         "html_url": "https://github.com/azurer0xy/SIM-steam-inventory-manager/releases/tag/v1.5-beta"},
         {"tag_name": "v9.9.9", "prerelease": False, "draft": True,
          "html_url": "https://github.com/azurer0xy/SIM-steam-inventory-manager/releases/tag/v9.9.9"},
     ]
@@ -129,22 +129,22 @@ def main():
 
     scenarios = [
         # name, handler, lang, expects(list str in text), absent(list), expect_link, extra(fn(seen,text))
-        ("当前 1.3.1 高于已发布 v1.3", make_handler(raw=meta_cur), "zh",
-         ["高于已发布版本", "v1.3.1", "v1.3"], ["预发行"], False),
-        ("发现更高正式版 1.4", make_handler(raw=meta_new), "zh",
-         ["发现新版本", "v1.4", "查看更新"], ["预发行"], True),
-        ("发现更高预发行版 v1.4-beta", make_handler(raw=meta_new_pre), "zh",
-         ["发现预发行版", "v1.4-beta", "可能不稳定", "v1.3", "查看 →"], [], True),
+        ("当前 1.4 高于已发布 v1.3", make_handler(raw=meta_cur), "zh",
+         ["高于已发布版本", "v1.4", "v1.3"], ["预发行"], False),
+        ("发现更高正式版 1.5", make_handler(raw=meta_new), "zh",
+         ["发现新版本", "v1.5", "查看更新"], ["预发行"], True),
+        ("发现更高预发行版 v1.5-beta", make_handler(raw=meta_new_pre), "zh",
+         ["发现预发行版", "v1.5-beta", "可能不稳定", "v1.3", "查看 →"], [], True),
         ("version.json失败→Releases兜底", make_handler(raw_status=404, releases=releases_payload), "zh",
-         ["发现预发行版", "v1.4-beta", "v1.3"], ["已是最新", "v9.9.9"], True),
+         ["发现预发行版", "v1.5-beta", "v1.3"], ["已是最新", "v9.9.9"], True),
         ("Releases 403→Tags兜底选最高版本", make_handler(raw_status=404, rel_status=403, tags=tags_payload), "zh",
          ["发现新版本", "v1.10.0", "查看更新"], ["v1.9.9", "HTTP 403"], True),
         ("全部失败降级", make_handler(raw_status=500, rel_status=500, tags_status=500), "zh",
          ["检查失败", "手动查看"], [], True),
         ("英文预发行提示无残留中文", make_handler(raw=meta_new_pre), "en",
-         ["Pre-release", "v1.4-beta", "may be unstable", "stable v1.3", "View →"], ["正式版"], True),
-        ("英文当前开发版高于发布版无残留中文", make_handler(raw=meta_cur), "en",
-         ["is ahead of published", "v1.3.1", "v1.3"], ["正式版"], False),
+         ["Pre-release", "v1.5-beta", "may be unstable", "stable v1.3", "View →"], ["正式版"], True),
+        ("英文当前版本高于发布版无残留中文", make_handler(raw=meta_cur), "en",
+         ["is ahead of published", "v1.4", "v1.3"], ["正式版"], False),
     ]
 
     exe = edge_executable()
@@ -171,10 +171,10 @@ def main():
                 page.wait_for_timeout(1200)
                 host = page.locator("#__sbs_host__")
                 check(host.count() == 1, f"[{name}] 面板注入成功")
-                # 1.3.1 开发版（不发布）：顶栏显示 v1.3.1
+                # v1.4 正式版：顶栏显示 v1.4
                 ver_txt = host.locator("css=#ver").inner_text()
-                check(ver_txt.strip() == "v1.3.1",
-                      f"[{name}] 顶栏版本标识应为 v1.3.1 开发版，实际: {ver_txt!r}")
+                check(ver_txt.strip() == "v1.4",
+                      f"[{name}] 顶栏版本标识应为 v1.4 正式版，实际: {ver_txt!r}")
                 host.locator("css=#fab").click()
                 page.wait_for_timeout(200)
                 host.locator("css=#upd").click()

@@ -53,7 +53,12 @@ def handler(route):
     if re.search(r"/inventory/\d+/\d+/\d+", u):
         if state["inv_fail"]:
             return route.fulfill(status=500, content_type="application/json", body="{}")
-        return route.fulfill(status=200, content_type="application/json", body=json.dumps(INV))
+        body = INV
+        if state["price_fail"]:
+            # 场景 A 已把同名物品的成功价写入后台缓存；失败场景换名避免命中缓存
+            body = json.loads(json.dumps(INV))
+            body["descriptions"][0]["market_hash_name"] = "AK-47 | Redline Retry"
+        return route.fulfill(status=200, content_type="application/json", body=json.dumps(body))
     if "/market/orderbook" in u:
         if state["price_fail"]:
             return route.fulfill(status=500, content_type="application/json", body="{}")
@@ -116,7 +121,7 @@ def wait_log(page, text, timeout=12000):
 
 def main():
     manifest = json.loads((ROOT / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest.get("version") == "1.3.1", "manifest 版本应为 1.3.1: " + str(manifest.get("version"))
+    assert manifest.get("version") == "1.4", "manifest 版本应为 1.4: " + str(manifest.get("version"))
     results = []
     def check(cond, msg):
         assert cond, msg

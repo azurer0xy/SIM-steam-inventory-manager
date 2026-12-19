@@ -1,10 +1,10 @@
 /* =============================================================================
- * background.js v1.3.1 —— SIM 静默后台底价抓取（MV3 Service Worker）
+ * background.js v1.4 —— SIM 静默后台底价抓取（MV3 Service Worker）
  *
  * 目标：浏览器启动后持续静默维护所有已知库存分类的底价；打开/切换库存页
  *       直接复用后台缓存，多标签页之间用前台抓价租约互斥，避免互相抢 Steam。
  *
- * 线程/标签一致性（v1.3.1 新增）：
+ * 线程/标签一致性（v1.4 新增）：
  *   · 前台抓价租约：面板抓价前必须向后台申请按标签页区分的租约（25s TTL +
  *     8s 心跳）；任一标签页持有租约时后台立即 PS.stop() 让路，释放后立刻 tick()。
  *   · 可见标签可抢占隐藏标签的旧租约，后台通过 tabs.sendMessage 通知旧标签停止。
@@ -708,7 +708,7 @@ function tick() {
           state.busyUntil = 0;
           state.runnerId = '';
         }
-        // v1.3.1 起前台互斥完全由 leases 判定；清理旧版遗留的全局 pausedUntil，避免升级后误暂停
+        // v1.4 起前台互斥完全由 leases 判定；清理旧版遗留的全局 pausedUntil，避免升级后误暂停
         if (state.pausedUntil) state.pausedUntil = 0;
         if (state.cooldownUntil && now < state.cooldownUntil) return null;
         if (state.login_required) return null;

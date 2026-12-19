@@ -48,7 +48,12 @@ def reset_state():
 def handler(route):
     u = route.request.url
     if re.search(r"/inventory/\d+/\d+/\d+", u):
-        return route.fulfill(status=200, content_type="application/json", body=json.dumps(INV))
+        body = INV
+        if state["price_fail"]:
+            # 场景 A 已把同名物品的成功价写入后台缓存；失败场景换名避免命中缓存
+            body = json.loads(json.dumps(INV))
+            body["descriptions"][0]["market_hash_name"] = "GapItemRetry"
+        return route.fulfill(status=200, content_type="application/json", body=json.dumps(body))
     if re.search(r"/market/search/render", u):
         return route.fulfill(status=200, content_type="application/json", body=json.dumps({"success": False}))
     if "/market/orderbook" in u:

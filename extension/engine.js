@@ -560,7 +560,7 @@
 
   const api = {
     meta: {
-      version: '1.3.1',
+      version: '1.4',
       channel: '',
       currency_code: currencyCode,
       currency_name: currencyName,

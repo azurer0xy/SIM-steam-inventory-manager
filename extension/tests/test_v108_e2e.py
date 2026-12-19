@@ -33,7 +33,6 @@ def handler(route):
     if rt == "document":
         return route.fulfill(status=200, content_type="text/html", body=PAGE)
     if "/inventory/" in u:
-        time.sleep(0.6)  # 让进度条在断言窗口内可见
         return route.fulfill(status=200, content_type="application/json", body=json.dumps(INV))
     if "/market/orderbook" in u:
         return route.fulfill(status=200, content_type="application/json", body=json.dumps({"success": False}))
@@ -66,6 +65,13 @@ def main():
             kwargs["executable_path"] = exe
         ctx = p.chromium.launch_persistent_context(**kwargs)
         page = ctx.new_page()
+        # 在页面内延迟 fetch（而不是阻塞 Playwright 同步 route 线程），让进度条稳定可见
+        page.add_init_script("""(() => { const of = window.fetch;
+          window.fetch = function (u, o) {
+            if (String(u).includes('/inventory/') || String(u).includes('/market/'))
+              return new Promise(r => setTimeout(r, 500)).then(() => of.call(window, u, o));
+            return of.call(window, u, o);
+          }; })();""")
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.route("**/*", handler)

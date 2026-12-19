@@ -124,7 +124,7 @@ def main():
     check("g_rgAppContextData" in popup_js and "parseCatalog" in popup_js,
           "popup 使用 g_rgAppContextData 动态解析库存分类")
     check("asset_count" in popup_js, "popup 按 asset_count 过滤空分类")
-    check(manifest["version"] == "1.3.1", "manifest 版本为 1.3.1: " + manifest["version"])
+    check(manifest["version"] == "1.4", "manifest 版本为 1.4: " + manifest["version"])
 
     with tempfile.TemporaryDirectory(prefix="sbs-v16-") as profile, sync_playwright() as p:
         kwargs = dict(user_data_dir=profile, headless=True,
@@ -159,9 +159,10 @@ def main():
         # ---- 切到 Steam 卡牌：自动抓库存 + 抓底价 + 刷新网格/地址 ----
         host.locator("css=#game").select_option("753_6")
         page.wait_for_function(
-            "window.SteamSeller.lastPriceRun && window.SteamSeller.lastPriceRun.done === 1"
-            " && document.querySelector('#__sbs_host__').shadowRoot.querySelector('#grid')"
-            ".innerText.includes('CardX')", timeout=15000)
+            "() => { const r=document.querySelector('#__sbs_host__')?.shadowRoot;"
+            " const p=r?.querySelector('.card .pr');"
+            " return r && r.querySelector('#grid').innerText.includes('CardX')"
+            " && p && p.innerText.includes('$10.00'); }", timeout=15000)
         check(any("/753/6" in u for u in state["inv_urls"]), "选择卡牌后请求 753/6 库存")
         check(page.evaluate("location.hash") == "#753_6", "地址 hash 同步为 #753_6")
         check(host.locator("css=.card .nm").inner_text() == "CardX", "网格刷新为卡牌物品 CardX")
@@ -172,9 +173,10 @@ def main():
         # ---- 再切回 CS2 ----
         host.locator("css=#game").select_option("730_2")
         page.wait_for_function(
-            "document.querySelector('#__sbs_host__').shadowRoot.querySelector('#grid')"
-            ".innerText.includes('ItemA') && window.SteamSeller.lastPriceRun"
-            " && window.SteamSeller.lastPriceRun.done === 1", timeout=15000)
+            "() => { const r=document.querySelector('#__sbs_host__')?.shadowRoot;"
+            " const p=r?.querySelector('.card .pr');"
+            " return r && r.querySelector('#grid').innerText.includes('ItemA')"
+            " && p && p.innerText.includes('$10.00'); }", timeout=15000)
         check(state["inv_urls"][-1].find("/730/2") != -1, "切回 CS2 重新请求 730/2 库存")
         check(page.evaluate("location.hash") == "#730_2", "地址 hash 同步回 #730_2")
         check("$10.00" in host.locator("css=.card .pr").inner_text(), "CS2 底价刷新并显示")
@@ -232,9 +234,10 @@ def main():
         host3.locator("css=#fab").click()
         host3.locator("css=#game").select_option("753_6")
         page3.wait_for_function(
-            "document.querySelector('#__sbs_host__').shadowRoot.querySelector('#grid')"
-            ".innerText.includes('CardX') && window.SteamSeller.lastPriceRun"
-            " && window.SteamSeller.lastPriceRun.done === 1", timeout=15000)
+            "() => { const r=document.querySelector('#__sbs_host__')?.shadowRoot;"
+            " const p=r?.querySelector('.card .pr');"
+            " return r && r.querySelector('#grid').innerText.includes('CardX')"
+            " && p && p.innerText.includes('$10.00'); }", timeout=15000)
         check(any("/753/6" in u for u in state["inv_urls"]), "市场页选择分类也自动抓库存")
         check("$10.00" in host3.locator("css=.card .pr").inner_text(), "市场页选择分类也抓底价")
         check(len(err3) == 0, "市场页无 JS 异常: " + str(err3[:2]))
