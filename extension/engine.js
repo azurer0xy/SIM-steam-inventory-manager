@@ -200,6 +200,8 @@
   // 等待期间同步减速，避免一个 worker 被限流时其余 worker 仍按原间隔猛发请求。
   // 仅 fetchPrices 运行期间非空；loadInventory / sell 不参与价格节流。
   let onRateLimited = null;
+  // 可选中止搜索请求：所有物品已由 orderbook 解决或用户停止时立即取消在途搜索
+  let activeSearchAbort = null;
   // 分端点节流（v1.0.2 提速）：Steam 两个市场端点的限流强度不同——
   //   /market/orderbook  主路径，返回整数最小单位，限流宽松（SEE 同款），间隔 250ms；
   //   /market/priceoverview 回退路径，本地化字符串、限流严格，保留 600ms。
@@ -209,7 +211,7 @@
   // 429 自适应退避（penalty，见 fetchPrices）在两者之上统一叠加。
   // v1.4：orderbook 基础间隔 250→200ms，连续有效成功可降到 100ms；遇到 429 立即回滚 200ms。
   // v1.9：新增 search 端点用于批量扫描热门列表；orderbook 仍是逐件主路径。
-  const PRICE_GAP_MS = { search: 700, orderbook: 150, priceoverview: 600 };
+  const PRICE_GAP_MS = { search: 800, orderbook: 260, priceoverview: 600 };
   // 每端点独立的"上次请求开始时刻"，保证同一端点相邻请求间隔稳定、不扎堆。
   const lastFetchAt = { search: 0, orderbook: 0, priceoverview: 0 };
   // v1.4：429 的 Retry-After 冷却窗口（按端点），冷却期间该端点所有 worker 的槽位自动顺延，
@@ -294,7 +296,33 @@
       return { success: false, __httpStatus: 0, __circuit: true,
                message: '连续错误过多，已熔断；刷新页面或稍后重试' };
     }
-    const res = await fetch(url, Object.assign({ credentials: 'same-origin' }, options || {}));
+    // 15s 请求超时：避免异常网络/挂起请求让整个抓价流程永远停在 0 进度
+    let abortCtl = null, timeoutTimer = null, timedOut = false;
+    const extSignal = options && options.signal;
+    if (typeof AbortController !== 'undefined') {
+      abortCtl = new AbortController();
+      if (extSignal) {
+        if (extSignal.aborted) abortCtl.abort();
+        else {
+          try { extSignal.addEventListener('abort', () => { try { abortCtl.abort(); } catch (e) {} }, { once: true }); } catch (e) {}
+        }
+      }
+      timeoutTimer = setTimeout(() => { timedOut = true; try { abortCtl.abort(); } catch (e) {} }, 15000);
+    }
+    const fetchOpts = Object.assign({ credentials: 'same-origin' }, options || {});
+    if (abortCtl) fetchOpts.signal = abortCtl.signal;
+    let res;
+    try {
+      res = await fetch(url, fetchOpts);
+    } catch (e) {
+      if (abortCtl && abortCtl.signal.aborted) {
+        return { success: false, __httpStatus: 0, __aborted: !timedOut, __timeout: timedOut,
+                 message: timedOut ? '请求超时（15s）' : '请求已取消' };
+      }
+      throw e;
+    } finally {
+      if (timeoutTimer) clearTimeout(timeoutTimer);
+    }
     const status = Number(res.status) || 0;
     // v1.4：429（限流）单独处理：
     //   1) 不计入 CIRCUIT_STATUSES，不触发熔断；
@@ -312,7 +340,8 @@
                __retryAfterMs: raMs, message: '触发限流（429）' };
     }
     if (status >= 400) {
-      if (CIRCUIT_STATUSES.includes(status)) {
+      // 搜索扫描只是可选提速路径：它的 4xx 不得计入全局熔断，拖垮 orderbook 主链路
+      if (CIRCUIT_STATUSES.includes(status) && endpoint !== 'search') {
         errorStreak++;
         if (errorStreak >= 5) circuitOpen = true;
       }
@@ -559,6 +588,8 @@
     reset() {
       abortRequested = false; circuitOpen = false; errorStreak = 0;
       onRateLimited = null;
+      if (activeSearchAbort) { try { activeSearchAbort.abort(); } catch (e) {} }
+      activeSearchAbort = null;
       lastFetchAt.search = 0; lastFetchAt.orderbook = 0; lastFetchAt.priceoverview = 0;
       endpointBlockedUntil.search = 0; endpointBlockedUntil.orderbook = 0; endpointBlockedUntil.priceoverview = 0;
       searchPoorUntil.clear();
@@ -566,6 +597,26 @@
       // 面板每次「抓库存」都会 reset，若直接清空 memo，刷新页面后的缓存就永远命中不到。
       priceMemo.clear();
       loadPriceCache();
+    },
+
+    /** 合并后台静默抓价表：{ 'appid|name': { p, ts, ttl } }，命中后本轮 0 请求出价。 */
+    seedPrices(entries) {
+      if (!entries || typeof entries !== 'object') return 0;
+      const now = Date.now();
+      let added = 0;
+      Object.keys(entries).forEach((k) => {
+        const e = entries[k];
+        if (!e || typeof e.ts !== 'number') return;
+        const p = Math.max(0, Math.round(Number(e.p) || 0));
+        const ttl = Number(e.ttl) > 0 ? Number(e.ttl) : (p > 0 ? PRICE_TTL_MS : NO_MARKET_TTL_MS);
+        if (now - e.ts > ttl) return;
+        const cur = priceMemo.get(k);
+        if (cur && typeof cur.ts === 'number' && cur.ts >= e.ts) return;
+        priceMemo.set(k, { value: p > 0 ? { lowest: p, buy_price: 0 } : null, ts: e.ts, ttl });
+        added++;
+      });
+      if (added) savePriceCache();
+      return added;
     },
 
     /** 抓取库存中可售物品。Steam 大库存按 start_assetid 分页，此处自动翻页合并。 */
@@ -740,7 +791,9 @@
       // 搜索扫描只对“物品组数足够多”的分类启用：小分类 1-2 件直接走 orderbook 更快。
       // 一页新增命中 <= stopHits 或剩余 <= stopHits 就停，剩余交给并发 orderbook，不浪费翻页间隔。
       const searchCfg = {
-        enabled: opts.searchScan !== false,
+        // Steam /market/search/render 当前对 norender 请求返回 404 错误页；
+        // 顺序直查 orderbook 更稳更快（126 件实测约 15 秒），搜索扫描仅保留为显式 opt-in。
+        enabled: opts.searchScan === true,
         minGroups: pickSearchNum(opts.searchMinGroups, 8, 1),
         // 搜索页之间至少等 900ms，继续翻页只有在上一页命中足够多时才划算：
         // 翻一页约等于 6~9 次 orderbook 的时间，低命中页继续翻只会拖慢整批。
@@ -847,7 +900,7 @@
       const gap = { search: searchCfg.gapStart,
                     orderbook: PRICE_GAP_MS.orderbook, priceoverview: PRICE_GAP_MS.priceoverview };
       let searchStreak = 0;
-      const OB_GAP_FLOOR_MS = 70, OB_GAP_STEP_MS = 20, OB_GAP_RAMP_EVERY = 4;
+      const OB_GAP_FLOOR_MS = 150, OB_GAP_STEP_MS = 20, OB_GAP_RAMP_EVERY = 8;
       let obStreak = 0;
       function noteOrderbookOk() {
         obStreak++;
@@ -917,6 +970,7 @@
       // 关键约束：绝不根据搜索“没命中/0 挂单”判 no_market，也不保留旧价（clearPendingGroup 已先清）。
       async function searchScan() {
         if (!searchCfg.enabled) return;
+        if (typeof AbortController !== 'undefined') activeSearchAbort = new AbortController();
         const byApp = new Map();
         todo.forEach((g) => {
           if (g.resolved) return;
@@ -963,10 +1017,12 @@
                         '&norender=1';
             let r;
             try {
-              r = await jsonFetch(url, { headers: { 'X-Requested-With': 'XMLHttpRequest' } }, 'search');
+              const searchOpts = { headers: { 'X-Requested-With': 'XMLHttpRequest' } };
+              if (activeSearchAbort) searchOpts.signal = activeSearchAbort.signal;
+              r = await jsonFetch(url, searchOpts, 'search');
             } catch (e) { searchPoorUntil.set(appid, Date.now() + SEARCH_POOR_COOLDOWN_MS); return; }
-            // 搜索请求在途时用户点停止：不再应用这一页结果，也不再翻页/落缓存
-            if (abortRequested || circuitOpen) return;
+            // 搜索请求在途时用户点停止/已由 orderbook 全部解决：不再应用该页结果
+            if (abortRequested || circuitOpen || (r && r.__aborted)) return;
             if (!r || r.__rateLimited || r.__circuit) {
               // 搜索被限流/熔断：短时不再扫搜索，orderbook 主链路继续，不拖慢整批。
               if (r && r.__rateLimited) searchPoorUntil.set(appid, Date.now() + SEARCH_POOR_COOLDOWN_MS);
@@ -1037,9 +1093,13 @@
           // 回落只会再吃一次 429 并浪费更严格的 priceoverview 配额；直接稍后重试。
           if (d && d.__rateLimited) return { value: null, definitive: false, rateLimited: true };
           // SEE buildOrderBook 读 response.data.data（jQuery /ajax 会再包一层），
-          // 也兼容只有一层 data 的端点版本。
-          const node = d && d.data && d.data.data ? d.data.data : (d && d.data);
-          if (d && d.success && node && node.success !== false) {
+          // 也兼容只有一层 data 的端点版本。真实端点外层没有 success：
+          //   { data: { success: true, data: { amtMinSellOrder: ... } } }
+          const wrap = d && d.data;
+          const node = wrap && wrap.data ? wrap.data : wrap;
+          const okTop = !!(d && (d.success === true || d.success === 1));
+          const okWrap = !!(wrap && (wrap.success === true || wrap.success === 1));
+          if ((okTop || okWrap) && node && node.success !== false) {
             noteOrderbookOk(); // 仅有效业务应答计入提速阶梯（软失败不算成功）
             const low = parseInt(node.amtMinSellOrder != null ? node.amtMinSellOrder
               : node.lowest_sell_order, 10);
@@ -1176,29 +1236,38 @@
         ? opts.resumeDelays.map(Number) : [1200, 2500, 4000];
       // v1.10：搜索扫描与 orderbook 并发：最多等搜索 120ms 给快响应一个先手，
       // 超时立刻开跑 orderbook（首屏价格不再被慢搜索接口拖住），搜索命中仍跳过对应组。
-      const searchTask = searchScan();
+      const searchTask = searchScan().catch(() => {});
       await Promise.race([searchTask, new Promise((resolve) => setTimeout(resolve, 120))]);
       let pending = todo.filter((g) => !g.resolved);
+      const customResume = Array.isArray(opts.resumeDelays) && opts.resumeDelays.length > 0;
+      let prevDone = done;
       while (pending.length && !abortRequested) {
         if (run.rounds >= 1) {
           const delay = resumeDelays[run.rounds - 1];
           if (delay == null) break; // 续抓轮次用尽：剩余件保持未取到，等待用户再点
-          errorStreak = 0; circuitOpen = false; // 续抓轮重置风控与熔断
-          Object.keys(rlState).forEach((ep) => {
-            const st = rlState[ep];
-            if (st.pen > 300) { st.pen = 300; st.raisedAt = Date.now(); st.decidedAt = 0; }
-          });
-          if (onProgress) onProgress(done, total, null);
-          await sleepInterruptible(delay);
+          errorStreak = 0; circuitOpen = false; // 续抓轮重置熔断
+          // 重要：不再把 429 penalty 重置回 300ms！那是导致持续限流时每轮都从
+          // 高速档重新撞 429、整轮 0 进度的根因之一；保留退避档位并自然衰减。
+          // 本轮 0 进展（典型：首轮 burst 触发限流）时加长轮间冷却，避免无意义空转。
+          const stalled = done === prevDone;
+          const waitMs = (!customResume && stalled) ? Math.max(delay, 2000 * run.rounds) : delay;
+          // 通知面板“限流冷却中”而不是反复显示 0/141 0% 像卡死；不再发 done=0 的假进度
+          if (onProgress && (done > 0 || waitMs > 0)) onProgress(done, total, null, { waitingMs: waitMs });
+          await sleepInterruptible(waitMs);
           if (abortRequested) break;
         }
         run.rounds++;
+        prevDone = done;
         await runRound(pending);
         pending = todo.filter((g) => !g.resolved);
       }
 
-      // 等并发搜索扫描收尾，确保统计与缓存完整；中止时会在下一轮询点快速返回。
+      // 所有物品已由 orderbook 解决：中止残留搜索（不必等它超时）；正常结束仍等待收尾
+      if (!pending.length && activeSearchAbort) {
+        try { activeSearchAbort.abort(); } catch (e) {}
+      }
       await searchTask;
+      activeSearchAbort = null;
       // 搜索扫描可能未进入 worker 轮次就完成全部组：结束前统一落盘（中止时也保存已取到的价）
       if (cacheDirty) { savePriceCache(); cacheDirty = false; }
       run.circuit_open = circuitOpen;
@@ -1223,8 +1292,11 @@
       return buildPlan(items, opts);
     },
 
-    /** 请求中止当前批量出售 */
-    stop() { abortRequested = true; },
+    /** 请求中止当前批量出售/抓价（同时取消在途搜索请求，避免停止被慢请求拖住） */
+    stop() {
+      abortRequested = true;
+      if (activeSearchAbort) { try { activeSearchAbort.abort(); } catch (e) {} }
+    },
 
     /** 批量上架。opts: {priceMode:'undercut'|'fixed', undercut:分, fixedPrice:分,
      *  minReceived:分, delayMin, delayMax, retryWaitMin, retryWaitMax, maxRetries, onProgress } */

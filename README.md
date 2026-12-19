@@ -11,7 +11,7 @@
 
 **English** · [简体中文](#简体中文)
 
-> **v1.3 stable** — faster price fetching, live card prices, non-blocking selection/listing, instant category switching and price sorting.
+> **v1.3 stable** — faster price fetching, live card prices, non-blocking selection/listing, instant category switching and price sorting. *(2026-12-19 revision: fixed 0-progress price fetching and added optional background price caching, still v1.3.)*
 
 ---
 
@@ -85,7 +85,7 @@ See [`extension/README.md`](extension/README.md) for full features and parameter
 
 [English](#sim--steam-inventory-manager) · **简体中文**
 
-> **v1.3 正式版** —— 底价抓取更快、卡片逐件实时出价、抓价中也能选择与上架、切换分类立即中断旧抓价、支持价格排序。
+> **v1.3 正式版** —— 底价抓取更快、卡片逐件实时出价、抓价中也能选择与上架、切换分类立即中断旧抓价、支持价格排序。（2026-12-19 修订：修复底价抓取卡 0 进度并接入可选后台静默缓存，版本号仍为 v1.3。）
 
 ---
 

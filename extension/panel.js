@@ -1337,7 +1337,7 @@
   let loginWatchBusy = false;
   async function probeLogin() {
     try {
-      const r = await fetch('https://steamcommunity.com/profiles/me/?xml=true', { credentials: 'same-origin' });
+      const r = await fetch('https://steamcommunity.com/profiles/me/?xml=true', { credentials: 'same-origin', cache: 'no-store' });
       const ct = ((r.headers && r.headers.get && r.headers.get('content-type')) || '').toLowerCase();
       if (ct.indexOf('xml') !== -1) return true;
       if (ct.indexOf('html') !== -1) return false;
@@ -1929,6 +1929,7 @@
           `Note: items carry a legacy trade-hold marker from a token reset (${hiddenInfo.coolDownDays} days); following SEE rules they are treated as listable and not blocked.`));
       }
     } catch (e) { ok = false; log(T('库存失败：', 'Inventory failed: ') + humanErr(e)); }
+    if (ok) { reportWalletToBg(); reportInventoryToBg(); }
     hideProgress();
     busy = false; renderGrid(); refreshSell(); refreshResumeButton();
     // v1.3：忙碌期间若有 hashchange，收尾时补触发自动流程（同 URL 由 autoGuardKey 拦截）。
@@ -2012,6 +2013,38 @@
     }
   }
 
+  // ---- 后台静默抓价桥接（panel MAIN world → bridge ISOLATED → background SW） ----
+  function bgSend(type, payload, timeoutMs) {
+    return new Promise((resolve) => {
+      const id = 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+      let done = false;
+      const finish = (v) => { if (done) return; done = true; clearTimeout(timer); window.removeEventListener('message', onMsg); resolve(v); };
+      const onMsg = (e) => {
+        if (e.source !== window) return;
+        const d = e.data;
+        if (!d || d.__sim !== 'res' || d.id !== id) return;
+        finish(d.ok ? d.data : null);
+      };
+      const timer = setTimeout(() => finish(null), timeoutMs || 800);
+      window.addEventListener('message', onMsg);
+      try { window.postMessage({ __sim: 'req', id, type, payload: payload || {} }, '*'); } catch (err) { finish(null); }
+    });
+  }
+  function reportWalletToBg() {
+    const m = window.SteamSeller && window.SteamSeller.meta;
+    if (!m) return;
+    bgSend('sim:wallet', { currency: m.currency_code, priceUnit: m.price_unit });
+  }
+  function reportInventoryToBg() {
+    const map = new Map();
+    items.forEach((it) => {
+      if (!it || it.sellable === false || !it.name) return;
+      const k = String(it.appid) + '|' + it.name;
+      if (!map.has(k)) map.set(k, { appid: String(it.appid), name: String(it.name) });
+    });
+    if (map.size) bgSend('sim:inventory', { items: Array.from(map.values()) });
+  }
+
   // v1.1.5：自动化抓不全时的有限自愈。引擎内部已续抓 4 轮（累计 60s），仍失败多为
   // 持续限流；这里再退避一段时间后自动补抓，最多 AUTO_RESUME_MAX 次，命中缓存只请求
   // 未取到的件。用户点「停止」会置 abortAutoResume 取消定时器；换库存会重置计数。
@@ -2045,20 +2078,43 @@
     const targets = items.filter((i) => i.sellable !== false);
     // 优先级：当前展示（可视筛选后）的种先抓 —— 首屏卡片几秒内出价
     const prioKeys = Array.from(new Set(shownItems().map((i) => String(i.appid) + '|' + i.name)));
-    log(T(`抓取 ${targets.length} 件底价…（搜索低命中早停 / orderbook 并发提速 / 可视卡片优先，可停止）`,
-      `Fetching prices for ${targets.length} items… (early-stop search / parallel orderbook / visible cards first, Stop to abort)`));
+    reportWalletToBg();
+    bgSend('sim:busy', { on: true });
+    let seeded = 0;
+    try {
+      const bgResp = await bgSend('sim:getPrices', {}, 600);
+      if (bgResp && bgResp.prices && window.SteamSeller.seedPrices) {
+        seeded = window.SteamSeller.seedPrices(bgResp.prices);
+      }
+    } catch (e) { /* 无后台/未授权时静默降级 */ }
+    if (seeded) log(T(`已载入后台缓存 ${seeded} 条底价（命中项 0 请求直接出价）`,
+      `Loaded ${seeded} background-cached prices (cache hits cost 0 requests)`));
+    log(T(`抓取 ${targets.length} 件底价…（orderbook 并发直查 / 可视卡片优先，可随时停止或切换分类）`,
+      `Fetching prices for ${targets.length} items… (parallel orderbook / visible cards first, Stop or switch category anytime)`));
     let last = 0;
     $('price').textContent = T('抓底价 ', 'Fetching ') + '0/' + targets.length;
-    showProgress(L('抓取 ') + L('件底价…'), 0);
+    showProgress(L('抓取 ') + L('件底价…'), null);
     const myPromise = (async () => {
       try {
         // 仅对可售物品请求底价；不可售物品保留在 items 中供面板按开关显示，但绝不提交。
         // fetchPrices 原地修改对象，targets 与 items 共享同一引用，无需重新赋值。
-        await window.SteamSeller.fetchPrices(targets, 6, (done, total, ref) => {
+        await window.SteamSeller.fetchPrices(targets, 4, (done, total, ref, meta) => {
           if (myToken !== priceRunToken) return;
           if (ref) patchCardPrice(ref);
           else patchAllPricedCards();
           const now = Date.now();
+          if (meta && meta.waitingMs) {
+            const sec = Math.max(1, Math.ceil(Number(meta.waitingMs) / 1000));
+            $('price').textContent = T('抓底价 ', 'Fetching ') + done + '/' + total;
+            showProgress(T('底价进度 ', 'Price progress ') + done + '/' + total +
+              T(` · 限流冷却，${sec} 秒后自动重试…`, ` · rate-limited, retrying in ${sec}s…`), null);
+            if (now - last > 1200) {
+              last = now;
+              log(T(`Steam 限流冷却中，${sec} 秒后自动重试（已取 ${done}/${total}）`,
+                `Steam rate-limited; retrying in ${sec}s (${done}/${total} priced)`));
+            }
+            return;
+          }
           if (done === total || now - last > 1200) {
             last = now;
             $('price').textContent = T('抓底价 ', 'Fetching ') + done + '/' + total;
@@ -2108,7 +2164,10 @@
     try {
       return await myPromise;
     } finally {
-      if (activePricePromise === myPromise) activePricePromise = null;
+      if (activePricePromise === myPromise) {
+        activePricePromise = null;
+        bgSend('sim:busy', { on: false });
+      }
       if (myToken === priceRunToken) {
         hideProgress();
         $('price').textContent = L('抓底价');

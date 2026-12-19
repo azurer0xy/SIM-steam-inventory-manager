@@ -16,6 +16,13 @@
   "host_permissions": [
     "*://steamcommunity.com/*"
   ],
+  "permissions": [
+    "storage",
+    "alarms"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
   "action": {
     "default_title": "__MSG_actionTitle__",
     "default_popup": "popup.html",
@@ -26,6 +33,24 @@
     }
   },
   "content_scripts": [
+    {
+      "matches": [
+        "*://steamcommunity.com/*"
+      ],
+      "exclude_matches": [
+        "*://steamcommunity.com/login/*",
+        "*://steamcommunity.com/login",
+        "*://steamcommunity.com/openid/*",
+        "*://steamcommunity.com/oauth/*",
+        "*://steamcommunity.com/sharedfiles/*"
+      ],
+      "js": [
+        "bridge.js"
+      ],
+      "world": "ISOLATED",
+      "run_at": "document_start",
+      "all_frames": false
+    },
     {
       "matches": [
         "*://steamcommunity.com/*"

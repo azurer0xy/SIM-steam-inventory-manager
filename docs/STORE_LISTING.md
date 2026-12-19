@@ -53,9 +53,9 @@
 
 > To let a Steam user list multiple items from their own Steam Community Market inventory for sale in one controlled batch, using current market prices, entirely inside the steamcommunity.com page with no external service.
 
-**Permission justification**（针对 `*://steamcommunity.com/*`）
+**Permission justification**
 
-> This single host permission is required to inject the content script into steamcommunity.com and to call Steam's same-origin endpoints (/inventory, /market/orderbook, /market/priceoverview, /market/sellitem) using the page's existing session. No other origins, tabs, history, downloads or device capabilities are accessed.
+> `*://steamcommunity.com/*` is required to inject the panel, relay messages, and call Steam's endpoints (/inventory, /market/orderbook, /market/priceoverview, /market/sellitem) from both the page and the background service worker using the browser's existing session. `storage` keeps the local background price cache and settings in chrome.storage.local; `alarms` periodically refreshes cached lowest prices. No other origins, tabs, history, downloads or device capabilities are accessed.
 
 **Are you using remote code?**
 
@@ -90,7 +90,7 @@ What it does:
 - Select multiple cards and list them in one batch, or sell a single stack from its card. Listings are submitted serially with a safety delay between items; a confirmation dialog and a Stop button keep you in control.
 - Progressive rendering: prices light up card by card as they arrive, with a progress counter and a plain-text log.
 
-SIM only activates on steamcommunity.com. It contains no remote code, no analytics, no telemetry and no advertising. Price data is cached locally in sessionStorage for at most five minutes and is discarded when the tab closes. See the privacy policy for full details.
+SIM only activates on steamcommunity.com. It contains no remote code, no analytics, no telemetry and no advertising. Page prices are cached locally in sessionStorage for at most five minutes; an optional background worker keeps a local chrome.storage.local cache of item names and lowest prices for the most recently loaded category so prices can appear instantly next time. Everything stays on your device. See the privacy policy for full details.
 
 Source code and issue tracker: https://github.com/azurer0xy/SIM-steam-inventory-manager
 
@@ -111,7 +111,7 @@ SIM 不需要后端或桥接程序：面板直接注入 steamcommunity.com 页�
 - 多选卡片一键批量出售，或从卡片单独出售某一种；上架请求逐件串行发送、每件有安全间隔，浏览器确认对话框与「停止」按钮随时可控。
 - 渐进渲染：价格逐件到手就实时点亮卡片，按钮显示进度，日志逐行播报结果。
 
-SIM 仅在 steamcommunity.com 生效，不含远程代码、统计、遥测或广告。价格缓存只存在 sessionStorage 中，最长 5 分钟，关闭标签页即清除。
+SIM 仅在 steamcommunity.com 生效，不含远程代码、统计、遥测或广告。页面价格缓存存在 sessionStorage 中，最长 5 分钟；可选后台会把你最近加载分类的物品名与最低价缓存在本地 chrome.storage.local，方便下次打开时快速出价，数据不会离开本机。
 
 源码与问题反馈：https://github.com/azurer0xy/SIM-steam-inventory-manager
 注意：上架需要已开通社区市场权限的 Steam 账号；SIM 不会绕过任何 Steam 限制、交易暂挂或冷却，所有出售都需你点击并确认。
@@ -145,10 +145,10 @@ How to test (a Steam account with Community Market access is required; we cannot
 6. The log shows per-item results and a final success/failure/skipped summary.
 
 Scope and safety notes:
-- The extension activates only on steamcommunity.com (single host permission); all requests are same-origin Steam endpoints and use the page's existing session. No API keys, tokens, credentials, cookies or personal data are read, stored, exported or transmitted to any third party.
-- There is no remotely hosted code: all JS is inside the package (Manifest V3). No analytics, telemetry, advertising or background network activity.
-- Only price data is cached locally in sessionStorage with a 5-minute TTL; it is cleared when the tab closes.
+- The extension activates only on steamcommunity.com; all requests go to Steam endpoints and use the browser's existing session. No API keys, tokens, credentials, cookies or personal data are read, stored, exported or transmitted to any third party.
+- There is no remotely hosted code: all JS is inside the package (Manifest V3). No analytics, telemetry or advertising.
+- Page prices are cached locally in sessionStorage with a 5-minute TTL (cleared when the tab closes). The optional background service worker stores the latest loaded item names, wallet currency and lowest prices in chrome.storage.local so prices can appear instantly; it pauses during manual fetches, on login expiry and after rate limits. Nothing leaves the local device.
 - Nothing is listed automatically: every sale needs an explicit click plus confirmation. Listing requests are serial with a safety delay. The extension does not bypass Steam market restrictions, trade holds or cooldowns.
 - Source, changelog, privacy policy and issue tracker: https://github.com/azurer0xy/SIM-steam-inventory-manager ; https://github.com/azurer0xy/SIM-steam-inventory-manager/blob/main/docs/PRIVACY.md
-- Verified with 49 engine stress tests, 11 simulation scenarios, 9 real-browser e2e suites, and 3 rounds of real listings on a live Steam account.
+- Verified with 74 engine stress tests, 11 simulation scenarios, real-browser e2e suites, and real listings on a live Steam account.
 ```

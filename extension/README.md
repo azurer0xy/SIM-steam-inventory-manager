@@ -3,6 +3,7 @@
 **Microsoft Edge 加载项 / Add-ons：** [简体中文](https://microsoftedge.microsoft.com/addons/detail/lhpdegggfikmhhimiecllojedddpldbf?hl=zh-CN) · [English](https://microsoftedge.microsoft.com/addons/detail/lhpdegggfikmhhimiecllojedddpldbf?hl=en-US)
 
 当前版本 **v1.3 正式版**（整合 v1.4–v1.9 功能，并完成底价抓取提速、非阻塞选择/上架与价格排序）。
+**v1.3 修订（覆盖原 v1.3，版本号不变）**：修复真实 Steam `/market/orderbook` 的 `{data:{success,data}}` 包装响应解析，解决底价抓取卡 0 进度；搜索扫描改为显式 opt-in（Steam 搜索接口当前返回 404），默认走并发 orderbook 直查；接入 MV3 后台 Service Worker 静默缓存底价（仅 orderbook、`chrome.storage.local`、`alarms`、与页面抓价互斥、按最新分类替换清单，页面抓价自动合并缓存命中零请求）；登录探测禁用陈旧缓存，请求增加 15s 超时保护。
 **v1.10（1.3 正式版：抓价提速与非阻塞流程）**：搜索扫描与 orderbook 并发（搜索最多先手 120ms，不再阻塞首屏）；orderbook 并发 4→6、间隔 150→70ms 自适应（每 4 次有效成功降 20ms）；429 不再提前结束整轮，新增 2.5s 突发窗口避免并发 429 把 penalty 叠满，续抓冷却缩短为引擎 1.2/2.5/4s + 面板 3/6s。底价抓取中：卡片逐件实时刷新价格（修复缓存命中不刷新与重复抓价不更新），已取到价物品可立即勾选/打开确认窗/确认上架（确认出售先中止抓价）；库存分类下拉框不再被锁，切换分类立即中断旧抓价、等待收口并加载新分类库存/底价；在途 429/成功结果在 stop 后不再落账。待售物品栏新增排序：默认入库 / 价格从高到低 / 从低到高。新增 `test_v110_e2e.py`（20 checks）与引擎回归，更新版本元数据为 1.3 正式版。
 
 **v1.3 Beta（检查更新可靠性修复）**：检查更新改为优先读取仓库 `version.json`（不占 GitHub API 配额，避开匿名 API 限流），失败时按 Releases 列表 → Tags 回退；修复原 `releases/latest` 忽略预发行版、版本比较不识别 `-beta` 后缀、Tags 只取第一条而非最高版本的问题；当前为预发行版时明确提示可能不稳定，并给出 v1.2 正式版入口；补齐中英文预发行提示。
