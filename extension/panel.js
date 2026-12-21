@@ -987,11 +987,13 @@
   let detailCtx = null; // 当前详情弹窗 { stack, data, loading }
   let sideTab = 'account';
   let sideOpen = false;
-  let arbState = { loading: false, rows: [], ts: 0, error: '', minVolume: 0, platform: 'all', providers: [] };
+  let arbState = { loading: false, rows: [], ts: 0, error: '', dtError: '', minVolume: 0, platform: 'all', providers: [] };
   const DETAIL_CACHE = new Map();
   let accountRemote = { loading: false, items: [], error: '', ts: 0, total: 0 };
   let accountSnap = null;
   let historyFilter = 'all';
+  let dtKey = '';
+  try { dtKey = localStorage.getItem('sim_steamdt_key') || ''; } catch (e) { dtKey = ''; }
   { const vm = (window.SteamSeller && window.SteamSeller.meta) || {};
     const ch = vm.channel ? (' ' + String(vm.channel).charAt(0).toUpperCase() + String(vm.channel).slice(1)) : '';
     $('ver').textContent = 'v' + (vm.version || '1.5') + ch; }
@@ -1182,6 +1184,13 @@
     ['底价', 'Lowest'], ['未压价', 'No undercut'],
     ['仅显示收藏', 'Favorites only'], ['显示全部物品', 'All items'],
     ['停止当前操作', 'Stop current operation'], ['打开确认上架弹窗', 'Open confirm listings dialog'],
+    ['第三方聚合 API', 'Third-party aggregation API'], ['SteamDT 免费申请 Key ↗', 'Get free SteamDT key ↗'],
+    ['粘贴 SteamDT API Key', 'Paste SteamDT API key'], ['已配置（留空保持不变）', 'Configured (leave blank to keep)'],
+    ['保存', 'Save'], ['清除', 'Clear'],
+    ['已启用：SteamDT 批量查询 BUFF / 悠悠有品价格（CS2），按汇率换算至钱包币种后计算比例。', 'Enabled: SteamDT batch quotes BUFF / UU prices (CS2), converted to wallet currency for ratios.'],
+    ['未配置 Key：当前仅显示 Skinport / Market.CSGO / Waxpeer；配置后增加 BUFF / 悠悠(UU) 报价与成交量。', 'No key: showing Skinport / Market.CSGO / Waxpeer only; add a key for BUFF / UU quotes and volume.'],
+    ['请输入 SteamDT API Key', 'Enter SteamDT API key'],
+    ['BUFF / 悠悠有品(UU) · ', 'BUFF / UU · '],
   ];
   let lang = (() => { try { return localStorage.getItem('sim_lang') === 'en' ? 'en' : 'zh'; } catch (e) { return 'zh'; } })();
   let logExpanded = false;  // 日志展开态（提前声明，供初始化 applyLang 使用）
@@ -3422,7 +3431,7 @@
   });
 
   // ===== v1.5 Beta：头像旁账号抽屉（账号 / 交易记录 / 倒余额 / 收藏） =====
-  const PLATFORM_NAMES = { skinport: 'Skinport', marketcsgo: 'Market.CSGO', waxpeer: 'Waxpeer', buff: 'BUFF', uu: 'UU' };
+  const PLATFORM_NAMES = { skinport: 'Skinport', marketcsgo: 'Market.CSGO', waxpeer: 'Waxpeer', buff: 'BUFF163', uu: '悠悠有品(UU)', c5: 'C5Game' };
   function platformLabel(id) {
     return String(id || '').split('+').map((x) => PLATFORM_NAMES[x] || x).filter(Boolean).join(' / ');
   }
@@ -3559,7 +3568,17 @@
             <div class="ratio ${cls}">${r.ratio.toFixed(1)}%</div>
           </div>`; }).join('')
         : `<div class="empty">${esc(arbState.ts ? L('没有匹配的外部平台报价（可能该钱包币种或游戏暂不被支持）') : L('点击刷新获取倒余额参考'))}</div>`));
+    const dtConfigured = !!dtKey;
+    const dtBox = `<div class="acct-card" style="margin-bottom:7px;display:block">
+      <div style="display:flex;align-items:center;gap:6px;justify-content:space-between"><b style="color:#fff;font-size:11.5px">BUFF / 悠悠有品(UU) · ${esc(L('第三方聚合 API'))}</b><a href="https://doc.steamdt.com/6279815m0" target="_blank" rel="noopener" style="color:#66c0f4;font-size:10px">${esc(L('SteamDT 免费申请 Key ↗'))}</a></div>
+      <div class="sfilter" style="margin:6px 0 0">
+        <input id="arbdtkey" type="password" autocomplete="off" placeholder="${esc(dtConfigured ? L('已配置（留空保持不变）') : L('粘贴 SteamDT API Key'))}" style="flex:1;min-width:120px">
+        <button class="smini" id="arbdtsave">${esc(L('保存'))}</button>${dtConfigured ? `<button class="smini" id="arbdtclear">${esc(L('清除'))}</button>` : ''}
+      </div>
+      <div class="fee-note" style="margin-top:4px">${esc(dtConfigured ? L('已启用：SteamDT 批量查询 BUFF / 悠悠有品价格（CS2），按汇率换算至钱包币种后计算比例。') : L('未配置 Key：当前仅显示 Skinport / Market.CSGO / Waxpeer；配置后增加 BUFF / 悠悠(UU) 报价与成交量。'))}</div>
+    </div>`;
     $('sidebody').innerHTML = `
+      ${dtBox}
       <div class="sfilter">
         <span>${esc(L('平台'))}</span><select id="arbplat">${platOpts}</select>
         <span>${esc(L('成交量'))}</span><select id="arbminvol">
@@ -3572,11 +3591,27 @@
       </div>
       <div class="fee-note" style="margin-bottom:6px">${esc(T('比例 = Steam 卖家到手价 ÷ 外部购买平台价格；绿色 ≥100% 表示理论上可倒余额（未计充值/提现损耗、库存流动性与平台手续费差异）。', 'Ratio = Steam net proceeds ÷ external buy price; green ≥100% means theoretical balance arbitrage (excludes top-up/withdrawal costs, liquidity and platform fee differences).'))}</div>
       <div class="arbrow" style="background:#16202d;color:#8fb8d4;border-color:#2a475e"><span>${esc(L('物品'))}</span><span style="text-align:right">${esc(L('平台'))}</span><span style="text-align:right">${esc(L('平台价'))}</span><span style="text-align:right">${esc(L('Steam 到手'))}</span><span style="text-align:right">${esc(L('比例'))}</span></div>
+      ${arbState.dtError ? `<div class="empty" style="color:#f0c36a;padding:8px">${esc(arbState.dtError)}</div>` : ''}
       ${listHtml}
-      <div class="fee-note" style="margin-top:8px">${esc(T('外部报价来自已接入的公开批量 API（Skinport / Market.CSGO / Waxpeer）。UU / BUFF 需登录授权接口，如后续接入将复用同一平台适配层。', 'External quotes come from connected public bulk APIs (Skinport / Market.CSGO / Waxpeer). UU / BUFF require authorized login APIs and will reuse the same adapter layer when available.'))}${meta.currency_name ? ' · ' + esc(String(meta.currency_name)) : ''}${arbState.ts ? ' · ' + esc(new Date(arbState.ts).toLocaleTimeString()) : ''}</div>`;
+      <div class="fee-note" style="margin-top:8px">${esc(T('外部报价来自 SteamDT 第三方聚合 API（BUFF / 悠悠有品，需填写免费 API Key）与公开批量 API（Skinport / Market.CSGO / Waxpeer）；BUFF/UU 为 CNY 报价并按汇率换算至钱包币种。数据仅供参考，未计充值/提现损耗与平台手续费差异。', 'External quotes come from SteamDT third-party aggregation (BUFF / UU, free API key required) and public bulk APIs (Skinport / Market.CSGO / Waxpeer); BUFF/UU are CNY quotes converted to wallet currency. Reference only; excludes top-up/withdrawal costs and fee differences.'))}${meta.currency_name ? ' · ' + esc(String(meta.currency_name)) : ''}${arbState.ts ? ' · ' + esc(new Date(arbState.ts).toLocaleTimeString()) : ''}</div>`;
     const ap = $('arbplat'); if (ap) ap.addEventListener('change', () => { arbState.platform = ap.value; renderSide(); });
     const av = $('arbminvol'); if (av) av.addEventListener('change', () => { arbState.minVolume = Number(av.value) || 0; renderSide(); });
     const ag = $('arbgo'); if (ag) ag.addEventListener('click', () => loadArbData());
+    const ds = $('arbdtsave'); if (ds) ds.addEventListener('click', () => {
+      const inp = $('arbdtkey');
+      const k = inp ? String(inp.value || '').trim() : '';
+      if (!k) { if (!dtKey) arbState.error = '请输入 SteamDT API Key'; renderSide(); return; }
+      dtKey = k;
+      try { localStorage.setItem('sim_steamdt_key', dtKey); } catch (e) {}
+      arbState.rows = []; arbState.ts = 0; arbState.dtError = '';
+      loadArbData();
+    });
+    const dc = $('arbdtclear'); if (dc) dc.addEventListener('click', () => {
+      dtKey = '';
+      try { localStorage.removeItem('sim_steamdt_key'); } catch (e) {}
+      arbState.rows = []; arbState.dtError = ''; arbState.ts = 0;
+      renderSide();
+    });
   }
   async function loadArbData() {
     if (arbState.loading) return;
@@ -3584,7 +3619,7 @@
     const meta = window.SteamSeller.meta || {};
     const sellable = items.filter((it) => it && it.sellable !== false && it.lowest > 0 && it.name);
     if (!sellable.length) { arbState.rows = []; arbState.error = '请先抓取库存与底价'; arbState.ts = Date.now(); renderSide(); return; }
-    arbState.loading = true; arbState.error = ''; renderSide();
+    arbState.loading = true; arbState.error = ''; arbState.dtError = ''; renderSide();
     try {
       const byApp = new Map();
       sellable.forEach((it) => {
@@ -3593,8 +3628,13 @@
         byApp.get(a).add(it.name);
       });
       const apps = Array.from(byApp.entries()).slice(0, 12);
+      const cs2Names = Array.from(new Set(sellable.filter((it) => String(it.appid) === '730').map((it) => it.name)));
+      const dtPromise = (dtKey && cs2Names.length)
+        ? bgSend('sim:dt-prices', { apiKey: dtKey, names: cs2Names, currencyName: meta.currency_name || 'CNY', priceUnit: meta.price_unit || 100 }, 15000).catch((e) => ({ ok: false, error: humanErr(e), prices: {}, providers: [] }))
+        : Promise.resolve(null);
       const responses = await Promise.all(apps.map(([appid, set]) =>
         bgSend('sim:tp-prices', { appid: appid, currencyName: meta.currency_name || 'USD', priceUnit: meta.price_unit || 100, names: Array.from(set) }, 9000).catch(() => null)));
+      const dtResp = await dtPromise;
       const pmap = {};
       const provAll = [];
       responses.forEach((r) => {
@@ -3602,16 +3642,47 @@
         if (r.prices) Object.keys(r.prices).forEach((k) => { pmap[k] = r.prices[k]; });
         if (Array.isArray(r.providers)) r.providers.forEach((p) => { if (p && p.id) provAll.push(p); });
       });
+      let dtError = '';
+      if (dtResp) {
+        if (dtResp.ok) {
+          if (Array.isArray(dtResp.providers)) dtResp.providers.forEach((p) => { if (p && p.id) provAll.push(p); });
+        } else {
+          dtError = dtResp.error === 'fx_missing' ? 'SteamDT 报价为 CNY，缺少当前钱包币种汇率，无法换算'
+            : /API Key|auth/i.test(String(dtResp.error || '')) ? 'SteamDT API Key 无效或未授权，请检查后重试'
+            : ('SteamDT 第三方报价失败：' + String(dtResp.error || ''));
+        }
+      }
+      arbState.dtError = dtError;
+      const quoteMap = {};
+      sellable.forEach((it) => {
+        const p = window.SteamSeller.plan([it], { priceMode: 'undercut', undercut: 0 })[0];
+        if (p && p.ok) quoteMap[String(it.appid) + '|' + it.name] = p;
+      });
       const rows = [];
       sellable.forEach((it) => {
         const e = pmap[String(it.appid) + '|' + it.name];
-        if (!e || !(Number(e.p) > 0)) return;
-        const p = window.SteamSeller.plan([it], { priceMode: 'undercut', undercut: 0 })[0];
-        if (!p || !p.ok) return;
+        const p = quoteMap[String(it.appid) + '|' + it.name];
+        if (!e || !(Number(e.p) > 0) || !p) return;
         rows.push({ name: it.name, appid: it.appid, icon: it.icon_thumb || it.icon_url || '', lowest: it.lowest, received: p.received,
           extPrice: Number(e.p), src: e.src || '', volume: Number(it.volume || e.v || 0), ttl: e.ttl || 0,
           ratio: p.received / Number(e.p) * 100 });
       });
+      if (dtResp && dtResp.ok && dtResp.prices) {
+        sellable.forEach((it) => {
+          if (String(it.appid) !== '730') return;
+          const dt = dtResp.prices[String(it.name)] || dtResp.prices[it.name];
+          const p = quoteMap[String(it.appid) + '|' + it.name];
+          if (!dt || !p) return;
+          ['buff', 'uu', 'c5'].forEach((pid) => {
+            const pe = dt[pid];
+            if (!pe || !(Number(pe.p) > 0)) return;
+            rows.push({ name: it.name, appid: it.appid, icon: it.icon_thumb || it.icon_url || '', lowest: it.lowest, received: p.received,
+              extPrice: Number(pe.p), src: pid, volume: Number(pe.v || it.volume || 0), ttl: 0,
+              native: pe.native, nativeCurrency: pe.native_currency,
+              ratio: p.received / Number(pe.p) * 100 });
+          });
+        });
+      }
       rows.sort((a, b) => b.ratio - a.ratio);
       arbState.rows = rows;
       const uniqProv = {}; provAll.forEach((p) => { uniqProv[p.id] = p; });

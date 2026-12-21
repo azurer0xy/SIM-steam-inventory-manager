@@ -36,7 +36,7 @@ A quick look at the three main surfaces. Click an image to open the full-size ve
 - **Non-blocking workflow** — select and list already-priced items before a fetch reaches 100%; the fetch stops cleanly when you confirm a sale.
 - **Prices stay fresh** — fetched lows are written to `sessionStorage` immediately (5-minute TTL) and missing items auto-resume with short backoff.
 - **Flexible pricing** — undercut the current lowest listing, edit prices per row in the confirm dialog, or set a minimum received; the secondary **Pricing** panel previews initial low → listing price → Steam/publisher fees → seller net with a unified engine calculation.
-- **v1.5 asset desk** — card **Details** opens market-style quotes (change, highest buy order, listings, daily volume, SVG history); avatar-side **Account drawer** shows wallet/account stats, local sales ledger and Steam history sync, and a **Balance flip** tab ranking Steam net ÷ external platform price with volume/platform filters; favorites persist locally; **Floating / Fullscreen** modes adapt grid density; geometric accents and charts enrich the UI. The old main-UI pause button is removed now that pricing is fast.
+- **v1.5 asset desk** — card **Details** opens market-style quotes (change, highest buy order, listings, daily volume, SVG history); avatar-side **Account drawer** shows wallet/account stats, local sales ledger and Steam history sync, and a **Balance flip** tab ranking Steam net ÷ external platform price with volume/platform filters; optional **SteamDT** third-party aggregation adds **BUFF163 / 悠悠有品(UU)** quotes (free API key entered locally; CNY quotes converted to wallet currency) alongside Skinport / Market.CSGO / Waxpeer; favorites persist locally; **Floating / Fullscreen** modes adapt grid density; geometric accents and charts enrich the UI. The old main-UI pause button is removed now that pricing is fast.
 - **Sort & sell** — sort items by default inventory order or price (high/low); sell one stack or multiple stacks through a compact confirmation dialog, submitted serially and stoppable anytime.
 - **Bilingual UI** — switch English / 中文 inside the panel; dialogs, tooltips, logs and update notices are fully localized.
 - **Update check** — reads the repository `version.json` first (Releases/Tags fallback) with clear stable / pre-release guidance.
@@ -113,7 +113,7 @@ See [`extension/README.md`](extension/README.md) for full features and parameter
 - **流程不阻塞** —— 底价未到 100% 时也可勾选、确认并上架已有底价的物品；确认出售会自动中止未完成抓价
 - **价格不丢不旧** —— 底价实时写入 `sessionStorage`（5 分钟 TTL），未抓完自动短冷却续抓
 - **灵活定价** —— 在最低价基础上压价、确认窗逐行改价与 ± 微调，或设置最低到手价；出售二级面板统一展示初始最低价、上架挂牌价、Steam 手续费、发行商费与卖家到手价
-- **v1.5 资产中控台** —— 卡片「详情」查看市场行情（涨跌、最高求购价、挂单/成交量、SVG 走势）；头像旁抽屉查看账号、成交台账、Steam 历史同步与倒余额比例排行；支持收藏、浮窗/全屏切换与更丰富的几何图形 UI；移除主界面过时的暂停按钮
+- **v1.5 资产中控台** —— 卡片「详情」查看市场行情（涨跌、最高求购价、挂单/成交量、SVG 走势）；头像旁抽屉查看账号、成交台账、Steam 历史同步与倒余额比例排行（可选填写 SteamDT 第三方 API Key 接入 BUFF / 悠悠有品(UU)，与 Skinport / Market.CSGO / Waxpeer 同表对比）；支持收藏、浮窗/全屏切换与更丰富的几何图形 UI；移除主界面过时的暂停按钮
 - **排序与上架** —— 待售物品支持默认入库 / 价格从高到低 / 从低到高排序；单种或多选上架均在确认窗核对后逐件串行提交，可随时停止
 - **完整双语** —— 面板内切换 English / 中文，弹窗、提示、日志与更新通知均已本地化
 - **检查更新** —— 优先读取仓库 `version.json`（失败回退 Releases / Tags），正式版与预发行版分别明确提示

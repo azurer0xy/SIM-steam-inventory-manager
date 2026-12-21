@@ -4,7 +4,7 @@ Last updated: 2026-12-19
 
 ## 摘要（中文）
 
-SIM 是一个开源浏览器扩展，只在 `steamcommunity.com` 范围内运行。**不收集、不存储、不传输任何个人信息给第三方**；没有账号体系、没有遥测、没有统计分析、没有广告、没有远程代码。为加速底价抓取，扩展会向 Skinport、Market.CSGO、Waxpeer 的公开价格列表接口发送只含 appid 与币种的匿名只读请求（不带 Cookie、账号信息或物品名），匹配在本地完成。页面内价格缓存存于浏览器 `sessionStorage`（含时间戳、5 分钟过期），关闭标签页即清除；可选的 MV3 后台 Service Worker 会把你最近一次加载的物品清单（appid、物品名）、钱包币种与底价缓存存于浏览器本地 `chrome.storage.local`，仅用于下次打开面板时提前给出底价，数据不会离开本机浏览器。Steam 市场请求发往 `steamcommunity.com` 的 Steam 端点并复用浏览器已有的 Steam 登录态；扩展不读取、不导出、不上传 Cookie 或会话令牌。所有上架操作都需要你手动点击并在浏览器确认对话框中确认。
+SIM 是一个开源浏览器扩展，只在 `steamcommunity.com` 范围内运行。**不收集、不存储、不传输任何个人信息给第三方**；没有账号体系、没有遥测、没有统计分析、没有广告、没有远程代码。为加速底价抓取，扩展会向 Skinport、Market.CSGO、Waxpeer 的公开价格列表接口发送只含 appid 与币种的匿名只读请求（不带 Cookie、账号信息或物品名），匹配在本地完成。若你主动在倒余额抽屉填写第三方 SteamDT API Key，扩展会把该 Key 与当前 CS2 物品的 market_hash_name 发送到 SteamDT 开放平台以获取 BUFF / 悠悠有品(UU) 报价，并通过 open.er-api.com 获取 CNY 汇率；Key 只保存在本机 localStorage，可随时在抽屉清除，不填写则不会发起任何 SteamDT 请求。页面内价格缓存存于浏览器 `sessionStorage`（含时间戳、5 分钟过期），关闭标签页即清除；可选的 MV3 后台 Service Worker 会把你最近一次加载的物品清单（appid、物品名）、钱包币种与底价缓存存于浏览器本地 `chrome.storage.local`，仅用于下次打开面板时提前给出底价，数据不会离开本机浏览器。Steam 市场请求发往 `steamcommunity.com` 的 Steam 端点并复用浏览器已有的 Steam 登录态；扩展不读取、不导出、不上传 Cookie 或会话令牌。所有上架操作都需要你手动点击并在浏览器确认对话框中确认。
 
 ## Data collection and use
 
@@ -25,7 +25,7 @@ SIM does **not** collect, read, store, or transmit personal information to any t
 
 ## Permissions
 
-- `host_permissions: ["*://steamcommunity.com/*", "https://api.skinport.com/*", "https://market.csgo.com/*", "https://api.waxpeer.com/*"] — inject the panel, relay messages, call Steam endpoints, and fetch public price lists from the background worker.
+- `host_permissions: ["*://steamcommunity.com/*", "https://api.skinport.com/*", "https://market.csgo.com/*", "https://api.waxpeer.com/*", "https://open.steamdt.com/*", "https://open.er-api.com/*"] — inject the panel, relay messages, call Steam endpoints, fetch public price lists from the background worker, and (only when the user saves a SteamDT API key) query SteamDT third-party BUFF/UU quotes plus CNY FX rates.
 - `storage` — keep the local background price cache and settings in `chrome.storage.local`.
 - `alarms` — wake the background service worker periodically to refresh cached prices.
 - No other origins, tabs, history, downloads, or device capabilities are accessed.

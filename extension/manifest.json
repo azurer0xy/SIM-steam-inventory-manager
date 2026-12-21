@@ -17,7 +17,9 @@
     "*://steamcommunity.com/*",
     "https://api.skinport.com/*",
     "https://market.csgo.com/*",
-    "https://api.waxpeer.com/*"
+    "https://api.waxpeer.com/*",
+    "https://open.er-api.com/*",
+    "https://open.steamdt.com/*"
   ],
   "permissions": [
     "storage",

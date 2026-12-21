@@ -84,8 +84,9 @@ def main():
           "manifest 最小权限（仅 storage/alarms，无 activeTab/scripting）")
     hosts = set(manifest.get("host_permissions", []))
     check(hosts == {"*://steamcommunity.com/*", "https://api.skinport.com/*",
-                    "https://market.csgo.com/*", "https://api.waxpeer.com/*"},
-          "host_permissions 仅 Steam + 三个公开批量价源")
+                    "https://market.csgo.com/*", "https://api.waxpeer.com/*",
+                    "https://open.steamdt.com/*", "https://open.er-api.com/*"},
+          "host_permissions 仅 Steam + 三个公开批量价源 + 可选 SteamDT/汇率")
     check(all((ROOT / v).exists() for v in manifest["icons"].values()), "工具栏图标 16/48/128 齐全")
     check(any(cs.get("world") == "MAIN" for cs in manifest["content_scripts"]), "content script 注入 MAIN world")
 
@@ -136,6 +137,8 @@ def main():
         check("跟随市场最低价" in host.locator("css=#mode option").first.inner_text(),
               "默认定价模式文案为跟随市场最低价")
 
+        host.locator("css=#pricingbtn").click()
+        page.wait_for_timeout(200)
         host.locator("css=#preview").click()
         page.wait_for_timeout(300)
         check("预览完成" in host.locator("css=#log").inner_text(), "预览定价（不提交）")
@@ -149,7 +152,9 @@ def main():
         check("预览完成" in host.locator("css=#log").inner_text(), "固定到手价模式可用")
         host.locator("css=#mode").select_option("undercut")
 
-        # v1.5：出售前先弹确认上架窗，检查后点「上架出售」
+        # v1.5：关闭出售二级面板，再点卡片出售 → 确认上架窗
+        page.keyboard.press("Escape")
+        page.wait_for_timeout(150)
         host.locator("css=.card .sellone").first.click()
         page.wait_for_timeout(200)
         check(host.locator("css=#cmask:not(.hidden)").count() == 1 and
