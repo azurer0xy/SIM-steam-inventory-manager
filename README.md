@@ -7,13 +7,13 @@
 
 **Install from Microsoft Edge Add-ons:** [English](https://microsoftedge.microsoft.com/addons/detail/lhpdegggfikmhhimiecllojedddpldbf?hl=en-US) · [简体中文](https://microsoftedge.microsoft.com/addons/detail/lhpdegggfikmhhimiecllojedddpldbf?hl=zh-CN)
 
-![version](https://img.shields.io/badge/version-1.5-brightgreen)
+![version](https://img.shields.io/badge/version-1.5.1--beta-orange)
 ![platform](https://img.shields.io/badge/platform-Chrome%20%7C%20Edge%20%7C%20Firefox-7289da)
 ![manifest](https://img.shields.io/badge/manifest-V3-orange)
 
 **English** · [简体中文](#简体中文)
 
-> **v1.5 — Steam asset control desk** — sell secondary panel with initial price / Steam fee / publisher fee / net breakdown, market-detail modal (24h / 7d / 30d change, 30d range & volume, highest buy order, active listings, daily volume, SVG chart), account drawer (account stats, local sales ledger + fixed Steam history sync), favorites, floating/fullscreen modes, geometric UI accents, background update download, removal of the obsolete main pause button, and a standalone balance-flip reference module (public providers work keyless; optional CSQAQ / SteamDT token stored once locally + synced, see docs/BALANCE_FLIP_MODULE.md).
+> **v1.5.1 Beta — Steam asset control desk (balance-flip complete)** — sell secondary panel with initial price / Steam fee / publisher fee / net breakdown, market-detail modal (24h / 7d / 30d change, 30d range & volume, highest buy order, active listings, daily volume, SVG chart), account drawer (account stats, local sales ledger + fixed Steam history sync), favorites, floating/fullscreen modes, geometric UI accents, background update download, removal of the obsolete main pause button, and a standalone balance-flip reference module (public providers work keyless; optional CSQAQ / SteamDT token stored once locally + synced, see docs/BALANCE_FLIP_MODULE.md).
 
 ---
 
@@ -38,6 +38,7 @@ A quick look at the three main surfaces. Click an image to open the full-size ve
 - **Non-blocking workflow** — select and list already-priced items before a fetch reaches 100%; the fetch stops cleanly when you confirm a sale.
 - **Prices stay fresh** — fetched lows are written to `sessionStorage` immediately (5-minute TTL) and missing items auto-resume with short backoff.
 - **Flexible pricing** — undercut the current lowest listing, edit prices per row in the confirm dialog, or set a minimum received; the secondary **Pricing** panel previews initial low → listing price → Steam/publisher fees → seller net with a unified engine calculation.
+- **v1.5.1 Beta** — balance-flip reference module is fully integrated in the account drawer: three-layer quotes (CSQAQ market-wide, optional SteamDT for inventory CS2 items, keyless Skinport / Market.CSGO / Waxpeer), BUFF / UU / C5 platform and minimum-volume filters, CNY → wallet-currency conversion (including UAH), versioned per-field-timestamp token storage (`chrome.storage.local` + `storage.sync` mirror) with one-time migration, explicit clear, plaintext backup/restore, CSQAQ pagination/rate-limit/cache, concurrent-refresh deduplication, fully localized English/Chinese UI, and regression tests + real-browser E2E.
 - **v1.5 asset desk** — card **Details** opens market-style quotes (24h / 7d / 30d change, 30d range & volume, highest buy order, listings, daily volume, SVG history); avatar-side **Account drawer** shows wallet/account stats, local sales ledger and fixed Steam history sync (correct buy/sell parsing and remote sold proceeds); favorites persist locally; **Floating / Fullscreen** modes adapt grid density; geometric accents and charts enrich the UI. **Check updates** now fetches GitHub metadata via the background service worker and downloads the new zip after confirmation. The old main-UI pause button is removed; the balance-flip reference module is reintroduced as a standalone drawer module (see docs/BALANCE_FLIP_MODULE.md).
 - **Sort & sell** — sort items by default inventory order or price (high/low); sell one stack or multiple stacks through a compact confirmation dialog, submitted serially and stoppable anytime.
 - **Bilingual UI** — switch English / 中文 inside the panel; dialogs, tooltips, logs and update notices are fully localized.
@@ -93,7 +94,7 @@ See [`extension/README.md`](extension/README.md) for full features and parameter
 
 [English](#sim--steam-inventory-manager) · **简体中文**
 
-> **v1.5 —— Steam 资产中控台**：出售二级面板（初始价 / Steam 手续费 / 发行商费 / 到手价明细）、物品市场详情（24h/7日/30日涨跌、30日区间与成交量、最高求购价、挂单数、日成交量、SVG 走势）、头像旁账号抽屉（账号数据、本地成交台账 + 修复后的 Steam 历史同步）、收藏、浮窗/全屏模式与几何图形 UI；检查更新改走后台并支持确认后下载更新包；移除已无意义的主界面暂停按钮；倒余额参考以独立模块重新接入账号抽屉（公共平台免 Key，可选 CSQAQ / SteamDT Token 一次填写、本地 + 同步保存，详见 docs/BALANCE_FLIP_MODULE.md）。
+> **v1.5.1 Beta —— Steam 资产中控台 · 倒余额模块完整版**：出售二级面板（初始价 / Steam 手续费 / 发行商费 / 到手价明细）、物品市场详情（24h/7日/30日涨跌、30日区间与成交量、最高求购价、挂单数、日成交量、SVG 走势）、头像旁账号抽屉（账号数据、本地成交台账 + 修复后的 Steam 历史同步）、收藏、浮窗/全屏模式与几何图形 UI；检查更新改走后台并支持确认后下载更新包；移除已无意义的主界面暂停按钮；倒余额参考以独立模块重新接入账号抽屉（公共平台免 Key，可选 CSQAQ / SteamDT Token 一次填写、本地 + 同步保存，详见 docs/BALANCE_FLIP_MODULE.md）。
 
 ---
 
@@ -118,6 +119,7 @@ See [`extension/README.md`](extension/README.md) for full features and parameter
 - **流程不阻塞** —— 底价未到 100% 时也可勾选、确认并上架已有底价的物品；确认出售会自动中止未完成抓价
 - **价格不丢不旧** —— 底价实时写入 `sessionStorage`（5 分钟 TTL），未抓完自动短冷却续抓
 - **灵活定价** —— 在最低价基础上压价、确认窗逐行改价与 ± 微调，或设置最低到手价；出售二级面板统一展示初始最低价、上架挂牌价、Steam 手续费、发行商费与卖家到手价
+- **v1.5.1 Beta** —— 账号抽屉完整接入倒余额（挂刀）参考模块：CSQAQ 全市场行情（分页 / 限速 / 10 分钟缓存）+ 可选 SteamDT + 公共免 Key 平台三路报价合并，支持 BUFF / UU / C5 / Skinport / Market.CSGO / Waxpeer 与成交量筛选，CNY 汇率换算钱包币种（含 UAH）；Token 版本化本地 + 同步存储、旧配置一次性迁移、清除不被旧值复活、备份/恢复，并发刷新去重；补全英文界面并新增单元测试与真实浏览器 E2E。
 - **v1.5 资产中控台** —— 卡片「详情」查看 Steam 市场行情（24h/7日/30日涨跌、30日区间与成交量、最高求购价、挂单/成交量、SVG 走势）；头像旁抽屉查看账号、成交台账与修复后的 Steam 历史同步；检查更新改由后台请求并支持确认后下载更新包；支持收藏、浮窗/全屏切换与更丰富的几何图形 UI；移除主界面过时的暂停按钮；倒余额参考作为独立抽屉模块接入（详见 docs/BALANCE_FLIP_MODULE.md）
 - **排序与上架** —— 待售物品支持默认入库 / 价格从高到低 / 从低到高排序；单种或多选上架均在确认窗核对后逐件串行提交，可随时停止
 - **完整双语** —— 面板内切换 English / 中文，弹窗、提示、日志与更新通知均已本地化
