@@ -121,7 +121,7 @@ def wait_log(page, text, timeout=12000):
 
 def main():
     manifest = json.loads((ROOT / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest.get("version") == "1.4", "manifest 版本应为 1.4: " + str(manifest.get("version"))
+    assert manifest.get("version") == "1.5", "manifest 版本应为 1.5: " + str(manifest.get("version"))
     results = []
     def check(cond, msg):
         assert cond, msg

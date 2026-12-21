@@ -5,13 +5,13 @@
 
 **Install from Microsoft Edge Add-ons:** [English](https://microsoftedge.microsoft.com/addons/detail/lhpdegggfikmhhimiecllojedddpldbf?hl=en-US) · [简体中文](https://microsoftedge.microsoft.com/addons/detail/lhpdegggfikmhhimiecllojedddpldbf?hl=zh-CN)
 
-![version](https://img.shields.io/badge/version-1.4_stable-brightgreen)
+![version](https://img.shields.io/badge/version-1.5_beta-yellow)
 ![platform](https://img.shields.io/badge/platform-Chrome%20%7C%20Edge%20%7C%20Firefox-7289da)
 ![manifest](https://img.shields.io/badge/manifest-V3-orange)
 
 **English** · [简体中文](#简体中文)
 
-> **v1.4 stable** — multi-platform bulk bottom prices (Skinport / Market.CSGO / Waxpeer) with persistent session cache and precise Steam fallback, multi-tab pricing lease, silent background refresh, faster first price fetch, non-blocking selection/listing and price sorting.
+> **v1.5 Beta — Steam asset control desk** — sell secondary panel with initial price / Steam fee / publisher fee / net breakdown, market-detail modal (24h/7d change, highest buy order, active listings, daily volume, SVG chart), account drawer (account stats, local sales ledger + Steam history sync, balance-flip reference), favorites, floating/fullscreen modes, geometric UI accents, and removal of the obsolete main pause button.
 
 ---
 
@@ -35,7 +35,8 @@ A quick look at the three main surfaces. Click an image to open the full-size ve
 - **Multi-tab & background** — visible-tab lease prevents two inventory tabs from fetching at once; the MV3 service worker keeps refreshing tracked inventories silently in the background and serves cached prices instantly when you open another inventory page.
 - **Non-blocking workflow** — select and list already-priced items before a fetch reaches 100%; the fetch stops cleanly when you confirm a sale.
 - **Prices stay fresh** — fetched lows are written to `sessionStorage` immediately (5-minute TTL) and missing items auto-resume with short backoff.
-- **Flexible pricing** — undercut the current lowest listing, edit prices per row in the confirm dialog, or set a minimum received.
+- **Flexible pricing** — undercut the current lowest listing, edit prices per row in the confirm dialog, or set a minimum received; the secondary **Pricing** panel previews initial low → listing price → Steam/publisher fees → seller net with a unified engine calculation.
+- **v1.5 asset desk** — card **Details** opens market-style quotes (change, highest buy order, listings, daily volume, SVG history); avatar-side **Account drawer** shows wallet/account stats, local sales ledger and Steam history sync, and a **Balance flip** tab ranking Steam net ÷ external platform price with volume/platform filters; favorites persist locally; **Floating / Fullscreen** modes adapt grid density; geometric accents and charts enrich the UI. The old main-UI pause button is removed now that pricing is fast.
 - **Sort & sell** — sort items by default inventory order or price (high/low); sell one stack or multiple stacks through a compact confirmation dialog, submitted serially and stoppable anytime.
 - **Bilingual UI** — switch English / 中文 inside the panel; dialogs, tooltips, logs and update notices are fully localized.
 - **Update check** — reads the repository `version.json` first (Releases/Tags fallback) with clear stable / pre-release guidance.
@@ -87,7 +88,7 @@ See [`extension/README.md`](extension/README.md) for full features and parameter
 
 [English](#sim--steam-inventory-manager) · **简体中文**
 
-> **v1.4 正式版** —— 多平台公共批量底价（Skinport / Market.CSGO / Waxpeer，缓存跨 Service Worker 休眠复用，无覆盖物品走 Steam 精准抓价）、多标签抓价租约、后台静默刷新、首次抓价提速、卡片逐件实时出价、非阻塞选择/上架与价格排序。
+> **v1.5 Beta —— Steam 资产中控台**：出售二级面板（初始价 / Steam 手续费 / 发行商费 / 到手价明细）、物品市场详情（涨跌、最高求购价、挂单数、日成交量、SVG 走势）、头像旁账号抽屉（账号数据、本地成交台账 + Steam 历史同步、倒余额参考）、收藏、浮窗/全屏模式与几何图形 UI；移除已无意义的主界面暂停按钮。
 
 ---
 
@@ -111,7 +112,8 @@ See [`extension/README.md`](extension/README.md) for full features and parameter
 - **多标签与后台** —— 可见标签页租约避免多个库存页同时抓价；MV3 后台静默刷新已记录库存，打开新的库存页直接复用缓存价
 - **流程不阻塞** —— 底价未到 100% 时也可勾选、确认并上架已有底价的物品；确认出售会自动中止未完成抓价
 - **价格不丢不旧** —— 底价实时写入 `sessionStorage`（5 分钟 TTL），未抓完自动短冷却续抓
-- **灵活定价** —— 在最低价基础上压价、确认窗逐行改价与 ± 微调，或设置最低到手价
+- **灵活定价** —— 在最低价基础上压价、确认窗逐行改价与 ± 微调，或设置最低到手价；出售二级面板统一展示初始最低价、上架挂牌价、Steam 手续费、发行商费与卖家到手价
+- **v1.5 资产中控台** —— 卡片「详情」查看市场行情（涨跌、最高求购价、挂单/成交量、SVG 走势）；头像旁抽屉查看账号、成交台账、Steam 历史同步与倒余额比例排行；支持收藏、浮窗/全屏切换与更丰富的几何图形 UI；移除主界面过时的暂停按钮
 - **排序与上架** —— 待售物品支持默认入库 / 价格从高到低 / 从低到高排序；单种或多选上架均在确认窗核对后逐件串行提交，可随时停止
 - **完整双语** —— 面板内切换 English / 中文，弹窗、提示、日志与更新通知均已本地化
 - **检查更新** —— 优先读取仓库 `version.json`（失败回退 Releases / Tags），正式版与预发行版分别明确提示

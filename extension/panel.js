@@ -605,6 +605,155 @@
         .cbox { border-radius:3px; }
         .hd .bsub { display:none; }
       }
+
+      /* ===== v1.5 Beta：几何图形语言 + 全屏模式 + 二级面板/抽屉 ===== */
+      .panel::before { content:""; position:absolute; inset:0; pointer-events:none; opacity:.28;
+        background-image:linear-gradient(135deg, rgba(102,192,244,.08) 25%, transparent 25%),
+          linear-gradient(225deg, rgba(102,192,244,.05) 25%, transparent 25%);
+        background-size:28px 28px, 28px 28px; mask-image:linear-gradient(180deg,#000 0%,transparent 32%); }
+      .panel > * { position:relative; z-index:1; }
+      .hd::after { content:""; position:absolute; right:86px; bottom:0; width:64px; height:2px;
+        background:linear-gradient(90deg,transparent,var(--blue),transparent); opacity:.8; }
+      .panel.full { right:0; bottom:0; width:100vw; max-width:none; height:100vh; max-height:none;
+        border-radius:0; border:0; }
+      .panel.full .body { flex:1; max-height:none; padding:16px 20px 20px; }
+      .panel.full .grid { grid-template-columns:repeat(5,minmax(0,1fr)); max-height:none; }
+      .panel.full .panel-inner { max-width:1500px; margin:0 auto; width:100%; }
+      @media (max-width:900px) { .panel.full .grid { grid-template-columns:repeat(3,minmax(0,1fr)); } }
+      @media (max-width:560px) { .panel.full .grid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+      .modebtn.active { background:#2f5875; color:#fff; border-color:var(--blue); }
+      .acctbtn { width:30px; height:30px; flex:0 0 30px; border-radius:2px; cursor:pointer;
+        background:linear-gradient(135deg,#223247 0%,#2a475e 100%); color:var(--blue);
+        border:1px solid var(--line); font-size:14px; padding:0; display:flex; align-items:center;
+        justify-content:center; box-shadow:inset 0 1px 0 rgba(255,255,255,.08); }
+      .acctbtn:hover { color:#fff; border-color:var(--blue); background:#2a475e; }
+      .status .acct .who { cursor:pointer; }
+      .pricingbtn { background:linear-gradient(180deg,#2c4c66 0%,#20374b 100%) !important;
+        border-color:#3d6a8a !important; color:#dbe9f5 !important; position:relative; overflow:hidden; }
+      .pricingbtn::before { content:""; position:absolute; left:0; top:0; width:0; height:0;
+        border-top:12px solid rgba(102,192,244,.75); border-right:12px solid transparent; }
+      .pricingbtn .pchip { display:inline-block; margin-left:4px; padding:0 4px; border-radius:2px;
+        background:#16202d; color:var(--lime); font-size:10px; font-variant-numeric:tabular-nums; }
+      .card::after { content:""; position:absolute; right:0; bottom:0; width:0; height:0;
+        border-bottom:12px solid rgba(102,192,244,.22); border-left:12px solid transparent;
+        pointer-events:none; }
+      .card .cardacts { display:flex; gap:5px; margin-top:7px; }
+      .card .cardacts .sellone { flex:1; margin-top:0; }
+      .card .cardacts .detailbtn, .card .cardacts .favbtn {
+        flex:0 0 auto; padding:5px 7px; font-size:11px; border-radius:2px; cursor:pointer;
+        border:1px solid #2a475e; background:#1c2d3f; color:#9fbfd6; font-family:inherit; }
+      .card .cardacts .detailbtn:hover, .card .cardacts .favbtn:hover { background:#2a475e; color:#fff; border-color:var(--blue); }
+      .card .cardacts .favbtn.on { color:#f2c94c; border-color:#8a6d1f; background:#2a2416; }
+      .card .mini-metrics { display:flex; gap:4px; margin-top:4px; font-size:9.5px; color:var(--muted); }
+      .card .mini-metrics span { padding:0 4px; border:1px solid #223247; border-radius:2px; background:#101a25; }
+      .status .acct .sub .geo-dot { width:5px; height:5px; transform:rotate(45deg); background:var(--gold); display:inline-block; }
+      .hd2::after { content:""; margin-left:6px; width:0; height:0; border-left:5px solid transparent;
+        border-right:5px solid transparent; border-bottom:7px solid var(--blue2); opacity:.8; }
+      .progress .fill { background:linear-gradient(90deg,#417a9b,#66c0f4,#a4d007); }
+      .submask { position:fixed; inset:0; z-index:2147483647; background:rgba(7,12,18,.76);
+        backdrop-filter:blur(2px); display:flex; align-items:center; justify-content:center; padding:12px; }
+      .submask.hidden { display:none; }
+      .spbox { width:min(500px,96%); max-height:92%; overflow-y:auto; background:linear-gradient(180deg,#1b2838,#16202d);
+        border:1px solid var(--line2); border-radius:3px; box-shadow:0 14px 48px rgba(0,0,0,.8); }
+      .spbox .sphead, .dbox .dhead { display:flex; align-items:center; justify-content:space-between;
+        padding:9px 12px; background:#171a21; border-bottom:1px solid #000; color:#fff; font-weight:600; }
+      .spbox .spbody { padding:12px 14px 14px; }
+      .spx { width:24px; height:24px; border:1px solid var(--line); background:#223247; color:#9fbfd6;
+        border-radius:2px; cursor:pointer; font-size:16px; line-height:1; }
+      .spx:hover { color:#fff; border-color:#a4362f; background:#3a2525; }
+      .spsec { font-size:10.5px; letter-spacing:.5px; color:#8fb8d4; margin:10px 0 5px; text-transform:uppercase; }
+      .fee-grid { display:grid; grid-template-columns:repeat(4,1fr); gap:6px; margin-top:6px; }
+      .fee-tile { background:#101a25; border:1px solid #223247; padding:7px 6px; position:relative; overflow:hidden; }
+      .fee-tile::after { content:""; position:absolute; right:-8px; top:-8px; width:18px; height:18px;
+        transform:rotate(45deg); background:rgba(102,192,244,.12); }
+      .fee-tile .k { font-size:9.5px; color:var(--muted); }
+      .fee-tile .v { font-size:12.5px; color:#fff; font-weight:600; font-variant-numeric:tabular-nums; margin-top:2px; }
+      .fee-tile.good .v { color:var(--lime); }
+      .fee-tile.cost .v { color:#f0c36a; }
+      .fee-bar { height:8px; margin:8px 0 4px; display:flex; background:#0e1621; border:1px solid #223247; overflow:hidden; }
+      .fee-bar i { display:block; height:100%; }
+      .fee-bar .net { background:linear-gradient(90deg,#536d09,#a4d007); }
+      .fee-bar .steam { background:linear-gradient(90deg,#417a9b,#66c0f4); }
+      .fee-bar .pub { background:linear-gradient(90deg,#8a6d1f,#d8b25a); }
+      .fee-note { font-size:10.5px; color:var(--muted); line-height:1.5; }
+      .presetrow { display:flex; gap:5px; margin-top:6px; flex-wrap:wrap; }
+      .presetrow button { padding:4px 8px; font-size:10.5px; background:#223247; color:#9fbfd6;
+        border:1px solid var(--line); border-radius:2px; cursor:pointer; }
+      .presetrow button:hover { color:#fff; border-color:var(--blue); }
+      .dmask { position:fixed; inset:0; z-index:2147483647; background:rgba(5,9,14,.78);
+        display:flex; align-items:center; justify-content:center; padding:16px; }
+      .dmask.hidden { display:none; }
+      .dbox { width:min(620px,96vw); max-height:90vh; overflow-y:auto; background:linear-gradient(180deg,#1b2838,#141e2b);
+        border:1px solid var(--line2); border-radius:3px; box-shadow:0 20px 70px rgba(0,0,0,.9); color:var(--text); }
+      .dbody { padding:12px 14px 14px; }
+      .dtop { display:flex; gap:12px; align-items:center; }
+      .dtop .dimg { width:74px; height:74px; flex:0 0 74px; border:1px solid var(--line); background:#101a25;
+        display:flex; align-items:center; justify-content:center; }
+      .dtop .dimg img { max-width:92%; max-height:92%; }
+      .dtop .dname { font-size:14px; color:#fff; font-weight:600; line-height:1.35; }
+      .dtop .dprice { font-size:19px; color:var(--lime); font-weight:700; margin-top:3px; font-variant-numeric:tabular-nums; }
+      .dtop .dsub { font-size:10.5px; color:var(--muted); margin-top:2px; }
+      .chg { display:inline-block; padding:1px 5px; border-radius:2px; font-size:10.5px; margin-left:5px; }
+      .chg.up { color:#b8e986; background:#25361c; } .chg.down { color:#ff9b9b; background:#3a2222; }
+      .sparkwrap { margin-top:10px; background:#101a25; border:1px solid #223247; padding:6px 6px 2px; position:relative; }
+      .sparkwrap svg { display:block; width:100%; height:112px; }
+      .sparkwrap .geo-bg { background-image:linear-gradient(rgba(102,192,244,.07) 1px,transparent 1px),
+        linear-gradient(90deg,rgba(102,192,244,.07) 1px,transparent 1px); background-size:22px 22px; }
+      .dgrid { display:grid; grid-template-columns:repeat(4,1fr); gap:6px; margin-top:9px; }
+      .dcell { background:#101a25; border:1px solid #223247; padding:7px 8px; border-radius:2px; }
+      .dcell .k { font-size:9.5px; color:var(--muted); } .dcell .v { font-size:12.5px; color:#fff; font-weight:600; margin-top:2px; }
+      .dcell .v.good { color:var(--lime); } .dcell .v.buy { color:#66c0f4; }
+      .dacts { display:flex; gap:6px; margin-top:10px; }
+      .dacts button.act, .dacts a.act { flex:1; text-align:center; text-decoration:none; font-size:11.5px; padding:7px 8px; }
+      .dacts a.act { color:#9fd4f4 !important; background:#223247; border:1px solid var(--line); }
+      .dacts a.act:hover { color:#fff !important; border-color:var(--blue); }
+      .dnote { font-size:10px; color:var(--dim); margin-top:7px; line-height:1.5; }
+      .side { position:fixed; top:0; right:0; width:min(440px,100vw); height:100vh; z-index:2147483647;
+        background:linear-gradient(180deg,#1b2838 0%,#131c28 100%); color:var(--text);
+        border-left:1px solid var(--line2); box-shadow:-12px 0 42px rgba(0,0,0,.75);
+        transform:translateX(104%); transition:transform .18s ease; display:flex; flex-direction:column;
+        font-family:"Motiva Sans","Segoe UI","PingFang SC","Microsoft YaHei",sans-serif; font-size:13px; }
+      .side.open { transform:translateX(0); }
+      .side::before { content:""; position:absolute; left:0; top:0; bottom:0; width:3px;
+        background:linear-gradient(180deg,#66c0f4,#a4d007,transparent); }
+      .side .shead { display:flex; align-items:center; justify-content:space-between; padding:11px 12px;
+        background:#171a21; border-bottom:1px solid #000; }
+      .side .shead b { color:#fff; font-size:15px; letter-spacing:.4px; }
+      .side .tabs { display:flex; gap:0; border-bottom:1px solid var(--line); background:#16202d; }
+      .side .tabs button { flex:1; padding:8px 4px; font-size:11px; color:#8fb8d4; background:none;
+        border:none; border-bottom:2px solid transparent; cursor:pointer; font-family:inherit; }
+      .side .tabs button.on { color:#fff; border-bottom-color:var(--blue); background:#1b2b3c; }
+      .side .sbody { flex:1; overflow-y:auto; padding:12px; }
+      .acct-card { background:#101a25; border:1px solid #223247; padding:9px 10px; display:flex; align-items:center; gap:9px; }
+      .acct-card img { width:42px; height:42px; border:1px solid var(--blue); object-fit:cover; }
+      .acct-card .nm { color:#fff; font-weight:600; } .acct-card .sub { font-size:10.5px; color:var(--muted); }
+      .acct-grid { display:grid; grid-template-columns:repeat(2,1fr); gap:7px; margin-top:9px; }
+      .acct-tile { background:#101a25; border:1px solid #223247; padding:8px 10px; position:relative; }
+      .acct-tile::before { content:""; position:absolute; left:0; top:0; bottom:0; width:2px; background:var(--blue2); }
+      .acct-tile .k { font-size:10px; color:var(--muted); } .acct-tile .v { font-size:14px; color:#fff; font-weight:700; margin-top:2px; }
+      .acct-tile.good .v { color:var(--lime); }
+      .srow { display:flex; align-items:center; gap:8px; padding:7px 8px; border:1px solid #223247;
+        background:#101a25; margin-bottom:5px; }
+      .srow .ic { width:30px; height:30px; flex:0 0 30px; border:1px solid #2a475e; background:#16202d; }
+      .srow .nm { min-width:0; flex:1; color:#dbe9f5; font-size:11.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+      .srow .mt { text-align:right; font-size:10.5px; color:var(--muted); white-space:nowrap; }
+      .srow .mt b { color:var(--lime); }
+      .arbrow { display:grid; grid-template-columns:minmax(0,1fr) 62px 52px 58px 38px; gap:5px; align-items:center;
+        padding:7px 7px; border:1px solid #223247; background:#101a25; margin-bottom:5px; font-size:10.5px; }
+      .arbrow .nm { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; color:#dbe9f5; }
+      .arbrow .ratio { font-weight:700; color:var(--lime); text-align:right; }
+      .arbrow .ratio.mid { color:#f0c36a; } .arbrow .ratio.low { color:#9aa7b2; }
+      .arbrow .bar { height:4px; background:#0e1621; margin-top:4px; overflow:hidden; }
+      .arbrow .bar i { display:block; height:100%; background:linear-gradient(90deg,#417a9b,#a4d007); }
+      .shead-actions { display:flex; align-items:center; gap:5px; }
+      .smini { padding:4px 7px; font-size:10.5px; background:#223247; color:#9fbfd6; border:1px solid var(--line);
+        border-radius:2px; cursor:pointer; font-family:inherit; }
+      .smini:hover { color:#fff; border-color:var(--blue); }
+      .sfilter { display:flex; gap:6px; align-items:center; margin:7px 0; flex-wrap:wrap; font-size:10.5px; color:#9fb0bd; }
+      .sfilter select, .sfilter input { width:auto; padding:4px 5px; font-size:10.5px; }
+      .empty { padding:18px 8px; text-align:center; color:var(--dim); font-size:11.5px; }
+      .geo-hex { display:inline-block; width:8px; height:8px; background:var(--blue2); clip-path:polygon(25% 0,75% 0,100% 50%,75% 100%,25% 100%,0 50%); margin-right:4px; }
+      .side.fullscreen-side { width:min(520px,100vw); }
     </style>
     <button class="fab" id="fab" title="SIM · Steam Inventory Manager" aria-label="打开 SIM 批量出售面板"><img src="data:image/png;base64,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" width="56" height="56" alt="" aria-hidden="true" style="pointer-events:none;display:block"></button>
     <div class="panel" id="panel">
@@ -612,6 +761,7 @@
         <div class="ttl"><span class="mark">S</span><b>SIM</b>
           <span class="bsub">STEAM INVENTORY MANAGER</span><small id="ver"></small></div>
         <div class="hdacts">
+          <button class="iconbtn" id="modebtn" title="切换浮窗/全屏 / Floating or fullscreen" aria-label="切换浮窗或全屏">⛶</button>
           <button class="iconbtn" id="lang" title="切换语言 / Switch language" aria-label="切换语言">中</button>
           <button class="iconbtn" id="upd" title="检查更新 / Check updates" aria-label="检查更新">↻</button>
           <button class="x" id="x" aria-label="关闭">×</button>
@@ -636,6 +786,7 @@
                未取到的可售件时出现，点击后引擎命中缓存、只请求未取到的物品。 -->
           <button class="act resume hidden" id="resumeprice" title="补抓上次未取到的底价">续抓剩余</button>
           <button class="act filterbtn" id="filterbtn" title="筛选 / 定价"><span class="ico">⚙</span><span class="lbl">筛选</span></button>
+          <button class="act pricingbtn" id="pricingbtn" title="出售二级面板：定价 / 压价 / 费用明细"><span class="ico">◈</span><span class="lbl">定价</span><span class="pchip" id="pricingchip">−0</span></button>
         </div>
         <div class="progress hidden" id="progress"><div class="fill" id="progressfill"></div><div class="lab" id="progresslab"></div></div>
 
@@ -646,6 +797,7 @@
             <option value="all">全部物品</option>
             <option value="case">仅武器箱</option>
             <option value="notcase">排除武器箱</option>
+            <option value="fav">仅收藏</option>
           </select>
           <div class="chinline">
             <label class="mini" for="hideunsellable"><input type="checkbox" id="hideunsellable" checked><span data-i18n-src="隐藏不可售">隐藏不可售</span></label>
@@ -655,33 +807,10 @@
             <div><label for="appid">appid</label><input id="appid" type="number" value="730" min="1"></div>
             <div><label for="ctx">contextid</label><input id="ctx" type="number" value="2" min="1"></div>
           </div>
-          <label for="mode">定价模式</label>
-          <div class="toolrow">
-            <select id="mode">
-              <option value="undercut">跟随市场最低价</option>
-              <option value="fixed">固定到手价</option>
-            </select>
-            <!-- 压价主入口在主界面压价条；此处保留隐藏字段同步到引擎（最小单位） -->
-            <input id="under" type="hidden" value="0">
-          </div>
-          <div class="row hidden" id="fixedrow">
-            <div><label for="fixedp">固定到手价（最小单位）</label><input id="fixedp" type="number" value="100" min="1"></div>
-            <div><label for="minr">最低到手（最小单位）</label><input id="minr" type="number" value="0" min="0"></div>
-          </div>
-          <div class="row hidden" id="minrow"><div><label for="minr2">最低到手（最小单位）</label><input id="minr2" type="number" value="0" min="0"></div><div></div></div>
           <div class="applyrow">
-            <button class="act" id="preview" title="按当前定价模式预览全部卡片价格">预览定价</button>
             <button class="act" id="filterapply" title="应用筛选并收起">应用筛选</button>
           </div>
           <div class="tip">仅影响显示，自动收起。</div>
-        </div>
-        <div class="pricebar" id="pricebar">
-          <span class="pbl" data-i18n-src="压价">压价</span>
-          <button type="button" class="pstep" id="underdec" title="少压一个最小单位">−</button>
-          <input id="underamt" type="number" min="0" step="0.01" value="0" inputmode="decimal" aria-label="压价金额">
-          <button type="button" class="pstep" id="underinc" title="多压一个最小单位">+</button>
-          <span class="pcur" id="pbcur"></span>
-          <span class="pbhint" data-i18n-src="在最低价基础上批量压价">在最低价基础上批量压价</span>
         </div>
         <div class="sum" id="sum" style="display:none"></div>
 
@@ -699,6 +828,7 @@
               <span class="stat-pill sel"><b class="selc" id="selcnt">0</b> <span data-i18n-src="选">选</span></span></span>
             <span class="selops">
               <span class="hide" id="hidetip"></span>
+              <button id="favonly" type="button" title="仅看收藏 / Favorites only">★</button>
               <button id="selall" type="button" title="全选">✓</button>
               <button id="selnone" type="button" title="清空">✕</button>
             </span>
@@ -711,10 +841,10 @@
           <div class="log" id="log">就绪。</div>
         </div>
 
-        <div class="sellzone">
+        <div class="sellzone" id="sellzone">
           <div class="row">
             <button class="act sell" id="sellsel" disabled><span data-i18n-src="出售选中">出售选中</span> · <span id="sellcnt">0</span></button>
-            <button class="act stop" id="stop" disabled title="停止">■</button>
+            <button class="act stop hidden" id="stop" disabled title="停止当前操作">■</button>
           </div>
         </div>
       </div>
@@ -735,6 +865,75 @@
           <button type="button" class="act sell" id="cfmok">上架出售</button>
         </div>
       </div>
+    </div>
+    <!-- v1.5 Beta：出售二级面板（压价/费用明细/初始价 → 手续费 → 到手价） -->
+    <div class="submask hidden" id="sellmask">
+      <div class="spbox" id="sellpanel" role="dialog" aria-modal="true">
+        <div class="sphead"><span><span class="geo-hex"></span><span id="sptitle">出售与压价</span></span><button type="button" class="spx" id="spx" aria-label="关闭">×</button></div>
+        <div class="spbody">
+          <div class="spsec" id="sp_target">定价对象：有底价物品</div>
+          <div class="pricebar" id="pricebar">
+            <span class="pbl" data-i18n-src="压价">压价</span>
+            <button type="button" class="pstep" id="underdec" title="少压一个最小单位">−</button>
+            <input id="underamt" type="number" min="0" step="0.01" value="0" inputmode="decimal" aria-label="压价金额">
+            <button type="button" class="pstep" id="underinc" title="多压一个最小单位">+</button>
+            <span class="pcur" id="pbcur"></span>
+            <span class="pbhint" data-i18n-src="在最低价基础上批量压价">在最低价基础上批量压价</span>
+          </div>
+          <div class="presetrow" id="presets">
+            <button type="button" data-u="0">0</button><button type="button" data-u="1">+1</button>
+            <button type="button" data-u="2">+2</button><button type="button" data-u="5">+5</button>
+            <button type="button" data-u="10">+10</button>
+          </div>
+          <div class="row" style="margin-top:8px">
+            <button class="act" id="preview" title="按当前定价模式预览全部卡片价格">预览定价</button>
+            <button class="act sell" id="sp_open_confirm" title="打开确认上架弹窗">确认出售选中</button>
+          </div>
+          <div class="spsec">费用明细 · 初始价 → 手续费 → 到手价</div>
+          <div id="feePreview"></div>
+          <div class="spsec">本次费用预览（首种示例）</div>
+          <div id="feeSample"><div class="fee-note">选择有底价物品或抓取底价后显示逐项费用。</div></div>
+          <div class="spsec">定价模式</div>
+          <div class="toolrow">
+            <select id="mode">
+              <option value="undercut">跟随市场最低价（压价）</option>
+              <option value="fixed">固定到手价</option>
+            </select>
+            <input id="under" type="hidden" value="0">
+          </div>
+          <div class="row hidden" id="fixedrow">
+            <div><label for="fixedp">固定到手价（最小单位）</label><input id="fixedp" type="number" value="100" min="1"></div>
+            <div><label for="minr">最低到手（最小单位）</label><input id="minr" type="number" value="0" min="0"></div>
+          </div>
+          <div class="row hidden" id="minrow"><div><label for="minr2">最低到手（最小单位）</label><input id="minr2" type="number" value="0" min="0"></div><div></div></div>
+          <div class="fee-note" style="margin-top:8px">费用按 Steam 手续费 + 游戏发行商费（含取整规则）自动计算；上架提交的是卖家到手价，Steam 会在此基础上加手续费显示为买家价。</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- v1.5 Beta：物品市场详情弹窗 -->
+    <div class="dmask hidden" id="detailmask">
+      <div class="dbox" id="detailbox" role="dialog" aria-modal="true">
+        <div class="dhead"><span><span class="geo-hex"></span><span id="dtitle">市场详情</span></span><button type="button" class="spx" id="dx" aria-label="关闭">×</button></div>
+        <div class="dbody" id="dbody"></div>
+      </div>
+    </div>
+
+    <!-- v1.5 Beta：头像旁账号抽屉（账号 / 交易记录 / 倒余额 / 收藏） -->
+    <div class="side" id="side">
+      <div class="shead"><b><span class="geo-hex"></span><span id="sideTitle">账号中心</span></b>
+        <div class="shead-actions">
+          <button type="button" class="smini" id="srefresh">刷新</button>
+          <button type="button" class="spx" id="sx" aria-label="关闭">×</button>
+        </div>
+      </div>
+      <div class="tabs" id="sidetabs">
+        <button type="button" data-tab="account" class="on">账号</button>
+        <button type="button" data-tab="history">交易记录</button>
+        <button type="button" data-tab="arb">倒余额</button>
+        <button type="button" data-tab="fav">收藏</button>
+      </div>
+      <div class="sbody" id="sidebody"></div>
     </div>
   `;
 
@@ -777,9 +976,25 @@
   let leasePreempted = false;
   // v1.5：确认上架弹窗上下文（打开时快照，取消/确认后清空）
   let confirmCtx = null;
+  // ===== v1.5 Beta 新状态：收藏 / 本地成交台账 / 展示形态 / 市场详情 =====
+  const FAV_KEY = 'sim_favorites_v1';
+  const LEDGER_KEY = 'sim_sales_ledger_v1';
+  let favorites = {};
+  try { const raw = JSON.parse(localStorage.getItem(FAV_KEY) || '{}'); if (raw && typeof raw === 'object') favorites = raw; } catch (e) { favorites = {}; }
+  let salesLedger = [];
+  try { const raw = JSON.parse(localStorage.getItem(LEDGER_KEY) || '[]'); if (Array.isArray(raw)) salesLedger = raw; } catch (e) { salesLedger = []; }
+  let viewMode = (() => { try { return localStorage.getItem('sim_view_mode') === 'full' ? 'full' : 'float'; } catch (e) { return 'float'; } })();
+  let detailCtx = null; // 当前详情弹窗 { stack, data, loading }
+  let sideTab = 'account';
+  let sideOpen = false;
+  let arbState = { loading: false, rows: [], ts: 0, error: '', minVolume: 0, platform: 'all', providers: [] };
+  const DETAIL_CACHE = new Map();
+  let accountRemote = { loading: false, items: [], error: '', ts: 0, total: 0 };
+  let accountSnap = null;
+  let historyFilter = 'all';
   { const vm = (window.SteamSeller && window.SteamSeller.meta) || {};
     const ch = vm.channel ? (' ' + String(vm.channel).charAt(0).toUpperCase() + String(vm.channel).slice(1)) : '';
-    $('ver').textContent = 'v' + (vm.version || '1.4') + ch; }
+    $('ver').textContent = 'v' + (vm.version || '1.5') + ch; }
 
   // ---- v1.0.8 中英双语 ----
   // 规范：代码里一律写中文源串；L() 按当前语言翻译。静态节点在初始化时记录原文，
@@ -904,6 +1119,69 @@
     ['勾选后可一键出售选中物品', 'Select to sell all selected items'],
     ['Steam 卡牌', 'Steam Cards'],
     ['仅影响显示', 'Display only'],
+    // v1.5 Beta：新增界面文案与提示
+    ['定价', 'Pricing'], ['详情', 'Details'], ['收藏', 'Favorite'], ['已收藏', 'Favorited'],
+    ['取消收藏', 'Remove favorite'], ['仅收藏', 'Favorites only'], ['仅看收藏', 'Favorites only'],
+    ['仅看收藏 / Favorites only', 'Favorites only'], ['查看市场详情', 'View market details'],
+    ['账号抽屉：账号 / 交易记录 / 倒余额 / 收藏', 'Account drawer: account / history / balance flip / favorites'],
+    ['出售二级面板：定价 / 压价 / 费用明细', 'Sell panel: pricing / undercut / fee breakdown'],
+    ['切换浮窗/全屏 / Floating or fullscreen', 'Floating or fullscreen'],
+    ['切换浮窗或全屏', 'Toggle floating or fullscreen'], ['切换为全屏 / Fullscreen mode', 'Switch to fullscreen'],
+    ['切换回浮窗 / Floating mode', 'Switch to floating'], ['切换为全屏', 'Switch to fullscreen'],
+    ['切换回浮窗', 'Switch to floating'], ['已切换为全屏模式', 'Switched to fullscreen mode'],
+    ['已切换为浮窗模式', 'Switched to floating mode'],
+    ['初始最低价', 'Initial lowest'], ['上架挂牌价', 'Listing price'], ['手续费合计', 'Total fees'],
+    ['卖家到手价', 'Seller net'], ['可售件数', 'Sellable items'], ['挂牌总额', 'Total listing'],
+    ['预计到手', 'Est. net'], ['初始价', 'Initial'], ['发行商费', 'Publisher fee'],
+    ['压价金额', 'Undercut amount'], ['出售与压价', 'Sell & undercut'],
+    ['定价对象：有底价物品', 'Pricing target: priced items'], ['定价对象：', 'Pricing target: '],
+    ['全部有底价物品', 'All priced items'], ['预览全部', 'Preview all'], ['确认出售选中', 'Confirm selected'],
+    ['费用明细 · 初始价 → 手续费 → 到手价', 'Fee breakdown · initial → fees → net'],
+    ['本次费用预览（首种示例）', 'Sample fee preview'], ['选择有底价物品或抓取底价后显示逐项费用。', 'Select a priced item or fetch prices to see the breakdown.'],
+    ['综合费率约 ', 'Effective fee ~'], ['绿色=到手 / 蓝=Steam 费 / 金=发行商费', 'green=net / blue=Steam / gold=publisher'],
+    ['到手 / Steam 手续费 / 发行商费', 'net / Steam fee / publisher fee'],
+    ['费用按 Steam 手续费 + 游戏发行商费（含取整规则）自动计算；上架提交的是卖家到手价，Steam 会在此基础上加手续费显示为买家价。', 'Fees follow Steam fee + game publisher fee (including rounding); the submitted price is the seller net and Steam adds fees for the buyer price.'],
+    ['跟随市场最低价（压价）', 'Follow market low (undercut)'], ['固定到手价', 'Fixed net price'],
+    ['固定到手价（最小单位）', 'Fixed net (minor units)'], ['最低到手（最小单位）', 'Min net (minor units)'],
+    ['正在读取市场行情…', 'Loading market data…'], ['加载中', 'Loading'], ['行情读取失败', 'Failed to load market data'],
+    ['市场详情', 'Market details'], ['24h 涨跌', '24h change'], ['7日', '7d'],
+    ['当前最低价', 'Current lowest'], ['最高求购价', 'Highest buy order'], ['求购数量', 'Buy order qty'],
+    ['日成交量', 'Daily volume'], ['在售挂单', 'Active listings'], ['最低在售档', 'Best sell level'],
+    ['中位价', 'Median price'], ['更新时间', 'Updated'], ['刷新行情', 'Refresh quotes'],
+    ['Steam 市场', 'Steam Market'], ['求购', 'Buy'], ['量', 'Vol'], ['区间最低 ', 'Low '], ['最高 ', 'High '],
+    ['暂无历史走势 · 当前 ', 'No history yet · current '], ['ID', 'ID'],
+    ['账号中心', 'Account center'], ['交易记录', 'Sales history'], ['倒余额参考', 'Balance flip'],
+    ['我的收藏', 'Favorites'], ['账号', 'Account'], ['倒余额', 'Balance flip'],
+    ['Steam 玩家', 'Steam user'], ['已登录 Steam', 'Steam signed in'], ['未读取到登录态', 'Session unavailable'],
+    ['钱包余额', 'Wallet balance'], ['已售件数（本地台账）', 'Sold items (local)'], ['交易总额（挂牌）', 'Total sales (listed)'],
+    ['到手总额', 'Total net'], ['收藏物品', 'Favorites'],
+    ['数据说明：交易额与已售件数来自本机成功上架台账；远程历史可在「交易记录」同步。', 'Totals come from this device\'s successful sale ledger; sync Steam history in Sales history.'],
+    ['同步 Steam 历史', 'Sync Steam history'], ['查看交易记录', 'View sales history'],
+    ['本地成交笔数', 'Local sales'], ['本地成交总额', 'Local total'], ['远程历史条数', 'Remote entries'],
+    ['本地到手总额', 'Local net'], ['全部', 'All'], ['买入', 'Buy'], ['卖出', 'Sell'],
+    ['本地成交台账（已售物品）', 'Local sales ledger (sold items)'],
+    ['Steam 远程市场历史', 'Steam remote market history'],
+    ['暂无本地成交记录；成功上架后会记入台账。', 'No local sales yet; successful listings will be recorded here.'],
+    ['正在读取 Steam 历史…', 'Loading Steam history…'], ['尚未同步远程历史，点刷新读取 Steam 市场历史。', 'Remote history not synced; refresh to load Steam market history.'],
+    ['正在计算倒余额比例…', 'Calculating balance flip ratios…'], ['点击刷新获取倒余额参考', 'Refresh to load balance flip references'],
+    ['没有匹配的外部平台报价（可能该钱包币种或游戏暂不被支持）', 'No matching external quotes (wallet currency or game may be unsupported)'],
+    ['当前物品暂无外部平台报价（或钱包币种未被外部平台支持）', 'No external quotes for these items (or wallet currency unsupported)'],
+    ['请先抓取库存与底价', 'Load inventory and prices first'], ['全部平台', 'All platforms'], ['平台', 'Platform'],
+    ['平台价', 'Platform price'], ['Steam 到手', 'Steam net'], ['比例', 'Ratio'], ['成交量', 'Volume'], ['不限', 'Any'],
+    ['刷新', 'Refresh'], ['比例 = Steam 卖家到手价 ÷ 外部购买平台价格；绿色 ≥100% 表示理论上可倒余额（未计充值/提现损耗、库存流动性与平台手续费差异）。', 'Ratio = Steam seller net ÷ external platform price; green ≥100% indicates theoretical balance flip (excludes top-up/withdrawal costs, liquidity and fee differences).'],
+    ['外部报价来自已接入的公开批量 API（Skinport / Market.CSGO / Waxpeer）。UU / BUFF 需登录授权接口，如后续接入将复用同一平台适配层。', 'External quotes use connected public bulk APIs (Skinport / Market.CSGO / Waxpeer). UU / BUFF require authorized login APIs and will reuse the same adapter layer.'],
+    ['共收藏 ', 'Favorites: '], [' 种；收藏保存在本机，换库存仍保留。', ' kinds saved locally across inventories.'],
+    ['还没有收藏物品，点击卡片右上角 ☆ 收藏。', 'No favorites yet. Click ☆ on a card to add one.'],
+    ['已收藏：', 'Added to favorites: '], ['已取消收藏：', 'Removed favorite: '], ['已取消收藏', 'Removed favorite'],
+    ['仅显示收藏（', 'Favorites only ('], [' 种）', ' kinds)'], ['显示全部物品', 'Showing all items'],
+    ['倒余额数据读取失败：', 'Balance flip load failed: '], ['Steam 历史读取失败', 'Failed to load Steam history'],
+    ['Steam 历史接口未返回可解析记录', 'Steam history returned no parseable rows'],
+    ['Steam 历史读取失败：', 'Failed to load Steam history: '], ['未登录 Steam', 'Not signed in to Steam'],
+    ['缺少物品信息', 'Missing item info'], ['售价无效', 'Invalid price'],
+    ['固定 ', 'Fixed '], ['压价 −', 'Undercut −'], ['压价 ', 'Undercut '],
+    ['底价', 'Lowest'], ['未压价', 'No undercut'],
+    ['仅显示收藏', 'Favorites only'], ['显示全部物品', 'All items'],
+    ['停止当前操作', 'Stop current operation'], ['打开确认上架弹窗', 'Open confirm listings dialog'],
   ];
   let lang = (() => { try { return localStorage.getItem('sim_lang') === 'en' ? 'en' : 'zh'; } catch (e) { return 'zh'; } })();
   let logExpanded = false;  // 日志展开态（提前声明，供初始化 applyLang 使用）
@@ -955,6 +1233,8 @@
     renderGrid(); refreshCardButtons(); updateSelUI(); refreshResumeButton(); checkStatus();
     $('price').textContent = L('抓底价');
     if ($('sum') && $('sum').style.display === 'block') renderPreview(false);
+    if ($('feeSample')) renderSellPanel();
+    if (sideOpen) renderSide();
   }
   recordI18n();
   applyLang(true);  // 页面以 en 首次打开时静态文案也要是英文（v1.1.0）
@@ -1000,6 +1280,255 @@
   }
   function clearLog() { logEl.textContent = ''; }
 
+  // ===== v1.5 Beta：收藏 / 台账 / 费用明细 / 展示形态 =====
+  function itemKey(it) { return String(it && it.appid != null ? it.appid : '') + '|' + String(it && it.name ? it.name : ''); }
+  function isFav(it) { return !!favorites[itemKey(it)]; }
+  function saveFavorites() { try { localStorage.setItem(FAV_KEY, JSON.stringify(favorites)); } catch (e) {} }
+  function toggleFav(it) {
+    if (!it || !it.name) return false;
+    const k = itemKey(it);
+    if (favorites[k]) delete favorites[k];
+    else favorites[k] = { appid: it.appid, name: it.name, icon: it.icon_thumb || it.icon_url || '', addedAt: Date.now(), lastPrice: it.lowest || 0, currency: (window.SteamSeller && window.SteamSeller.meta || {}).currency_code ?? 1, ts: it.price_ts || Date.now() };
+    saveFavorites();
+    return !!favorites[k];
+  }
+  function saveLedger() { try { localStorage.setItem(LEDGER_KEY, JSON.stringify(salesLedger.slice(0, 1500))); } catch (e) {} }
+  function recordSales(results, currency) {
+    let added = 0;
+    (results || []).forEach((r) => {
+      if (!r || !r.ok) return;
+      salesLedger.unshift({
+        id: String(r.assetid || '') + '-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
+        assetid: r.assetid, name: r.name || '', appid: r.appid || gamePair()[0] || '', contextid: r.contextid || gamePair()[1] || '',
+        listing: Number(r.listing) || 0, received: Number(r.received) || 0,
+        fee: Math.max(0, (Number(r.listing) || 0) - (Number(r.received) || 0)),
+        currency: currency != null ? currency : ((window.SteamSeller && window.SteamSeller.meta || {}).currency_code ?? 1),
+        ts: Date.now(), source: 'local',
+      });
+      added++;
+    });
+    if (added) saveLedger();
+    return added;
+  }
+  function ledgerStats() {
+    let totalListing = 0, totalNet = 0, totalFee = 0, count = salesLedger.length;
+    salesLedger.forEach((r) => { totalListing += Number(r.listing) || 0; totalNet += Number(r.received) || 0; totalFee += Number(r.fee) || 0; });
+    return { count, totalListing, totalNet, totalFee };
+  }
+
+  function applyViewMode() {
+    const pnl = $('panel');
+    if (!pnl) return;
+    const full = viewMode === 'full';
+    pnl.classList.toggle('full', full);
+    if ($('modebtn')) {
+      $('modebtn').classList.toggle('active', full);
+      $('modebtn').textContent = full ? '▣' : '⛶';
+      $('modebtn').title = full ? L('切换回浮窗 / Floating mode') : L('切换为全屏 / Fullscreen mode');
+      $('modebtn').setAttribute('aria-label', full ? L('切换回浮窗') : L('切换为全屏'));
+    }
+    if ($('side')) $('side').classList.toggle('fullscreen-side', full);
+    try { localStorage.setItem('sim_view_mode', viewMode); } catch (e) {}
+  }
+  function toggleViewMode() {
+    viewMode = viewMode === 'full' ? 'float' : 'full';
+    applyViewMode();
+    log(T(viewMode === 'full' ? '已切换为全屏模式' : '已切换为浮窗模式', viewMode === 'full' ? 'Switched to fullscreen mode' : 'Switched to floating mode'));
+  }
+
+  // 出售二级面板：费用明细计算与展示（统一调用引擎 plan/quote，避免前后端各算一套）
+  function samplePricedItem() {
+    const sel = selectedSellableItems();
+    if (sel.length) return sel[0];
+    const all = sellableItems();
+    return all.length ? all[0] : null;
+  }
+  function renderSellPanel() {
+    if (!$('feeSample') || !apiReady()) return;
+    const cur = (window.SteamSeller && window.SteamSeller.meta || {}).currency_code ?? 1;
+    const opt = opts();
+    const sample = samplePricedItem();
+    const chip = $('pricingchip');
+    if (chip) {
+      if (opt.priceMode === 'fixed') chip.textContent = L('固定 ') + fmt(opt.fixedPrice, cur);
+      else chip.textContent = (opt.undercut ? '−' : '') + fmt(opt.undercut, cur);
+    }
+    if ($('pbcur')) $('pbcur').textContent = curSymbol(cur);
+    const sel = selectedSellableItems();
+    const target = sel.length ? T(`已选 ${selectedStacks().length} 种 / ${sel.length} 件`, `${selectedStacks().length} kinds / ${sel.length} items selected`) : T('全部有底价物品', 'All priced items');
+    if ($('sp_target')) $('sp_target').textContent = T('定价对象：', 'Pricing target: ') + target;
+    // 汇总
+    const all = sellableItems();
+    const plans = all.length ? window.SteamSeller.plan(all, opt) : [];
+    const ok = plans.filter((p) => p.ok);
+    const amt = (p) => Math.max(1, Number(p.amount) || 1);
+    const totalListing = ok.reduce((n, p) => n + p.listing * amt(p), 0);
+    const totalNet = ok.reduce((n, p) => n + p.received * amt(p), 0);
+    const totalSteam = ok.reduce((n, p) => n + (Number(p.steam_fee) || 0) * amt(p), 0);
+    const totalPub = ok.reduce((n, p) => n + (Number(p.publisher_fee) || 0) * amt(p), 0);
+    const feePct = totalListing > 0 ? (totalListing - totalNet) / totalListing * 100 : 0;
+    if ($('feePreview')) {
+      $('feePreview').innerHTML = `<div class="fee-grid">
+        <div class="fee-tile"><div class="k">${esc(L('可售件数'))}</div><div class="v">${ok.reduce((n,p)=>n+amt(p),0)}</div></div>
+        <div class="fee-tile"><div class="k">${esc(L('挂牌总额'))}</div><div class="v">${esc(fmt(totalListing, cur))}</div></div>
+        <div class="fee-tile cost"><div class="k">${esc(L('手续费合计'))}</div><div class="v">${esc(fmt(totalSteam + totalPub, cur))}</div></div>
+        <div class="fee-tile good"><div class="k">${esc(L('预计到手'))}</div><div class="v">${esc(fmt(totalNet, cur))}</div></div>
+      </div>
+      <div class="fee-bar" title="${esc(T('到手 / Steam 手续费 / 发行商费', 'Net / Steam fee / publisher fee'))}">
+        <i class="net" style="width:${totalListing ? Math.max(0, totalNet / totalListing * 100) : 0}%"></i>
+        <i class="steam" style="width:${totalListing ? Math.max(0, totalSteam / totalListing * 100) : 0}%"></i>
+        <i class="pub" style="width:${totalListing ? Math.max(0, totalPub / totalListing * 100) : 0}%"></i>
+      </div>
+      <div class="fee-note">${esc(T(`综合费率约 ${feePct.toFixed(1)}% · 绿色=到手 / 蓝=Steam 费 / 金=发行商费`, `Effective fee ~${feePct.toFixed(1)}% · green=net / blue=Steam / gold=publisher`))}</div>`;
+    }
+    if ($('feeSample')) {
+      if (!sample) {
+        $('feeSample').innerHTML = `<div class="fee-note">${esc(L('选择有底价物品或抓取底价后显示逐项费用。'))}</div>`;
+      } else {
+        const p = window.SteamSeller.plan([sample], opt)[0];
+        if (!p || !p.ok) {
+          $('feeSample').innerHTML = `<div class="fee-note">${esc(sample.name)} · ${esc(L((p && p.error) || '无法计算'))}</div>`;
+        } else {
+          const low = sample.lowest || 0;
+          const diff = low - p.listing;
+          $('feeSample').innerHTML = `<div class="fee-note" style="color:#dbe9f5;margin-bottom:5px">${esc(sample.name)}</div>
+            <div class="fee-grid">
+              <div class="fee-tile"><div class="k">${esc(L('初始最低价'))}</div><div class="v">${esc(fmt(low, cur))}</div></div>
+              <div class="fee-tile"><div class="k">${esc(L('上架挂牌价'))}</div><div class="v">${esc(fmt(p.listing, cur))}</div></div>
+              <div class="fee-tile cost"><div class="k">${esc(L('手续费合计'))}</div><div class="v">−${esc(fmt(p.total_fee != null ? p.total_fee : p.listing - p.received, cur))}</div></div>
+              <div class="fee-tile good"><div class="k">${esc(L('卖家到手价'))}</div><div class="v">${esc(fmt(p.received, cur))}</div></div>
+            </div>
+            <div class="fee-bar"><i class="net" style="width:${p.listing ? p.received / p.listing * 100 : 0}%"></i><i class="steam" style="width:${p.listing ? (p.steam_fee || 0) / p.listing * 100 : 0}%"></i><i class="pub" style="width:${p.listing ? (p.publisher_fee || 0) / p.listing * 100 : 0}%"></i></div>
+            <div class="fee-note">${esc(L('初始价'))} ${esc(fmt(low, cur))}${diff > 0 ? ` → ${esc(L('压价'))} ${esc(fmt(diff, cur))}` : ''} → ${esc(L('挂牌'))} ${esc(fmt(p.listing, cur))} = Steam ${esc(L('费'))} ${esc(fmt(p.steam_fee || 0, cur))} + ${esc(L('发行商费'))} ${esc(fmt(p.publisher_fee || 0, cur))} + ${esc(L('到手'))} ${esc(fmt(p.received, cur))}</div>`;
+        }
+      }
+    }
+  }
+  function openSellPanel() {
+    renderSellPanel();
+    $('sellmask').classList.remove('hidden');
+  }
+  function closeSellPanel() { $('sellmask').classList.add('hidden'); }
+
+  // 物品市场详情：行情卡片 + SVG 几何折线图 + 收藏/跳转
+  function svgSparkline(history, cur, fallback) {
+    const pts = Array.isArray(history) ? history.filter((x) => x && x.p > 0) : [];
+    if (pts.length < 2) {
+      return `<svg viewBox="0 0 520 112" preserveAspectRatio="none" class="geo-bg"><g opacity=".45">
+        <polygon points="20,86 80,36 140,70 200,24 260,62 320,40 380,76 440,34 500,64" fill="none" stroke="#2a475e" stroke-width="2" stroke-dasharray="5 4"/>
+        <circle cx="20" cy="86" r="3" fill="#417a9b"/><circle cx="500" cy="64" r="3" fill="#417a9b"/></g>
+        <text x="260" y="102" text-anchor="middle" fill="#7c8b97" font-size="11">暂无历史走势 · 当前 ${esc(fallback || '—')}</text></svg>`;
+    }
+    const arr = pts.slice(-40);
+    const vals = arr.map((x) => x.p);
+    const min = Math.min.apply(null, vals), max = Math.max.apply(null, vals);
+    const span = max - min || Math.max(1, max * 0.05);
+    const x = (i) => 10 + i * (500 / Math.max(1, arr.length - 1));
+    const y = (v) => 94 - ((v - min) / span) * 78;
+    const line = arr.map((p, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(p.p).toFixed(1)}`).join(' ');
+    const area = `${line} L${x(arr.length - 1).toFixed(1)},102 L10,102 Z`;
+    const up = arr[arr.length - 1].p >= arr[0].p;
+    const col = up ? '#a4d007' : '#e05a5a';
+    const grid = [22, 44, 66, 88].map((yy) => `<line x1="10" y1="${yy}" x2="510" y2="${yy}" stroke="rgba(102,192,244,.12)" stroke-width="1"/>`).join('');
+    return `<svg viewBox="0 0 520 112" preserveAspectRatio="none">${grid}
+      <path d="${area}" fill="${up ? 'rgba(164,208,7,.12)' : 'rgba(224,90,90,.12)'}"/>
+      <path d="${line}" fill="none" stroke="${col}" stroke-width="2" vector-effect="non-scaling-stroke"/>
+      <circle cx="${x(arr.length - 1).toFixed(1)}" cy="${y(arr[arr.length - 1].p).toFixed(1)}" r="3.5" fill="${col}" stroke="#101a25" stroke-width="2"/>
+      <polygon points="10,8 22,8 16,16" fill="${col}" opacity=".8"/>
+      <text x="510" y="14" text-anchor="end" fill="#8f98a0" font-size="10">${esc(T('区间最低 ', 'Low '))}${esc(fmt(min, cur))} · ${esc(T('最高 ', 'High '))}${esc(fmt(max, cur))}</text>
+    </svg>`;
+  }
+  function chgHtml(units, pct, cur) {
+    if (!pct && !units) return `<span class="chg">0.00%</span>`;
+    const up = units >= 0;
+    const sign = up ? '+' : '';
+    return `<span class="chg ${up ? 'up' : 'down'}">${sign}${esc(fmt(units, cur))} · ${sign}${pct.toFixed(2)}%</span>`;
+  }
+  function renderDetailModal() {
+    if (!detailCtx) return;
+    const { stack, data, loading, error } = detailCtx;
+    const cur = (window.SteamSeller && window.SteamSeller.meta || {}).currency_code ?? 1;
+    const rep = stack.items.find((i) => i.lowest) || stack.items[0] || {};
+    const thumb = stack.icon_thumb || stack.icon_url || rep.icon_thumb || rep.icon_url || '';
+    $('dtitle').textContent = T('市场详情', 'Market details');
+    const fav = isFav({ appid: rep.appid, name: stack.name });
+    const low = (data && data.lowest) || rep.lowest || 0;
+    if (loading && !data) {
+      $('dbody').innerHTML = `<div class="dtop"><div class="dimg">${thumb ? `<img src="${esc(thumb)}" alt="">` : '◈'}</div><div><div class="dname">${esc(stack.name)}</div><div class="dsub">${esc(L('正在读取市场行情…'))}</div></div></div>
+        <div class="sparkwrap">${svgSparkline([], cur, L('加载中'))}</div>`;
+      return;
+    }
+    if (error && !data) {
+      $('dbody').innerHTML = `<div class="dtop"><div class="dimg">${thumb ? `<img src="${esc(thumb)}" alt="">` : '◈'}</div><div><div class="dname">${esc(stack.name)}</div><div class="dsub">${esc(L(error))}</div></div></div>`;
+      return;
+    }
+    const d = data || {};
+    const hist = d.history || [];
+    const vol = d.volume || rep.volume || 0;
+    const buy = d.highest_buy || rep.buy_price || 0;
+    const marketUrl = 'https://steamcommunity.com/market/listings/' + encodeURIComponent(rep.appid || '730') + '/' + encodeURIComponent(stack.name);
+    $('dbody').innerHTML = `
+      <div class="dtop"><div class="dimg">${thumb ? `<img src="${esc(thumb)}" alt="">` : '◈'}</div>
+        <div><div class="dname">${esc(stack.name)}</div>
+          <div class="dprice">${low ? esc(fmt(low, cur)) : '—'}${chgHtml(d.change_24h || 0, d.change_pct_24h || 0, cur)}</div>
+          <div class="dsub">${esc(T('24h 涨跌', '24h change'))} · ${esc(T('7日', '7d'))}: ${d.change_pct_7d != null ? (d.change_pct_7d >= 0 ? '+' : '') + Number(d.change_pct_7d).toFixed(2) + '%' : '—'}</div></div></div>
+      <div class="sparkwrap geo-bg">${svgSparkline(hist, cur, low ? fmt(low, cur) : '—')}</div>
+      <div class="dgrid">
+        <div class="dcell"><div class="k">${esc(L('当前最低价'))}</div><div class="v good">${low ? esc(fmt(low, cur)) : '—'}</div></div>
+        <div class="dcell"><div class="k">${esc(L('最高求购价'))}</div><div class="v buy">${buy ? esc(fmt(buy, cur)) : '—'}</div></div>
+        <div class="dcell"><div class="k">${esc(L('求购数量'))}</div><div class="v">${d.buy_qty != null ? esc(String(d.buy_qty)) : '—'}</div></div>
+        <div class="dcell"><div class="k">${esc(L('日成交量'))}</div><div class="v">${vol ? esc(String(vol)) : '—'}</div></div>
+        <div class="dcell"><div class="k">${esc(L('在售挂单'))}</div><div class="v">${d.listings_total ? esc(String(d.listings_total)) : '—'}</div></div>
+        <div class="dcell"><div class="k">${esc(L('最低在售档'))}</div><div class="v">${d.sell_qty ? esc(String(d.sell_qty)) : '—'}</div></div>
+        <div class="dcell"><div class="k">${esc(L('中位价'))}</div><div class="v">${d.median_price ? esc(fmt(d.median_price, cur)) : '—'}</div></div>
+        <div class="dcell"><div class="k">${esc(L('更新时间'))}</div><div class="v" style="font-size:10.5px">${esc(new Date(d.fetched_at || Date.now()).toLocaleTimeString())}</div></div>
+      </div>
+      <div class="dacts">
+        <button type="button" class="act ${fav ? 'stop' : ''}" id="dfav">${fav ? '★ ' + L('已收藏') : '☆ ' + L('收藏')}</button>
+        <button type="button" class="act" id="drefresh">↻ ${L('刷新行情')}</button>
+        <a class="act" href="${esc(marketUrl)}" target="_blank" rel="noopener">↗ ${L('Steam 市场')}</a>
+      </div>
+      <div class="dnote">${esc(T('数据来自 Steam 市场公开接口；挂单总数为页面统计，最低在售档/求购数量来自订单簿；成交量口径以 Steam 返回为准。', 'Data from Steam public market endpoints; total listings from market page, best-level quantities from order book; volume follows Steam definition.'))} ${esc(d.cached ? T('（缓存）', ' (cached)') : '')}</div>`;
+    const favBtn = $('dfav');
+    if (favBtn) favBtn.addEventListener('click', () => {
+      toggleFav({ appid: rep.appid, name: stack.name, icon_thumb: thumb, lowest: low, price_ts: Date.now() });
+      renderDetailModal(); renderGrid(); if (sideOpen && sideTab === 'fav') renderSide();
+    });
+    const rb = $('drefresh');
+    if (rb) rb.addEventListener('click', () => loadDetailFor(stack, true));
+  }
+  async function loadDetailFor(stack, force) {
+    const rep = stack.items.find((i) => i.lowest) || stack.items[0] || {};
+    const key = itemKey({ appid: rep.appid, name: stack.name });
+    const cached = DETAIL_CACHE.get(key);
+    if (!force && cached && Date.now() - cached.ts < 60000) {
+      detailCtx = { stack, data: cached.data, loading: false, error: '' };
+      renderDetailModal(); return;
+    }
+    detailCtx = { stack, data: detailCtx && detailCtx.stack === stack ? detailCtx.data : null, loading: true, error: '' };
+    renderDetailModal();
+    try {
+      const data = await window.SteamSeller.marketDetails({ appid: rep.appid, name: stack.name, lowest: rep.lowest, buy_price: rep.buy_price }, { force: !!force });
+      if (!detailCtx || detailCtx.stack !== stack) return;
+      if (data && data.ok) {
+        DETAIL_CACHE.set(key, { ts: Date.now(), data });
+        if (data.volume && rep && !rep.volume) rep.volume = data.volume;
+        detailCtx = { stack, data, loading: false, error: '' };
+      } else {
+        detailCtx = { stack, data: detailCtx.data, loading: false, error: (data && data.error) || '行情读取失败' };
+      }
+    } catch (e) {
+      detailCtx = { stack, data: detailCtx.data, loading: false, error: '行情读取失败：' + humanErr(e) };
+    }
+    renderDetailModal();
+  }
+  function openDetail(stack) {
+    if (!stack) return;
+    $('detailmask').classList.remove('hidden');
+    loadDetailFor(stack, false);
+  }
+  function closeDetail() { $('detailmask').classList.add('hidden'); detailCtx = null; }
+
   // 同种物品堆叠：market_hash_name + 磨损 相同则合并为一组
   function buildStacks(arr) {
     const map = new Map();
@@ -1029,6 +1558,7 @@
     const cat = $('catfilter') ? $('catfilter').value : 'all';
     if (cat === 'case') out = out.filter((i) => i.category === 'case');
     else if (cat === 'notcase') out = out.filter((i) => (i.category || 'other') !== 'case');
+    else if (cat === 'fav') out = out.filter((i) => isFav(i));
     if ($('hideunsellable') && $('hideunsellable').checked) {
       out = out.filter((i) => i.sellable !== false);
     }
@@ -1184,7 +1714,14 @@
         : '';
       const isSel = selected.has(s.key);
       const lock = busy || selling ? ' disabled' : '';
-      return `<div class="card${noPrice ? ' no-price' : ''}${isSel ? ' sel' : ''}">
+      const rep = priced[0] || s.items[0] || {};
+      const fav = isFav(rep);
+      const buy = priced.slice().sort((a, b) => (b.buy_price || 0) - (a.buy_price || 0))[0];
+      const metrics = [];
+      if (buy && buy.buy_price) metrics.push(`<span title="${esc(T('最高求购价', 'Highest buy order'))}">${esc(L('求购'))} ${esc(fmt(buy.buy_price, cur))}</span>`);
+      if (rep.volume) metrics.push(`<span title="${esc(T('日成交量', 'Daily volume'))}">${esc(L('量'))} ${esc(String(rep.volume))}</span>`);
+      if (!metrics.length) metrics.push(`<span>${esc(T('ID', 'ID'))} ${esc(String(rep.assetid || '—').slice(-6))}</span>`);
+      return `<div class="card${noPrice ? ' no-price' : ''}${isSel ? ' sel' : ''}" data-key="${esc(s.key)}">
         <div class="wearbar"></div>
         <label class="chkwrap" title="${esc(T('勾选后可一键出售选中物品', 'Select to sell all selected items'))}">
           <input type="checkbox" class="chk" data-i="${idx}"${isSel ? ' checked' : ''}${lock}>
@@ -1195,13 +1732,19 @@
           ${wear}
           <div class="nm" title="${esc(s.name)}">${esc(s.name)}</div>
           <div class="pr">${price}</div>
+          <div class="mini-metrics">${metrics.join('')}</div>
           ${qtyRow}
-          <button class="sellone" data-i="${idx}"${noPrice || busy || selling ? ' disabled' : ''}>${oneLabel}</button>
+          <div class="cardacts">
+            <button class="detailbtn" data-i="${idx}" type="button" title="${esc(T('查看市场详情', 'Market details'))}">${esc(L('详情'))}</button>
+            <button class="favbtn${fav ? ' on' : ''}" data-i="${idx}" type="button" title="${esc(T(fav ? '取消收藏' : '收藏', fav ? 'Remove favorite' : 'Add favorite'))}">${fav ? '★' : '☆'}</button>
+            <button class="sellone" data-i="${idx}"${noPrice || busy || selling ? ' disabled' : ''}>${oneLabel}</button>
+          </div>
         </div>
       </div>`;
     }).join('');
     observeImages();
     updateSelUI();
+    if ($('feeSample')) renderSellPanel();
   }
 
   // 选中堆叠中「可售且有底价」的物品，按每种自定义数量展开
@@ -1228,11 +1771,13 @@
       $('sellcnt').textContent = String(n);
       btn.disabled = !n || busy || selling || !statusOk;
     }
+    if ($('sellmask') && !$('sellmask').classList.contains('hidden')) renderSellPanel();
   }
 
   function refreshSell() {
     // pricing 只锁「再次抓价/停止」，不锁游戏切换、筛选与已取到价物品的选择/出售。
-    $('stop').disabled = !(pricing || busy || selling);
+    const stopBtn = $('stop');
+    if (stopBtn) { stopBtn.disabled = !selling; stopBtn.classList.toggle('hidden', !selling); }
     $('inv').disabled = busy || selling;
     $('price').disabled = pricing || busy || selling;
     const resumeBtn = $('resumeprice');
@@ -1434,7 +1979,11 @@
     startLoginWatch(appid, ctx);
   });
   // 状态卡点击 = 原登录按钮动作（v1.0.8：按钮隐藏，界面更简洁）
-  $('status').addEventListener('click', () => $('loginbtn').click());
+  $('status').addEventListener('click', (e) => {
+    const ab = e.target && e.target.closest ? e.target.closest('#acctbtn') : null;
+    if (ab) { e.stopPropagation(); openSide('account'); return; }
+    $('loginbtn').click();
+  });
   // v1.5：主界面压价条与引擎隐藏字段 #under（最小单位）双向同步。
   // 输入框按「主货币单位」展示（如美元 0.05），引擎仍接收最小单位（5）。
   function priceUnit() {
@@ -1455,7 +2004,8 @@
   function setUndercutUnits(units) {
     const u = Math.max(0, Math.round(Number(units) || 0));
     $('under').value = String(u);
-    $('underamt').value = listingToInput(u);
+    if ($('underamt')) $('underamt').value = listingToInput(u);
+    if (typeof renderSellPanel === 'function') renderSellPanel();
     return u;
   }
   function syncUndercutFromInput() {
@@ -1474,7 +2024,7 @@
   }
   $('underamt').addEventListener('input', () => {
     const u = syncUndercutFromInput();
-    if (u != null) $('underamt').style.borderColor = '';
+    if (u != null) { $('underamt').style.borderColor = ''; renderSellPanel(); }
   });
   $('underamt').addEventListener('change', () => {
     const u = syncUndercutFromInput();
@@ -1497,6 +2047,11 @@
     $('underamt').disabled = fixed;
     $('underdec').disabled = fixed;
     $('underinc').disabled = fixed;
+    renderSellPanel();
+  });
+  ['fixedp', 'minr', 'minr2'].forEach((id) => {
+    const el = $(id);
+    if (el) el.addEventListener('input', () => renderSellPanel());
   });
 
   function apiReady() {
@@ -1749,7 +2304,8 @@
                 `<span>${esc(L('已登录'))}</span>` +
                 `<span class="wallet">${balText}</span></div></div>` +
             `<span class="fee" title="${esc(L('费率与账户详情'))}${T('：', ': ')}${feeTip}">%</span>` +
-          `</div>`;
+          `</div>` +
+          `<button type="button" class="acctbtn" id="acctbtn" title="${esc(L('账号抽屉：账号 / 交易记录 / 倒余额 / 收藏'))}">▤</button>`;
         st.title = `${esc(L('已登录'))} · ${esc(d.currency || m.currency_name)}${bal != null ? ' · ' + esc(L('余额 ')) + esc(bal) : ''}`;
         // 头像加载失败 -> 显示首字母占位（用 JS 绑定，避免 inline 事件在 CSP 下失效）
         if (avatar) {
@@ -2538,6 +3094,8 @@
       if (sub) {
         if (p && p.ok) {
           sub.textContent = T(`最低 ${fmt(r.rep.lowest, cur)}`, `Low ${fmt(r.rep.lowest, cur)}`) +
+            T(` · 费 ${fmt(p.total_fee || 0, cur)}（Steam ${fmt(p.steam_fee || 0, cur)}+发行 ${fmt(p.publisher_fee || 0, cur)}）`,
+              ` · fee ${fmt(p.total_fee || 0, cur)} (Steam ${fmt(p.steam_fee || 0, cur)}+pub ${fmt(p.publisher_fee || 0, cur)})`) +
             (rowIsEdited(r) ? T(' · 已改', ' · edited') : '');
         } else {
           sub.textContent = L((p && p.error) || '售价无效');
@@ -2554,6 +3112,7 @@
     $('cfmsum').innerHTML =
       `<div class="cmain">${esc(T(`共 ${kinds} 种 · ${totalItems} 件`, `${kinds} kinds · ${totalItems} items`))}</div>` +
       `<div class="ctot">${esc(T('买家共付 ', 'Buyers pay '))}<b>${esc(fmt(buyer, cur))}</b> · ` +
+        `${esc(T('手续费 ', 'fees '))}<b>${esc(fmt(Math.max(0, buyer - net), cur))}</b> · ` +
         `${esc(T('到手约 ', 'net '))}<b>${esc(fmt(net, cur))}</b></div>`;
     let baseText;
     if (confirmCtx.baseOpts.priceMode === 'fixed') {
@@ -2703,6 +3262,17 @@
       const rep = await window.SteamSeller.sell(chosen, o);
       log(T(`完成：成功 ${rep.success} / 失败 ${rep.failed} / 跳过 ${rep.skipped}` + (rep.aborted ? '（已中止）' : ''),
         `Done: ${rep.success} succeeded / ${rep.failed} failed / ${rep.skipped} skipped` + (rep.aborted ? ' (aborted)' : '')));
+      // v1.5：成功上架写入本地成交台账（账号抽屉 / 交易记录数据源）
+      try {
+        const byId = {};
+        chosen.forEach((it) => { if (it && it.assetid != null) byId[String(it.assetid)] = it; });
+        const enriched = (rep.results || []).map((r) => {
+          const src = byId[String(r.assetid)] || {};
+          return Object.assign({}, r, { appid: src.appid, contextid: src.contextid });
+        });
+        const added = recordSales(enriched, (window.SteamSeller.meta || {}).currency_code);
+        if (added && sideOpen && sideTab === 'account') renderSide();
+      } catch (e) { /* 台账失败不影响出售结果 */ }
       // 出售成功的物品从列表移除，避免重复上架
       const okIds = new Set(rep.results.filter((r) => r.ok).map((r) => String(r.assetid)));
       if (okIds.size) { items = items.filter((it) => !okIds.has(String(it.assetid))); removed = true; clearPreview(); }
@@ -2734,6 +3304,38 @@
     const chosen = confirmCtx.chosen, label = confirmCtx.label;
     closeConfirm();
     executeSell(chosen, label, sellOpts);
+  });
+
+  // 详情 / 收藏按钮（v1.5 Beta）
+  $('grid').addEventListener('click', (e) => {
+    const t = e.target;
+    if (!t || !t.closest) return;
+    const db = t.closest('.detailbtn');
+    if (db) {
+      const stack = stacks[Number(db.dataset.i)];
+      if (stack) openDetail(stack);
+      return;
+    }
+    const fb = t.closest('.favbtn');
+    if (fb) {
+      const stack = stacks[Number(fb.dataset.i)];
+      if (!stack) return;
+      const rep = stack.items.find((i) => i.sellable !== false && i.lowest) || stack.items[0] || {};
+      const nowFav = toggleFav(Object.assign({}, rep, { name: stack.name, icon_thumb: stack.icon_thumb, icon_url: stack.icon_url }));
+      fb.classList.toggle('on', nowFav);
+      fb.textContent = nowFav ? '★' : '☆';
+      fb.title = nowFav ? T('取消收藏', 'Remove favorite') : T('收藏', 'Add favorite');
+      if (sideOpen && sideTab === 'fav') renderSide();
+      log(nowFav ? T(`已收藏：${stack.name}`, `Added to favorites: ${stack.name}`) : T(`已取消收藏：${stack.name}`, `Removed favorite: ${stack.name}`));
+    }
+  });
+  $('favonly').addEventListener('click', () => {
+    const cf = $('catfilter');
+    const toFav = cf.value !== 'fav';
+    cf.value = toFav ? 'fav' : 'all';
+    $('favonly').classList.toggle('active', toFav);
+    renderGrid();
+    log(toFav ? T(`仅显示收藏（${Object.keys(favorites).length} 种）`, `Showing favorites only (${Object.keys(favorites).length})`) : T('显示全部物品', 'Showing all items'));
   });
 
   // 单种出售：按卡片上的自定义数量上架该种物品，其余种类不动。
@@ -2819,6 +3421,226 @@
     runSell(chosen, T(`选中的 ${kinds} 种`, ` (${kinds} selected kinds)`));
   });
 
+  // ===== v1.5 Beta：头像旁账号抽屉（账号 / 交易记录 / 倒余额 / 收藏） =====
+  const PLATFORM_NAMES = { skinport: 'Skinport', marketcsgo: 'Market.CSGO', waxpeer: 'Waxpeer', buff: 'BUFF', uu: 'UU' };
+  function platformLabel(id) {
+    return String(id || '').split('+').map((x) => PLATFORM_NAMES[x] || x).filter(Boolean).join(' / ');
+  }
+  function fmtTime(ts) {
+    if (!ts) return '—';
+    try { return new Date(ts).toLocaleString(); } catch (e) { return '—'; }
+  }
+  function openSide(tab) {
+    sideOpen = true;
+    if (tab) sideTab = tab;
+    $('side').classList.add('open');
+    renderSide();
+    if (sideTab === 'account') refreshAccountSnap();
+    if (sideTab === 'arb' && !arbState.rows.length && !arbState.loading) loadArbData();
+  }
+  function closeSide() { sideOpen = false; $('side').classList.remove('open'); }
+  function refreshAccountSnap() {
+    if (!apiReady()) return;
+    window.SteamSeller.status().then((d) => {
+      accountSnap = d || null;
+      if (sideOpen && sideTab === 'account') renderSide();
+    }).catch(() => {});
+  }
+  function renderSide() {
+    if (!sideOpen || !$('sidebody')) return;
+    const titles = { account: T('账号中心', 'Account center'), history: T('交易记录', 'Sales history'), arb: T('倒余额参考', 'Balance flip reference'), fav: T('我的收藏', 'Favorites') };
+    $('sideTitle').textContent = titles[sideTab] || titles.account;
+    $('sidetabs').querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.tab === sideTab));
+    if (sideTab === 'account') renderAccountSide();
+    else if (sideTab === 'history') renderHistorySide();
+    else if (sideTab === 'arb') renderArbSide();
+    else renderFavSide();
+  }
+  function renderAccountSide() {
+    const cur = (window.SteamSeller && window.SteamSeller.meta || {}).currency_code ?? 1;
+    const m = window.SteamSeller && window.SteamSeller.meta || {};
+    const d = accountSnap || {};
+    const acct = d.account || {};
+    const st = ledgerStats();
+    const bal = d.balance != null ? fmt(d.balance, cur) : '—';
+    const avatar = acct.avatar || '';
+    $('sidebody').innerHTML = `
+      <div class="acct-card">
+        ${avatar ? `<img src="${esc(avatar)}" alt="">` : `<span class="ava-fb" style="display:flex;width:42px;height:42px">${esc(String(acct.name || 'S').charAt(0).toUpperCase())}</span>`}
+        <div><div class="nm">${esc(acct.name || L('Steam 玩家'))}</div>
+          <div class="sub">${esc(d.logged_in ? L('已登录 Steam') : L('未读取到登录态'))} · ${esc(d.currency || m.currency_name || '—')} · ${esc(L('手续费'))} ${esc(((m.fee_percent || 0) * 100).toFixed(0))}%+${esc(((m.publisher_fee || 0) * 100).toFixed(0))}%</div>
+          <div class="sub">${esc(L('SteamID'))}: ${esc(String(d.steamid || '—'))}</div></div>
+      </div>
+      <div class="acct-grid">
+        <div class="acct-tile"><div class="k">${esc(L('钱包余额'))}</div><div class="v">${esc(bal)}</div></div>
+        <div class="acct-tile"><div class="k">${esc(L('已售件数（本地台账）'))}</div><div class="v">${st.count}</div></div>
+        <div class="acct-tile"><div class="k">${esc(L('交易总额（挂牌）'))}</div><div class="v">${esc(fmt(st.totalListing, cur))}</div></div>
+        <div class="acct-tile good"><div class="k">${esc(L('到手总额'))}</div><div class="v">${esc(fmt(st.totalNet, cur))}</div></div>
+        <div class="acct-tile"><div class="k">${esc(L('手续费合计'))}</div><div class="v">${esc(fmt(st.totalFee, cur))}</div></div>
+        <div class="acct-tile"><div class="k">${esc(L('收藏物品'))}</div><div class="v">${Object.keys(favorites).length}</div></div>
+      </div>
+      <div class="sfilter"><span>${esc(L('数据说明：交易额与已售件数来自本机成功上架台账；远程历史可在「交易记录」同步。'))}</span></div>
+      <div class="row"><button class="act" id="sideSync">↻ ${esc(L('同步 Steam 历史'))}</button><button class="act" id="sideGoHistory">${esc(L('查看交易记录'))}</button></div>`;
+    const a = $('sideSync'); if (a) a.addEventListener('click', () => { sideTab = 'history'; syncRemoteHistory(); renderSide(); });
+    const b = $('sideGoHistory'); if (b) b.addEventListener('click', () => { sideTab = 'history'; renderSide(); });
+  }
+  async function syncRemoteHistory() {
+    if (!apiReady() || accountRemote.loading) return;
+    accountRemote.loading = true; accountRemote.error = '';
+    renderSide();
+    try {
+      const r = await window.SteamSeller.loadMarketHistory(0, 50);
+      if (r && r.ok) {
+        accountRemote.items = Array.isArray(r.items) ? r.items : [];
+        accountRemote.total = r.total_count || accountRemote.items.length;
+        accountRemote.error = accountRemote.items.length ? '' : 'Steam 历史接口未返回可解析记录';
+      } else {
+        accountRemote.error = (r && r.error) || 'Steam 历史读取失败';
+      }
+      accountRemote.ts = Date.now();
+    } catch (e) { accountRemote.error = 'Steam 历史读取失败：' + humanErr(e); }
+    accountRemote.loading = false;
+    renderSide();
+  }
+  function renderHistorySide() {
+    const cur = (window.SteamSeller && window.SteamSeller.meta || {}).currency_code ?? 1;
+    const st = ledgerStats();
+    const localRows = salesLedger.filter((r) => historyFilter === 'all' || historyFilter === 'sell');
+    const remoteRows = (accountRemote.items || []).filter((r) => historyFilter === 'all' || r.act === historyFilter);
+    const localHtml = localRows.length ? localRows.slice(0, 100).map((r) => `
+      <div class="srow"><span class="ic">▣</span><span class="nm" title="${esc(r.name)}">${esc(r.name)}</span>
+      <span class="mt">${esc(fmt(r.listing, r.currency || cur))}<br><b>${esc(L('到手'))} ${esc(fmt(r.received, r.currency || cur))}</b><br>${esc(fmtTime(r.ts))}</span></div>`).join('')
+      : `<div class="empty">${esc(L('暂无本地成交记录；成功上架后会记入台账。'))}</div>`;
+    const remoteHtml = accountRemote.loading ? `<div class="empty">${esc(L('正在读取 Steam 历史…'))}</div>`
+      : (accountRemote.error ? `<div class="empty">${esc(L(accountRemote.error))}</div>`
+      : (remoteRows.length ? remoteRows.slice(0, 100).map((r) => `
+        <div class="srow"><span class="ic">${r.act === 'sell' ? '↗' : '↙'}</span><span class="nm">${esc(r.name)}</span>
+        <span class="mt">${esc(fmt(r.price, cur))}<br>${esc(r.act === 'sell' ? L('卖出') : L('买入'))} · ${esc(r.date || '')}</span></div>`).join('')
+        : `<div class="empty">${esc(L('尚未同步远程历史，点刷新读取 Steam 市场历史。'))}</div>`));
+    $('sidebody').innerHTML = `
+      <div class="acct-grid">
+        <div class="acct-tile"><div class="k">${esc(L('本地成交笔数'))}</div><div class="v">${st.count}</div></div>
+        <div class="acct-tile good"><div class="k">${esc(L('本地成交总额'))}</div><div class="v">${esc(fmt(st.totalListing, cur))}</div></div>
+        <div class="acct-tile"><div class="k">${esc(L('远程历史条数'))}</div><div class="v">${accountRemote.ts ? (accountRemote.total || accountRemote.items.length) : '—'}</div></div>
+        <div class="acct-tile"><div class="k">${esc(L('本地到手总额'))}</div><div class="v">${esc(fmt(st.totalNet, cur))}</div></div>
+      </div>
+      <div class="sfilter">
+        <span>${esc(L('筛选'))}</span>
+        <select id="hfilter"><option value="all"${historyFilter === 'all' ? ' selected' : ''}>${esc(L('全部'))}</option><option value="sell"${historyFilter === 'sell' ? ' selected' : ''}>${esc(L('卖出'))}</option><option value="buy"${historyFilter === 'buy' ? ' selected' : ''}>${esc(L('买入'))}</option></select>
+        <button class="smini" id="hsync">↻ ${esc(L('同步 Steam 历史'))}</button>
+      </div>
+      <div class="spsec">${esc(L('本地成交台账（已售物品）'))}</div>${localHtml}
+      <div class="spsec">${esc(L('Steam 远程市场历史'))}</div>${remoteHtml}`;
+    const hf = $('hfilter'); if (hf) hf.addEventListener('change', () => { historyFilter = hf.value; renderSide(); });
+    const hs = $('hsync'); if (hs) hs.addEventListener('click', () => syncRemoteHistory());
+  }
+  function arbFilteredRows() {
+    let rows = arbState.rows || [];
+    if (arbState.platform && arbState.platform !== 'all') rows = rows.filter((r) => String(r.src || '').split('+').includes(arbState.platform));
+    const mv = Number(arbState.minVolume) || 0;
+    if (mv > 0) rows = rows.filter((r) => (Number(r.volume) || 0) >= mv);
+    return rows;
+  }
+  function renderArbSide() {
+    const cur = (window.SteamSeller && window.SteamSeller.meta || {}).currency_code ?? 1;
+    const meta = window.SteamSeller && window.SteamSeller.meta || {};
+    const rows = arbFilteredRows();
+    const provIds = Array.from(new Set((arbState.providers || []).map((p) => p.id).filter(Boolean)));
+    const platOpts = ['<option value="all">' + esc(L('全部平台')) + '</option>'].concat(provIds.map((id) => `<option value="${esc(id)}"${arbState.platform === id ? ' selected' : ''}>${esc(platformLabel(id))}</option>`)).join('');
+    const listHtml = arbState.loading ? `<div class="empty">${esc(L('正在计算倒余额比例…'))}</div>`
+      : (arbState.error ? `<div class="empty">${esc(L(arbState.error))}</div>`
+      : (rows.length ? rows.slice(0, 80).map((r) => {
+          const cls = r.ratio >= 100 ? '' : (r.ratio >= 80 ? ' mid' : ' low');
+          return `<div class="arbrow">
+            <div><div class="nm" title="${esc(r.name)}">${esc(r.name)}</div><div class="bar"><i style="width:${Math.min(100, Math.max(2, r.ratio / 1.3))}%"></i></div></div>
+            <div style="color:#8fb8d4;text-align:right">${esc(platformLabel(r.src))}</div>
+            <div style="text-align:right">${esc(fmt(r.extPrice, cur))}</div>
+            <div style="text-align:right"><b style="color:var(--lime)">${esc(fmt(r.received, cur))}</b><br><span style="color:var(--muted)">${esc(L('到手'))}</span></div>
+            <div class="ratio ${cls}">${r.ratio.toFixed(1)}%</div>
+          </div>`; }).join('')
+        : `<div class="empty">${esc(arbState.ts ? L('没有匹配的外部平台报价（可能该钱包币种或游戏暂不被支持）') : L('点击刷新获取倒余额参考'))}</div>`));
+    $('sidebody').innerHTML = `
+      <div class="sfilter">
+        <span>${esc(L('平台'))}</span><select id="arbplat">${platOpts}</select>
+        <span>${esc(L('成交量'))}</span><select id="arbminvol">
+          <option value="0"${Number(arbState.minVolume) === 0 ? ' selected' : ''}>${esc(L('不限'))}</option>
+          <option value="5"${Number(arbState.minVolume) === 5 ? ' selected' : ''}>≥ 5</option>
+          <option value="20"${Number(arbState.minVolume) === 20 ? ' selected' : ''}>≥ 20</option>
+          <option value="100"${Number(arbState.minVolume) === 100 ? ' selected' : ''}>≥ 100</option>
+        </select>
+        <button class="smini" id="arbgo">↻ ${esc(L('刷新'))}</button>
+      </div>
+      <div class="fee-note" style="margin-bottom:6px">${esc(T('比例 = Steam 卖家到手价 ÷ 外部购买平台价格；绿色 ≥100% 表示理论上可倒余额（未计充值/提现损耗、库存流动性与平台手续费差异）。', 'Ratio = Steam net proceeds ÷ external buy price; green ≥100% means theoretical balance arbitrage (excludes top-up/withdrawal costs, liquidity and platform fee differences).'))}</div>
+      <div class="arbrow" style="background:#16202d;color:#8fb8d4;border-color:#2a475e"><span>${esc(L('物品'))}</span><span style="text-align:right">${esc(L('平台'))}</span><span style="text-align:right">${esc(L('平台价'))}</span><span style="text-align:right">${esc(L('Steam 到手'))}</span><span style="text-align:right">${esc(L('比例'))}</span></div>
+      ${listHtml}
+      <div class="fee-note" style="margin-top:8px">${esc(T('外部报价来自已接入的公开批量 API（Skinport / Market.CSGO / Waxpeer）。UU / BUFF 需登录授权接口，如后续接入将复用同一平台适配层。', 'External quotes come from connected public bulk APIs (Skinport / Market.CSGO / Waxpeer). UU / BUFF require authorized login APIs and will reuse the same adapter layer when available.'))}${meta.currency_name ? ' · ' + esc(String(meta.currency_name)) : ''}${arbState.ts ? ' · ' + esc(new Date(arbState.ts).toLocaleTimeString()) : ''}</div>`;
+    const ap = $('arbplat'); if (ap) ap.addEventListener('change', () => { arbState.platform = ap.value; renderSide(); });
+    const av = $('arbminvol'); if (av) av.addEventListener('change', () => { arbState.minVolume = Number(av.value) || 0; renderSide(); });
+    const ag = $('arbgo'); if (ag) ag.addEventListener('click', () => loadArbData());
+  }
+  async function loadArbData() {
+    if (arbState.loading) return;
+    if (!apiReady()) return;
+    const meta = window.SteamSeller.meta || {};
+    const sellable = items.filter((it) => it && it.sellable !== false && it.lowest > 0 && it.name);
+    if (!sellable.length) { arbState.rows = []; arbState.error = '请先抓取库存与底价'; arbState.ts = Date.now(); renderSide(); return; }
+    arbState.loading = true; arbState.error = ''; renderSide();
+    try {
+      const byApp = new Map();
+      sellable.forEach((it) => {
+        const a = String(it.appid);
+        if (!byApp.has(a)) byApp.set(a, new Set());
+        byApp.get(a).add(it.name);
+      });
+      const apps = Array.from(byApp.entries()).slice(0, 12);
+      const responses = await Promise.all(apps.map(([appid, set]) =>
+        bgSend('sim:tp-prices', { appid: appid, currencyName: meta.currency_name || 'USD', priceUnit: meta.price_unit || 100, names: Array.from(set) }, 9000).catch(() => null)));
+      const pmap = {};
+      const provAll = [];
+      responses.forEach((r) => {
+        if (!r) return;
+        if (r.prices) Object.keys(r.prices).forEach((k) => { pmap[k] = r.prices[k]; });
+        if (Array.isArray(r.providers)) r.providers.forEach((p) => { if (p && p.id) provAll.push(p); });
+      });
+      const rows = [];
+      sellable.forEach((it) => {
+        const e = pmap[String(it.appid) + '|' + it.name];
+        if (!e || !(Number(e.p) > 0)) return;
+        const p = window.SteamSeller.plan([it], { priceMode: 'undercut', undercut: 0 })[0];
+        if (!p || !p.ok) return;
+        rows.push({ name: it.name, appid: it.appid, icon: it.icon_thumb || it.icon_url || '', lowest: it.lowest, received: p.received,
+          extPrice: Number(e.p), src: e.src || '', volume: Number(it.volume || e.v || 0), ttl: e.ttl || 0,
+          ratio: p.received / Number(e.p) * 100 });
+      });
+      rows.sort((a, b) => b.ratio - a.ratio);
+      arbState.rows = rows;
+      const uniqProv = {}; provAll.forEach((p) => { uniqProv[p.id] = p; });
+      arbState.providers = Object.values(uniqProv);
+      arbState.ts = Date.now();
+      if (!rows.length) arbState.error = '当前物品暂无外部平台报价（或钱包币种未被外部平台支持）';
+    } catch (e) {
+      arbState.error = '倒余额数据读取失败：' + humanErr(e);
+    }
+    arbState.loading = false;
+    renderSide();
+  }
+  function renderFavSide() {
+    const cur = (window.SteamSeller && window.SteamSeller.meta || {}).currency_code ?? 1;
+    const list = Object.values(favorites).sort((a, b) => (b.addedAt || 0) - (a.addedAt || 0));
+    const html = list.length ? list.map((f) => {
+      const k = String(f.appid) + '|' + f.name;
+      return `<div class="srow"><span class="ic">${f.icon ? `<img src="${esc(f.icon)}" style="width:100%;height:100%;object-fit:contain">` : '★'}</span>
+        <span class="nm" title="${esc(f.name)}">${esc(f.name)}</span>
+        <span class="mt">${f.lastPrice ? esc(fmt(f.lastPrice, f.currency || cur)) : '—'}<br>${esc(L('收藏'))} ${esc(fmtTime(f.addedAt))}</span>
+        <button type="button" class="smini favdel" data-k="${esc(k)}" title="${esc(L('取消收藏'))}">✕</button></div>`;
+    }).join('') : `<div class="empty">${esc(L('还没有收藏物品，点击卡片右上角 ☆ 收藏。'))}</div>`;
+    $('sidebody').innerHTML = `<div class="sfilter"><span>${esc(T(`共收藏 ${list.length} 种；收藏保存在本机，换库存仍保留。`, `${list.length} favorites saved locally across inventories.`))}</span><button class="smini" id="favshow">★ ${esc(L('仅看收藏'))}</button></div>${html}`;
+    const fs = $('favshow'); if (fs) fs.addEventListener('click', () => { $('catfilter').value = 'fav'; $('favonly').classList.add('active'); renderGrid(); closeSide(); });
+    $('sidebody').querySelectorAll('.favdel').forEach((b) => b.addEventListener('click', () => {
+      const k = b.dataset.k; if (favorites[k]) { delete favorites[k]; saveFavorites(); renderSide(); renderGrid(); }
+    }));
+  }
+
   // 停止：出售中中断出售，抓价中中断抓价
   $('stop').addEventListener('click', () => {
     // v1.1.5：用户主动停止即放弃后续自动补抓，避免"点了停止又悄悄继续抓"。
@@ -2827,6 +3649,44 @@
     if (autoResumeTimer) { clearTimeout(autoResumeTimer); autoResumeTimer = null; }
     if (window.SteamSeller) { window.SteamSeller.stop(); log(T('已发送停止请求…', 'Stop requested…')); }
   });
+
+  // ===== v1.5 Beta：全屏/二级面板/详情/抽屉事件 =====
+  $('modebtn').addEventListener('click', toggleViewMode);
+  $('pricingbtn').addEventListener('click', openSellPanel);
+  $('spx').addEventListener('click', closeSellPanel);
+  $('sellmask').addEventListener('click', (e) => { if (e.target === $('sellmask')) closeSellPanel(); });
+  $('sp_open_confirm').addEventListener('click', () => { closeSellPanel(); $('sellsel').click(); });
+  $('presets').addEventListener('click', (e) => {
+    const b = e.target && e.target.closest ? e.target.closest('button[data-u]') : null;
+    if (!b) return;
+    setUndercutUnits(Number(b.dataset.u) || 0);
+  });
+  $('dx').addEventListener('click', closeDetail);
+  $('detailmask').addEventListener('click', (e) => { if (e.target === $('detailmask')) closeDetail(); });
+  $('sx').addEventListener('click', closeSide);
+  $('sidetabs').addEventListener('click', (e) => {
+    const b = e.target && e.target.closest ? e.target.closest('button[data-tab]') : null;
+    if (!b) return;
+    sideTab = b.dataset.tab;
+    renderSide();
+    if (sideTab === 'account') refreshAccountSnap();
+    if (sideTab === 'arb' && !arbState.rows.length && !arbState.loading) loadArbData();
+  });
+  $('srefresh').addEventListener('click', () => {
+    if (sideTab === 'account') refreshAccountSnap();
+    else if (sideTab === 'history') syncRemoteHistory();
+    else if (sideTab === 'arb') loadArbData();
+    else renderSide();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    if (!$('detailmask').classList.contains('hidden')) closeDetail();
+    else if (!$('sellmask').classList.contains('hidden')) closeSellPanel();
+    else if (sideOpen) closeSide();
+    else if (pricing && !selling) { /* v1.5：移除主界面暂停按钮，Esc 也不打断快速抓价 */ }
+  });
+  applyViewMode();
+  renderSellPanel();
 
   ensureCatalog().catch(() => {});
   checkStatus();

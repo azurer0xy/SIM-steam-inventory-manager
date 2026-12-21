@@ -98,7 +98,9 @@ def main():
         itemA = {"name": "ItemA", "assetid": "a1", "amount": 1, "appid": "730", "contextid": "2", "lowest": 115}
         itemB = {"name": "ItemB", "assetid": "b1", "amount": 1, "appid": "730", "contextid": "2", "lowest": 200}
 
-        # ---- 压价条：输入主货币单位 0.05 ----
+        # ---- 压价条（v1.5 已移入出售二级面板）：输入主货币单位 0.05 ----
+        host.locator("css=#pricingbtn").click()
+        page.wait_for_timeout(150)
         host.locator("css=#underamt").fill("0.05")
         host.locator("css=#underamt").press("Tab")
         page.wait_for_timeout(150)
@@ -109,6 +111,8 @@ def main():
         host.locator("css=#underdec").click()
         check(host.locator("css=#under").input_value() == "5", "压价 − 步进回到 5")
 
+        host.locator("css=#spx").click()
+        page.wait_for_timeout(120)
         expA0 = plan(itemA, {"undercut": 5})
         expB0 = plan(itemB, {"undercut": 5})
         check(expA0["listing"] == 110,

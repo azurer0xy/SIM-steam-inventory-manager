@@ -335,13 +335,19 @@ var TP_PROVIDERS = [
     },
     parse: function (body) {
       var map = new Map();
+      var vol = new Map();
+      map._vol = vol;
       if (!Array.isArray(body)) return map;
       for (var i = 0; i < body.length; i++) {
         var row = body[i];
         if (!row || !row.market_hash_name) continue;
         if (row.quantity != null && Number(row.quantity) <= 0) continue;
         var p = Number(row.min_price);
-        if (isFinite(p) && p > 0) map.set(normTpName(row.market_hash_name), p);
+        if (isFinite(p) && p > 0) {
+          var nm = normTpName(row.market_hash_name);
+          map.set(nm, p);
+          vol.set(nm, Math.max(0, Number(row.quantity) || 0));
+        }
       }
       return map;
     },
@@ -355,13 +361,19 @@ var TP_PROVIDERS = [
     },
     parse: function (body) {
       var map = new Map();
+      var vol = new Map();
+      map._vol = vol;
       var arr = (body && Array.isArray(body.items)) ? body.items : [];
       for (var i = 0; i < arr.length; i++) {
         var row = arr[i];
         if (!row || !row.market_hash_name) continue;
         if (row.volume != null && Number(row.volume) <= 0) continue;
         var p = Number(row.price);
-        if (isFinite(p) && p > 0) map.set(normTpName(row.market_hash_name), p);
+        if (isFinite(p) && p > 0) {
+          var nm = normTpName(row.market_hash_name);
+          map.set(nm, p);
+          vol.set(nm, Math.max(0, Number(row.volume) || Number(row.quantity) || 0));
+        }
       }
       return map;
     },
@@ -377,6 +389,8 @@ var TP_PROVIDERS = [
     },
     parse: function (body) {
       var map = new Map();
+      var vol = new Map();
+      map._vol = vol;
       var arr = (body && Array.isArray(body.items)) ? body.items : [];
       for (var i = 0; i < arr.length; i++) {
         var row = arr[i];
@@ -384,7 +398,11 @@ var TP_PROVIDERS = [
         if (row.count != null && Number(row.count) <= 0) continue;
         var raw = Number(row.min);
         // min 单位 1/1000 USD → 统一换算成 USD 数值，后续再乘钱包最小单位系数
-        if (isFinite(raw) && raw > 0) map.set(normTpName(row.name), raw / 1000);
+        if (isFinite(raw) && raw > 0) {
+          var nm = normTpName(row.name);
+          map.set(nm, raw / 1000);
+          vol.set(nm, Math.max(0, Number(row.count) || 0));
+        }
       }
       return map;
     },
@@ -521,7 +539,7 @@ function getProviderMap(prov, appid, currency) {
     var t0 = Date.now();
     return fetchJsonWithTimeout(prov.url(appid, currency), 8500).then(function (body) {
       var map = prov.parse(body);
-      var res = { id: prov.id, at: Date.now(), map: map, fetchMs: Date.now() - t0 };
+      var res = { id: prov.id, at: Date.now(), map: map, vol: (map && map._vol) || new Map(), fetchMs: Date.now() - t0 };
       tpMemCache[key] = res;
       delete tpFailUntil[key];
       pruneTpCache();
@@ -575,7 +593,7 @@ function getThirdPartyPrices(appid, currencyName, priceUnit, names) {
         var vals = [];
         maps.forEach(function (r) {
           var v = r.map.get(u.norm);
-          if (isFinite(v) && v > 0) vals.push({ id: r.id, v: v });
+          if (isFinite(v) && v > 0) vals.push({ id: r.id, v: v, vol: (r.vol && Number(r.vol.get(u.norm))) || 0 });
         });
         if (!vals.length) return;
         vals.sort(function (a, b) { return a.v - b.v; });
@@ -584,11 +602,13 @@ function getThirdPartyPrices(appid, currencyName, priceUnit, names) {
         // 不拿它当底价，改用次低价，避免把上架价压到不合理低位。
         if (vals.length >= 2 && vals[0].v * 5 < vals[1].v) pick = vals[1];
         var srcs = [];
+        var volSum = 0;
         vals.forEach(function (x) {
           if (Math.abs(x.v - pick.v) < Math.max(1e-9, pick.v * 1e-6) && srcs.indexOf(x.id) < 0) srcs.push(x.id);
+          if (x.vol > volSum) volSum = x.vol;
         });
         var minor = Math.max(1, Math.round(pick.v * (Number(priceUnit) || 100)));
-        prices[appid + '|' + u.name] = { p: minor, ts: Date.now(), ttl: TP_TTL_MS, src: srcs.join('+') };
+        prices[appid + '|' + u.name] = { p: minor, ts: Date.now(), ttl: TP_TTL_MS, src: srcs.join('+'), v: volSum };
         matched++;
       });
       return { ok: true, prices: prices, matched: matched, providers: providers, ts: Date.now() };

@@ -82,7 +82,7 @@ def main():
         results.append(msg)
 
     manifest = json.loads((ROOT / "manifest.json").read_text(encoding="utf-8"))
-    check(manifest["version"] == "1.4", "manifest 版本为 1.4: " + manifest["version"])
+    check(manifest["version"] == "1.5", "manifest 版本为 1.5: " + manifest["version"])
 
     with tempfile.TemporaryDirectory(prefix="sbs-v17-") as profile, sync_playwright() as p:
         kwargs = dict(user_data_dir=profile, headless=True,
@@ -151,12 +151,16 @@ def main():
               "隐藏不可售标签英文")
         check(host.locator("css=#hidepriceless + span").inner_text() == "Hide no-price",
               "隐藏无底价标签英文")
+        host.locator("css=#pricingbtn").click()
+        page.wait_for_timeout(120)
         host.locator("css=#preview").click()
         page.wait_for_timeout(200)
         sumtxt = host.locator("css=#sum").inner_text()
         check("Preview:" in sumtxt and "items listable" in sumtxt, "预览汇总英文: " + sumtxt)
         check(not CJK.search(sumtxt), "预览汇总无中文")
         check(not CJK.search(host.locator("css=#log").inner_text()), "预览日志无中文")
+        host.locator("css=#spx").click()
+        page.wait_for_timeout(100)
         host.locator("css=#drawerclose").click()
 
         # 3) 确认弹窗 + 非法价 + 成功出售

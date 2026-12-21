@@ -123,10 +123,14 @@ def main():
         check(host.locator("css=.card").count() == 3, "关闭无底价开关后显示 3 张卡片")
         check("已自动隐藏 2 件" in host.locator("css=#hidetip").inner_text(),
               "此时只剩不可售 2 件被隐藏")
+        host.locator("css=#pricingbtn").click()
+        page.wait_for_timeout(120)
         host.locator("css=#preview").click()
         page.wait_for_timeout(300)
         check("预览：2 件可上架" in host.locator("css=#sum").inner_text(),
               "隐藏开关不影响出售集合（预览仍为 2 件有底价可上架）")
+        host.locator("css=#spx").click()
+        page.wait_for_timeout(100)
         price_toggle.check()
         page.wait_for_timeout(300)
         check(host.locator("css=.card").count() == 2, "重新开启无底价隐藏后恢复 2 张卡")

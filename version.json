@@ -1,13 +1,13 @@
 {
-  "version": "1.4",
-  "tag": "v1.4",
-  "name": "v1.4 — 多平台批量底价 · 后台静默刷新 · 多标签抓价租约正式版",
-  "prerelease": false,
-  "url": "https://github.com/azurer0xy/SIM-steam-inventory-manager/releases/tag/v1.4",
+  "version": "1.5",
+  "tag": "v1.5-beta",
+  "name": "v1.5 Beta — Steam 资产中控台 · 费用/行情/账号抽屉/倒余额/收藏/全屏模式",
+  "prerelease": true,
+  "url": "https://github.com/azurer0xy/SIM-steam-inventory-manager/releases/tag/v1.5-beta",
   "stable": {
     "version": "1.4",
     "tag": "v1.4",
     "url": "https://github.com/azurer0xy/SIM-steam-inventory-manager/releases/tag/v1.4"
   },
-  "updated_at": "2026-12-19T11:35:00+08:00"
+  "updated_at": "2026-12-21T15:30:00+08:00"
 }

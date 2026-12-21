@@ -322,7 +322,7 @@ def scenario_sell_during_pricing():
             page.wait_for_function("() => document.querySelector('#__sbs_host__').shadowRoot.querySelectorAll('.card').length === 5", timeout=8000)
             host.locator("css=#price").evaluate("el=>el.click()")
             page.wait_for_function("() => document.querySelector('#__sbs_host__').shadowRoot.querySelector('.card .pr')?.innerText.includes('$15.00')", timeout=5000)
-            check(host.locator("css=#stop").is_enabled(), "抓价中停止按钮应可用")
+            check(not host.locator("css=#stop").is_visible(), "v1.5：抓价很快，主界面不再显示暂停/停止按钮")
             host.locator("css=.card").first.locator("css=.chk").check()
             host.locator("css=#sellsel").evaluate("el=>el.click()")
             page.wait_for_timeout(200)

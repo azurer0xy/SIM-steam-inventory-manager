@@ -551,17 +551,203 @@
       if (minReceived && received < minReceived) { out.error = '低于设定的最低到手价'; return out; }
       // sellitem.price 是「卖家到手价」(before fees)，Steam 自动加手续费。
       // listing(买家价)仅用于展示，不提交。
-      const listing = listingFromReceived(received, item.market_fee).price;
+      const lf = listingFromReceived(received, item.market_fee);
+      const listing = lf.price;
       if (listing < minFee * 2) { out.error = '挂牌价低于钱包最低价'; return out; }
       out.ok = true; out.received = received; out.listing = listing;
+      out.steam_fee = lf.steam_fee; out.publisher_fee = lf.publisher_fee;
+      out.total_fee = Math.max(0, listing - received);
       return out;
     });
   }
 
+
+  // ===== v1.5：费用拆分 / 市场详情 / 账号历史（只读，不参与批量抓价节流）=====
+  function quoteListing(listing, publisherFee) {
+    const listingUnits = Math.max(0, Math.round(Number(listing) || 0));
+    const received = receivedFromListing(listingUnits, publisherFee);
+    const lf = listingFromReceived(received, publisherFee);
+    return {
+      listing: lf.price,
+      received: received,
+      steam_fee: lf.steam_fee,
+      publisher_fee: lf.publisher_fee,
+      total_fee: Math.max(0, lf.price - received),
+      ok: lf.price > 0 && received > 0,
+    };
+  }
+
+  const marketDetailCache = new Map();
+  function parseOrderbookNode(d) {
+    const wrap = d && d.data;
+    const node = wrap && wrap.data ? wrap.data : wrap;
+    if (!node || typeof node !== 'object') return null;
+    const okTop = !!(d && (d.success === true || d.success === 1));
+    const okWrap = !!(wrap && (wrap.success === true || wrap.success === 1));
+    if (!(okTop || okWrap) || node.success === false) return null;
+    const num = (v) => { const n = parseInt(v, 10); return isNaN(n) ? 0 : n; };
+    return {
+      lowest: num(node.amtMinSellOrder != null ? node.amtMinSellOrder : node.lowest_sell_order),
+      highest_buy: num(node.amtMaxBuyOrder != null ? node.amtMaxBuyOrder : node.highest_buy_order),
+      sell_qty: num(node.amtMinSellOrderCount != null ? node.amtMinSellOrderCount :
+        (node.quantitySellOrders != null ? node.quantitySellOrders : node.sell_order_count)),
+      buy_qty: num(node.amtMaxBuyOrderCount != null ? node.amtMaxBuyOrderCount :
+        (node.quantityBuyOrders != null ? node.quantityBuyOrders : node.buy_order_count)),
+    };
+  }
+
+  async function marketDetails(item, opts) {
+    item = item || {};
+    const appid = String(item.appid == null ? '' : item.appid);
+    const name = String(item.name || '');
+    if (!appid || !name) return { ok: false, error: '缺少物品信息' };
+    const force = !!(opts && opts.force);
+    const ck = appid + '|' + name;
+    const cached = marketDetailCache.get(ck);
+    if (!force && cached && Date.now() - cached.ts < 60000) {
+      return Object.assign({}, cached.data, { cached: true });
+    }
+    const out = {
+      ok: true, appid: appid, name: name,
+      currency_code: currencyCode, currency_name: currencyName, price_unit: priceUnit,
+      lowest: Number(item.lowest) > 0 ? Number(item.lowest) : 0,
+      highest_buy: Number(item.buy_price) > 0 ? Number(item.buy_price) : 0,
+      buy_qty: 0, sell_qty: 0, listings_total: 0, volume: 0, median_price: 0,
+      change_24h: 0, change_7d: 0, change_pct_24h: 0, change_pct_7d: 0,
+      history: [], fetched_at: Date.now(), sources: [],
+    };
+    const tasks = [];
+    // 1) orderbook：最优档价格与数量
+    tasks.push((async () => {
+      try {
+        const appidForQp = Number(appid);
+        const qp = JSON.stringify([isNaN(appidForQp) ? appid : appidForQp, name]);
+        const d = await jsonFetch('/market/orderbook/?q=Load&qp=' + encodeURIComponent(qp), null, 'orderbook');
+        const node = parseOrderbookNode(d);
+        if (node) {
+          if (node.lowest > 0) out.lowest = node.lowest;
+          if (node.highest_buy > 0) out.highest_buy = node.highest_buy;
+          out.sell_qty = node.sell_qty || 0;
+          out.buy_qty = node.buy_qty || 0;
+          out.sources.push('orderbook');
+        }
+      } catch (e) { /* 详情失败不抛错，返回已有字段 */ }
+    })());
+    // 2) priceoverview：中位价 / 24h 成交量
+    tasks.push((async () => {
+      try {
+        const url = `/market/priceoverview/?appid=${encodeURIComponent(appid)}&currency=${currencyCode}&market_hash_name=${encodeURIComponent(name)}`;
+        const d = await jsonFetch(url, null, 'priceoverview');
+        if (d && d.success) {
+          if (Number(d.lowest_price ? parsePrice(d.lowest_price) : 0) > 0 && !out.lowest) out.lowest = parsePrice(d.lowest_price);
+          if (d.median_price) out.median_price = parsePrice(d.median_price);
+          if (d.highest_buy_order) out.highest_buy = parsePrice(d.highest_buy_order);
+          const vol = parseInt(String(d.volume || '').replace(/[^\d]/g, ''), 10);
+          if (!isNaN(vol)) out.volume = vol;
+          out.sources.push('priceoverview');
+        }
+      } catch (e) { /* 忽略 */ }
+    })());
+    // 3) 市场价格列表页：全站挂单总数（best-effort，不阻塞主数据）
+    tasks.push((async () => {
+      try {
+        const url = '/market/listings/' + encodeURIComponent(appid) + '/' + encodeURIComponent(name) + '/?norender=1';
+        const res = await fetch(url, { credentials: 'same-origin', cache: 'no-store' });
+        if (!res || !res.ok) return;
+        const html = await res.text();
+        let m = /market_listing_num_listings_qty[^>]*>([\d,]+)/i.exec(html) ||
+                /id="searchResults_total"[^>]*>([\d,]+)/i.exec(html);
+        if (m) out.listings_total = parseInt(m[1].replace(/,/g, ''), 10) || 0;
+        if (out.listings_total) out.sources.push('listings');
+      } catch (e) { /* 忽略 */ }
+    })());
+    // 4) 历史价格：走势与涨跌幅
+    tasks.push((async () => {
+      try {
+        const url = `/market/pricehistory/?appid=${encodeURIComponent(appid)}&market_hash_name=${encodeURIComponent(name)}`;
+        const res = await fetch(url, { credentials: 'same-origin', cache: 'no-store' });
+        if (!res || !res.ok) return;
+        const d = await res.json();
+        if (!d || !d.success || !Array.isArray(d.prices) || !d.prices.length) return;
+        const rows = [];
+        d.prices.forEach((r) => {
+          if (!Array.isArray(r) || r.length < 2) return;
+          const t = Date.parse(String(r[0] || ''));
+          const p = parsePrice(r[1]);
+          const v = parseInt(String(r[2] || '0').replace(/[^\d]/g, ''), 10) || 0;
+          if (isFinite(t) && p > 0) rows.push({ t: t, p: p, v: v });
+        });
+        if (!rows.length) return;
+        rows.sort((a, b) => a.t - b.t);
+        out.history = rows.slice(-80);
+        const last = rows[rows.length - 1];
+        if (!out.lowest) out.lowest = last.p;
+        const pickBefore = (ms) => {
+          const target = last.t - ms;
+          let best = null;
+          for (let i = rows.length - 1; i >= 0; i--) {
+            if (rows[i].t <= target) { best = rows[i]; break; }
+          }
+          return best || rows[0];
+        };
+        const day = pickBefore(24 * 3600 * 1000);
+        const week = pickBefore(7 * 24 * 3600 * 1000);
+        if (day && day.p > 0) {
+          out.change_24h = last.p - day.p;
+          out.change_pct_24h = (out.change_24h / day.p) * 100;
+        }
+        if (week && week.p > 0) {
+          out.change_7d = last.p - week.p;
+          out.change_pct_7d = (out.change_7d / week.p) * 100;
+        }
+        out.sources.push('pricehistory');
+      } catch (e) { /* 忽略 */ }
+    })());
+    await Promise.all(tasks);
+    if (!out.listings_total && out.sell_qty) out.listings_total = out.sell_qty;
+    out.fetched_at = Date.now();
+    marketDetailCache.set(ck, { ts: Date.now(), data: out });
+    return out;
+  }
+
+  // 读取 Steam 市场历史（HTML 行解析，best-effort；失败时面板使用本地成交台账）
+  async function loadMarketHistory(start, count) {
+    const sid = window.g_steamID;
+    const sessionid = getSessionId();
+    if (!sid || sid === '0' || !sessionid) return { ok: false, error: '未登录 Steam', items: [], total_count: 0 };
+    const st = Math.max(0, parseInt(start, 10) || 0);
+    const ct = Math.min(100, Math.max(1, parseInt(count, 10) || 50));
+    try {
+      const url = '/market/myhistory/render/?query=&start=' + st + '&count=' + ct +
+        '&sessionid=' + encodeURIComponent(sessionid) + '&format=json';
+      const d = await jsonFetch(url, null, 'priceoverview');
+      const html = (d && (d.results_html || d.html || d.result_html)) || '';
+      const total = d && d.total_count != null ? parseInt(d.total_count, 10) || 0 : 0;
+      if (!html) return { ok: !!(d && d.success !== false), items: [], total_count: total };
+      const doc = new DOMParser().parseFromString(html, 'text/html');
+      const rows = [];
+      doc.querySelectorAll('.market_listing_row').forEach((row) => {
+        const nameEl = row.querySelector('.market_listing_item_name') || row.querySelector('.market_listing_item_name_link');
+        const name = nameEl ? String(nameEl.textContent || '').trim() : '';
+        if (!name) return;
+        const priceEl = row.querySelector('.market_listing_price') || row.querySelector('.market_listing_their_price');
+        const price = parsePrice(priceEl ? String(priceEl.textContent || '') : '');
+        const dateEl = row.querySelector('.market_listing_date');
+        const date = dateEl ? String(dateEl.textContent || '').trim() : '';
+        const txt = String(row.textContent || '');
+        const sold = /sold|出售|售出|卖出/i.test(txt) || !!row.querySelector('.market_listing_gainorloss');
+        rows.push({ name: name, price: price, act: sold ? 'sell' : 'buy', date: date });
+      });
+      return { ok: true, items: rows, total_count: total };
+    } catch (e) {
+      return { ok: false, error: String(e && e.message || e), items: [], total_count: 0 };
+    }
+  }
+
   const api = {
     meta: {
-      version: '1.4',
-      channel: '',
+      version: '1.5',
+      channel: 'beta',
       currency_code: currencyCode,
       currency_name: currencyName,
       price_unit: priceUnit,
@@ -1309,6 +1495,15 @@
     plan(items, opts) {
       return buildPlan(items, opts);
     },
+
+    /** v1.5：费用拆分。listing=买家挂牌价，返回 Steam 费 / 发行商费 / 到手价 */
+    quote(listing, publisherFee) { return quoteListing(listing, publisherFee); },
+
+    /** v1.5：按需获取物品市场详情（订单簿/成交量/挂单总数/历史价格） */
+    marketDetails(item, opts) { return marketDetails(item, opts); },
+
+    /** v1.5：账号 Steam 市场历史（只读，失败时返回空结果） */
+    loadMarketHistory(start, count) { return loadMarketHistory(start, count); },
 
     /** 请求中止当前批量出售/抓价（同时取消在途搜索请求，避免停止被慢请求拖住） */
     stop() {

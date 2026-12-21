@@ -167,7 +167,8 @@ def main():
         host.locator("css=#cmask.hidden").wait_for(state="attached", timeout=5000)
 
         # 预览汇总在切换语言后必须同步切换（不能保留旧语言 HTML）
-        host.locator("css=#filterbtn").evaluate("el=>el.click()")
+        host.locator("css=#pricingbtn").click()
+        page.wait_for_timeout(120)
         host.locator("css=#preview").click()
         page.wait_for_timeout(150)
         sum_cn = host.locator("css=#sum").inner_text()
@@ -177,6 +178,7 @@ def main():
         sum_en = host.locator("css=#sum").inner_text()
         check("Preview" in sum_en and not re.search(r"[\u4e00-\u9fff]", sum_en),
               "切换英文后预览汇总应为英文且无中文残留: " + sum_en[:120])
+        host.locator("css=#spx").click()
         check(len(errors) == 0, "场景 A 无页面 JS 异常: " + str(errors[:3]))
         page.close()
 
