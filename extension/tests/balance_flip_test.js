@@ -12,6 +12,7 @@ function memStorage(opts) {
     data,
     localGet(keys) { const o = {}; (Array.isArray(keys) ? keys : [keys]).forEach(k => { if (k in data) o[k] = JSON.parse(JSON.stringify(data[k])); }); return Promise.resolve(o); },
     localSet(obj) { if (opts.failLocal) return Promise.resolve(); Object.keys(obj).forEach(k => { data[k] = JSON.parse(JSON.stringify(obj[k])); }); return Promise.resolve(); },
+    localRemove(k) { delete data[k]; return Promise.resolve(); },
   };
 }
 function syncPair() {
@@ -20,7 +21,7 @@ function syncPair() {
     a, b, cloud,
     env(side, failSync) {
       return {
-        localGet: side.localGet, localSet: side.localSet,
+        localGet: side.localGet, localSet: side.localSet, localRemove: side.localRemove,
         syncGet: k => cloud.localGet(k),
         syncSet: o => { if (failSync) return Promise.resolve(); return cloud.localSet(o); },
       };
@@ -181,6 +182,52 @@ function syncPair() {
     assert.strictEqual(BF.getToken(sp.a.data[BF.SECRET_KEY], 'csqaqToken'), 'CQ2');
     assert.strictEqual(BF.getToken(sp.a.data[BF.SECRET_KEY], 'steamdtKey'), 'SD2');
     passed++; console.log('  ok  secret store set/status/clear/sync/readback/import');
+  }
+
+  {
+    // 旧扁平 key 迁移：本地/云端已有更新的显式清除时不得复活旧 Token
+    const sp = syncPair();
+    sp.a.data[BF.SECRET_KEY] = { v: 1, updatedAt: 5000, fields: { csqaqToken: { v: '', at: 5000 } } };
+    sp.b.data[BF.SECRET_KEY] = { v: 1, updatedAt: 5000, fields: { csqaqToken: { v: '', at: 5000 } } };
+    sp.a.data[BF.LEGACY_FLAT_KEY] = { csqaqToken: 'OLD', updatedAt: 100 };
+    sp.cloud.data[BF.SECRET_KEY] = { v: 1, updatedAt: 5000, fields: { csqaqToken: { v: '', at: 5000 } } };
+    const stA = BF.createSecretStore(sp.env(sp.a));
+    const mig = await stA.migrateLegacyFlat();
+    assert.strictEqual(mig.migrated, true);
+    assert.strictEqual(BF.getToken(sp.a.data[BF.SECRET_KEY], 'csqaqToken'), '', '旧 Token 不应复活本地清除');
+    assert.strictEqual(sp.a.data[BF.SECRET_KEY].fields.csqaqToken.at, 5000);
+    assert.strictEqual(BF.getToken(sp.cloud.data[BF.SECRET_KEY], 'csqaqToken'), '', '旧 Token 不应复活云端清除');
+    assert.ok(!(BF.LEGACY_FLAT_KEY in sp.a.data), '迁移确认后应删除旧 key');
+
+    // 本地为空：旧 Token 迁移并镜像，不丢失
+    const sp2 = syncPair();
+    sp2.a.data[BF.LEGACY_FLAT_KEY] = { csqaqToken: 'LEG1', steamdtKey: 'K2' };
+    let now2 = 7000;
+    const env2 = sp2.env(sp2.a); env2.now = () => now2;
+    const st2 = BF.createSecretStore(env2);
+    const mig2 = await st2.migrateLegacyFlat();
+    assert.strictEqual(mig2.synced, true);
+    assert.strictEqual(BF.getToken(sp2.a.data[BF.SECRET_KEY], 'csqaqToken'), 'LEG1');
+    assert.strictEqual(BF.getToken(sp2.cloud.data[BF.SECRET_KEY], 'steamdtKey'), 'K2');
+    assert.ok(sp2.a.data[BF.SECRET_KEY].fields.csqaqToken.at > 0);
+
+    // 同一毫秒内 保存→清除：时间戳单调递增，清除生效且不会被同时间戳非空值覆盖
+    const sp3 = syncPair();
+    let now3 = 1000;
+    const env3 = sp3.env(sp3.a); env3.now = () => now3;
+    const st3 = BF.createSecretStore(env3);
+    await st3.setField('csqaqToken', 'T1');
+    await st3.clearField('csqaqToken');
+    assert.strictEqual(BF.getToken(sp3.a.data[BF.SECRET_KEY], 'csqaqToken'), '');
+    assert.ok(sp3.a.data[BF.SECRET_KEY].fields.csqaqToken.at > 1000, '清除时间戳必须大于保存时间戳');
+
+    // 收到落后的云端旧值：本地较新的清除胜出，并把合并结果写回云端，第三台设备不被复活
+    sp3.cloud.data[BF.SECRET_KEY] = { v: 1, updatedAt: 900, fields: { csqaqToken: { v: 'OLD', at: 900 } } };
+    const ap = await st3.applySyncValue(sp3.cloud.data[BF.SECRET_KEY]);
+    assert.strictEqual(ap.changed, false);
+    assert.strictEqual(BF.getToken(sp3.a.data[BF.SECRET_KEY], 'csqaqToken'), '');
+    assert.strictEqual(BF.getToken(sp3.cloud.data[BF.SECRET_KEY], 'csqaqToken'), '', '较新的清除应回写覆盖落后云端值');
+    passed++; console.log('  ok  legacy 迁移不复活清除 / 同毫秒清除 / 旧云值回写');
   }
 
   console.log(`\n${passed} checks passed`);

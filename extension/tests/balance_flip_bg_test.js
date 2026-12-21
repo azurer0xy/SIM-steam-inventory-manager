@@ -117,6 +117,15 @@ const send = (msg) => new Promise((resolve) => onMessageCb(msg, {}, resolve));
   assert.strictEqual(cq2.ok, true);
   assert.strictEqual(seen.filter(x => x.url.includes('csqaq')).length, cqCalls, 'CSQAQ 结果应命中缓存');
 
+  // 3b. 并发强制刷新（多标签页同时进入倒余额）：复用同一次分页抓取，不并发打 CSQAQ
+  const beforeConc = seen.filter(x => x.url.includes('csqaq')).length;
+  const [c1, c2] = await Promise.all([
+    send({ type: 'sim:arb-prices', source: 'csqaq', currencyName: 'UAH', priceUnit: 1, force: true }),
+    send({ type: 'sim:arb-prices', source: 'csqaq', currencyName: 'UAH', priceUnit: 1, force: true }),
+  ]);
+  assert.strictEqual(c1.ok, true); assert.strictEqual(c2.ok, true);
+  assert.strictEqual(seen.filter(x => x.url.includes('csqaq')).length - beforeConc, 2, '并发刷新只发起一串分页请求');
+
   // 4. SteamDT：Bearer 头 + 平台归一
   r = await send({ type: 'sim:arb-config', set: { steamdtKey: 'SDK' } });
   assert.strictEqual(r.configured.steamdt, true);

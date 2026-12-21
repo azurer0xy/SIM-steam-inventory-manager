@@ -1,0 +1,226 @@
+"""倒余额（挂刀）模块端到端测试：真实 Chromium 扩展 + mock Steam / CSQAQ / 汇率。
+覆盖：未配置可用提示、错误 Token 报错不清配置、正确 Token 拉取并显示（UAH 汇率+÷1.15+比例排序）、
+Token 不回显/不进 URL、本地+sync 持久化、留空不覆盖、备份/恢复、清除、旧 localStorage 迁移、英文无残留中文。
+运行：Linux 需 xvfb-run -a python3 /tmp/run_test.py extension/tests/test_balance_flip_e2e.py
+"""
+from playwright.sync_api import sync_playwright
+from pathlib import Path
+from urllib.parse import urlparse, parse_qs
+import json, os, re, tempfile
+
+ROOT = Path(__file__).resolve().parent.parent
+EXT = str(ROOT)
+NAMES = ["ItemA", "ItemB"]
+INV = {
+    "success": True,
+    "descriptions": [
+        {"classid": str(i + 1), "instanceid": "1", "marketable": 1, "tradable": 1,
+         "market_hash_name": n, "market_fee": 0.10}
+        for i, n in enumerate(NAMES)
+    ],
+    "assets": [
+        {"assetid": f"a{i}", "classid": str(i + 1), "instanceid": "1",
+         "appid": 730, "contextid": 2, "amount": 1}
+        for i in range(len(NAMES))
+    ],
+}
+PAGE = """<!DOCTYPE html><html><head><meta charset="utf-8"></head><body><h1>Mock Steam</h1><script>
+window.g_steamID='76561198000000000'; window.g_sessionID='TESTSESSION';
+window.g_rgWalletInfo={wallet_currency:18, wallet_currency_code:18, wallet_currency_name:'UAH',
+  wallet_balance:77131, wallet_fee_percent:0.05, wallet_publisher_fee_percent_default:0.10,
+  wallet_fee_minimum:1, wallet_fee_base:0};
+window.g_rgAppContextData = {"730":{"appid":730,"name":"Counter-Strike 2","rgContexts":{"2":{"id":"2","name":"Inventory","asset_count":2}}}};
+document.cookie='sessionid=TESTSESSION';
+</script></body></html>"""
+
+cq_calls = []
+tp_calls = []
+CQ_TOKEN = "CQTOKEN123"
+CQ_BAD = "BADTOKEN999"
+CQW = None
+
+
+def orderbook_body(low):
+    return {"success": True, "data": {"data": {
+        "success": True, "amtMinSellOrder": str(low), "amtMaxBuyOrder": str(max(1, low - 100)),
+        "rgCompactSellOrders": [str(low), "1"], "rgCompactBuyOrders": [str(max(1, low - 100)), "1"],
+    }}}
+
+
+def handler(route):
+    u = route.request.url
+    if re.search(r"/inventory/\d+/\d+/\d+", u):
+        return route.fulfill(status=200, content_type="application/json", body=json.dumps(INV))
+    if "/market/orderbook/" in u:
+        q = parse_qs(urlparse(u).query)
+        qp = json.loads(q.get("qp", ["[]"])[0])
+        name = qp[1] if len(qp) > 1 else ""
+        low = 100 if name == "ItemA" else 200
+        return route.fulfill(status=200, content_type="application/json", body=json.dumps(orderbook_body(low)))
+    if "/market/priceoverview/" in u:
+        return route.fulfill(status=200, content_type="application/json", body=json.dumps({"success": False}))
+    if "/market/myhistory/render/" in u:
+        return route.fulfill(status=200, content_type="application/json", body=json.dumps({"success": True, "total_count": 0, "results_html": ""}))
+    if "open.er-api.com/v6/latest/CNY" in u:
+        return route.fulfill(status=200, content_type="application/json", body=json.dumps({"rates": {"CNY": 1, "UAH": 5.8, "USD": 0.14}}))
+    if "api.csqaq.com/api/v1/info/exchange_detail" in u:
+        hdr = {k.lower(): v for k, v in route.request.headers.items()}
+        token = hdr.get("apitoken", "")
+        body = {}
+        try: body = json.loads(route.request.post_data or "{}")
+        except Exception: pass
+        cq_calls.append({"token": token, "page": body.get("page_index"), "url": u, "body": body})
+        if token != CQ_TOKEN:
+            return route.fulfill(status=401, content_type="application/json", body=json.dumps({"code": 401, "msg": "invalid token"}))
+        if body.get("page_index") == 1:
+            rows = [
+                {"market_hash_name": "ItemA", "name": "ItemA", "img": "", "buff_sell_price": "100", "buff_sell_num": "30",
+                 "yyyp_sell_price": "105", "yyyp_sell_num": "8", "steam_sell_price": "130", "steam_buy_price": "120"},
+                {"market_hash_name": "ItemB", "name": "ItemB", "img": "", "buff_sell_price": "200", "buff_sell_num": "60",
+                 "yyyp_sell_price": "205", "yyyp_sell_num": "7", "steam_sell_price": "230", "steam_buy_price": "210"},
+            ]
+            return route.fulfill(status=200, content_type="application/json", body=json.dumps({"code": 200, "data": rows}))
+        return route.fulfill(status=200, content_type="application/json", body=json.dumps({"code": 200, "data": []}))
+    if "api.skinport.com" in u or "market.csgo.com" in u or "api.waxpeer.com" in u:
+        tp_calls.append(u)
+        return route.fulfill(status=200, content_type="application/json", body="[]")
+    if "steamstatic.com" in u or "example.invalid" in u:
+        return route.fulfill(status=200, content_type="image/svg+xml", body='<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96"></svg>')
+    return route.fulfill(status=200, content_type="text/html", body=PAGE)
+
+
+def get_sw(ctx):
+    if ctx.service_workers:
+        return ctx.service_workers[0]
+    return ctx.wait_for_event("serviceworker", timeout=10000)
+
+
+def storage_get(sw, area, keys=None):
+    return sw.evaluate("([area, keys]) => new Promise(r => chrome.storage[area].get(keys, d => r(d || {})))", [area, keys])
+
+
+def main():
+    results = []
+    def check(cond, msg):
+        assert cond, msg
+        results.append(msg)
+    cjk = re.compile(r"[\u4e00-\u9fff]")
+    with tempfile.TemporaryDirectory(prefix="sbs-arb-") as profile, sync_playwright() as p:
+        kw = dict(user_data_dir=profile, headless=True,
+                  args=[f"--disable-extensions-except={EXT}", f"--load-extension={EXT}", "--no-sandbox"])
+        if os.name == "nt":
+            for cand in (r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+                         r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+                         r"C:\Program Files\Google\Chrome\Application\chrome.exe"):
+                if Path(cand).exists(): kw["executable_path"] = cand; break
+        ctx = p.chromium.launch_persistent_context(**kw)
+        ctx.route("**/*", handler)
+        page = ctx.new_page(); errs = []
+        page.on("pageerror", lambda e: errs.append(str(e)))
+        page.goto("https://steamcommunity.com/my/inventory/#730_2", wait_until="domcontentloaded", timeout=30000)
+        page.wait_for_function("window.SteamSeller && window.SteamSeller.lastPriceRun && window.SteamSeller.lastPriceRun.done===2", timeout=15000)
+        host = page.locator("#__sbs_host__")
+        host.locator("css=#fab").click(); page.wait_for_timeout(250)
+        host.locator("css=#acctbtn").click(); page.wait_for_timeout(250)
+        check(host.locator("css=#sidetabs button[data-tab='arb']").count() == 1, "账号抽屉存在倒余额页签")
+        host.locator("css=#sidetabs button[data-tab='arb']").click()
+        page.wait_for_function("() => { const b=document.querySelector('#__sbs_host__').shadowRoot.querySelector('#sidebody'); return b && /暂无数据|No data/.test(b.innerText); }", timeout=8000)
+        check("CSQAQ Token" in host.locator("css=#sidebody").inner_text(), "未配置时给出 CSQAQ Token 引导")
+        check(host.locator("css=#arb_csqaq").get_attribute("placeholder") == "粘贴 CSQAQ ApiToken", "未配置 placeholder 正确")
+
+        # 错误 Token：报错但配置保留
+        host.locator("css=#arb_csqaq").fill(CQ_BAD)
+        host.locator("css=#arb_csqaq_save").click()
+        page.wait_for_function("() => { const m=document.querySelector('#__sbs_host__').shadowRoot.querySelector('#arbmsg'); return m && /Token 无效/.test(m.innerText); }", timeout=9000)
+        check(host.locator("css=#arb_csqaq").get_attribute("placeholder") == "已配置（留空保持不变）", "错误 Token 仍显示已配置")
+        check(host.locator("css=#arb_csqaq").input_value() == "", "保存后输入框清空")
+        sw = get_sw(ctx)
+        st = storage_get(sw, "local", ["sim_secret_cfg_v1"])
+        check(st["sim_secret_cfg_v1"]["fields"]["csqaqToken"]["v"] == CQ_BAD, "错误 Token 已写入本地密钥仓库")
+
+        # 正确 Token：拉取、换算、排序
+        n_before = len(cq_calls)
+        host.locator("css=#arb_csqaq").fill(CQ_TOKEN)
+        host.locator("css=#arb_csqaq_save").click()
+        page.wait_for_function("() => document.querySelector('#__sbs_host__').shadowRoot.querySelectorAll('.arbrow').length === 4", timeout=12000)
+        body = host.locator("css=#sidebody").inner_text()
+        check("₴580.00" in body and "₴655.65" in body, "UAH 汇率换算与到手价显示正确: " + body[:400])
+        check("113.0%" in body and "107.7%" in body, "比例=到手/买入价×100 正确显示 113.0% / 107.7%")
+        first_row = host.locator("css=.arbrow").first.inner_text()
+        check("ItemA" in first_row and "BUFF163" in first_row, "按比例从高到低排序，首行 ItemA/BUFF163: " + first_row)
+        check("ItemA" not in host.locator("css=#arb_csqaq").input_value(), "Token 不回显输入框")
+        check(CQ_TOKEN not in host.locator("css=#sidebody").inner_html(), "面板 DOM 不含 Token 明文")
+        check(host.locator("css=#arb_csqaq").get_attribute("placeholder") == "已配置（留空保持不变）", "已配置 placeholder 正确")
+        new_calls = cq_calls[n_before:]
+        check(new_calls and all(c["token"] == CQ_TOKEN for c in new_calls), "ApiToken 只放在请求头")
+        check(all(CQ_TOKEN not in c["url"] for c in cq_calls), "Token 不进入 URL")
+        check(new_calls[0]["page"] == 1 and any(c["page"] == 2 for c in new_calls), "CSQAQ 分页抓取并在空页停止")
+        st = storage_get(sw, "local", ["sim_secret_cfg_v1"])
+        sy = storage_get(sw, "sync", ["sim_secret_cfg_v1"])
+        check(st["sim_secret_cfg_v1"]["fields"]["csqaqToken"]["v"] == CQ_TOKEN, "本地密钥仓库结构正确")
+        check(sy.get("sim_secret_cfg_v1", {}).get("fields", {}).get("csqaqToken", {}).get("v") == CQ_TOKEN, "sync 镜像写入成功")
+        check(st["sim_secret_cfg_v1"]["fields"]["csqaqToken"]["at"] > 0, "密钥字段带时间戳")
+
+        # 留空保存不清空
+        host.locator("css=#arb_csqaq_save").click(); page.wait_for_timeout(200)
+        check("留空保持不变" in host.locator("css=#arbmsg").inner_text(), "留空保存提示未修改")
+        check(host.locator("css=#arb_csqaq").get_attribute("placeholder") == "已配置（留空保持不变）", "留空保存后仍为已配置")
+
+        # 备份 / 恢复
+        host.locator("css=#arb_backup").click(); page.wait_for_timeout(200)
+        backup_text = host.locator("css=#arb_iotext").input_value()
+        check(CQ_TOKEN in backup_text and '"module": "balance-flip"' in backup_text, "显式备份才导出 Token 明文")
+        host.locator("css=#arb_ioclose").click(); page.wait_for_timeout(100)
+        host.locator("css=#arb_csqaq_clear").click()
+        page.wait_for_function("() => !document.querySelector('#__sbs_host__').shadowRoot.querySelector('#arb_csqaq_clear')", timeout=6000)
+        page.wait_for_timeout(100)
+        st = storage_get(sw, "local", ["sim_secret_cfg_v1"])
+        check(st["sim_secret_cfg_v1"]["fields"]["csqaqToken"]["v"] == "", "清除后留空值标记")
+        check(st["sim_secret_cfg_v1"]["fields"]["csqaqToken"]["at"] > 0, "清除标记带时间戳")
+        host.locator("css=#arb_restore").click(); page.wait_for_timeout(100)
+        check(host.locator("css=#arb_iotext").input_value() == "", "恢复备份时输入框为空（不残留旧备份）")
+        host.locator("css=#arb_iotext").fill(backup_text)
+        host.locator("css=#arb_ioapply").click()
+        page.wait_for_function("() => document.querySelector('#__sbs_host__').shadowRoot.querySelector('#arb_csqaq_clear')", timeout=6000)
+        st = storage_get(sw, "local", ["sim_secret_cfg_v1"])
+        check(st["sim_secret_cfg_v1"]["fields"]["csqaqToken"]["v"] == CQ_TOKEN, "备份恢复 Token 成功")
+
+        # 重载页面（模拟重启扩展/页面）：配置仍在，无需重填
+        page.reload(wait_until="domcontentloaded", timeout=30000)
+        page.wait_for_function("window.SteamSeller && window.SteamSeller.lastPriceRun && window.SteamSeller.lastPriceRun.done===2", timeout=15000)
+        host = page.locator("#__sbs_host__")
+        host.locator("css=#fab").click(); page.wait_for_timeout(200)
+        host.locator("css=#acctbtn").click(); page.wait_for_timeout(200)
+        host.locator("css=#sidetabs button[data-tab='arb']").click()
+        page.wait_for_function("() => document.querySelector('#__sbs_host__').shadowRoot.querySelector('#arb_csqaq_clear')", timeout=8000)
+        check(host.locator("css=#arb_csqaq").get_attribute("placeholder") == "已配置（留空保持不变）", "页面重载后仍为已配置")
+
+        # 旧 localStorage SteamDT key 一次性迁移
+        page.evaluate("localStorage.setItem('sim_steamdt_key', 'LEGTOK')")
+        page.reload(wait_until="domcontentloaded", timeout=30000)
+        page.wait_for_function("window.SteamSeller && window.SteamSeller.lastPriceRun && window.SteamSeller.lastPriceRun.done===2", timeout=15000)
+        host = page.locator("#__sbs_host__")
+        host.locator("css=#fab").click(); page.wait_for_timeout(200)
+        host.locator("css=#acctbtn").click(); page.wait_for_timeout(200)
+        host.locator("css=#sidetabs button[data-tab='arb']").click()
+        page.wait_for_function("() => !localStorage.getItem('sim_steamdt_key')", timeout=8000)
+        st = storage_get(sw, "local", ["sim_secret_cfg_v1"])
+        check(st["sim_secret_cfg_v1"]["fields"].get("steamdtKey", {}).get("v") == "LEGTOK", "旧 localStorage SteamDT Key 迁移到密钥仓库")
+        check(page.evaluate("localStorage.getItem('sim_steamdt_key')") is None, "迁移成功后清理旧 localStorage")
+        check(host.locator("css=#arb_steamdt").get_attribute("placeholder") == "已配置（留空保持不变）", "SteamDT 状态显示已配置")
+
+        # 英文界面无残留中文（运行中切换语言，已打开的抽屉应立即重绘）
+        host.locator("css=#lang").evaluate("el => el.click()"); page.wait_for_timeout(500)
+        tab_txt = host.locator("css=#sidetabs button[data-tab='arb']").inner_text()
+        page.wait_for_function("() => document.querySelector('#__sbs_host__').shadowRoot.querySelectorAll('.arbrow').length >= 2", timeout=8000)
+        side_txt = host.locator("css=#sidebody").inner_text()
+        check(tab_txt.strip() == "Balance flip", "英文页签翻译正确: " + tab_txt)
+        check(not cjk.search(side_txt), "英文倒余额界面无残留中文: " + repr(side_txt[:300]))
+        check("Save" in side_txt and "Clear" in side_txt and "Back up tokens" in side_txt, "英文按钮翻译完整")
+        check(not errs, "无页面 JS 异常: " + str(errs[:2]))
+        ctx.close()
+    print(f"PASS {len(results)} checks")
+    for r in results: print("  -", r)
+
+if __name__ == "__main__":
+    main()

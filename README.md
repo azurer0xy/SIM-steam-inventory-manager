@@ -38,7 +38,7 @@ A quick look at the three main surfaces. Click an image to open the full-size ve
 - **Non-blocking workflow** — select and list already-priced items before a fetch reaches 100%; the fetch stops cleanly when you confirm a sale.
 - **Prices stay fresh** — fetched lows are written to `sessionStorage` immediately (5-minute TTL) and missing items auto-resume with short backoff.
 - **Flexible pricing** — undercut the current lowest listing, edit prices per row in the confirm dialog, or set a minimum received; the secondary **Pricing** panel previews initial low → listing price → Steam/publisher fees → seller net with a unified engine calculation.
-- **v1.5 asset desk** — card **Details** opens market-style quotes (24h / 7d / 30d change, 30d range & volume, highest buy order, listings, daily volume, SVG history); avatar-side **Account drawer** shows wallet/account stats, local sales ledger and fixed Steam history sync (correct buy/sell parsing and remote sold proceeds); favorites persist locally; **Floating / Fullscreen** modes adapt grid density; geometric accents and charts enrich the UI. **Check updates** now fetches GitHub metadata via the background service worker and downloads the new zip after confirmation. The old main-UI pause button and the balance-flip / external BUFF & UU API integration are removed.
+- **v1.5 asset desk** — card **Details** opens market-style quotes (24h / 7d / 30d change, 30d range & volume, highest buy order, listings, daily volume, SVG history); avatar-side **Account drawer** shows wallet/account stats, local sales ledger and fixed Steam history sync (correct buy/sell parsing and remote sold proceeds); favorites persist locally; **Floating / Fullscreen** modes adapt grid density; geometric accents and charts enrich the UI. **Check updates** now fetches GitHub metadata via the background service worker and downloads the new zip after confirmation. The old main-UI pause button is removed; the balance-flip reference module is reintroduced as a standalone drawer module (see docs/BALANCE_FLIP_MODULE.md).
 - **Sort & sell** — sort items by default inventory order or price (high/low); sell one stack or multiple stacks through a compact confirmation dialog, submitted serially and stoppable anytime.
 - **Bilingual UI** — switch English / 中文 inside the panel; dialogs, tooltips, logs and update notices are fully localized.
 - **Update check** — reads the repository `version.json` first (Releases/Tags fallback) with clear stable / pre-release guidance.
@@ -65,8 +65,9 @@ A quick look at the three main surfaces. Click an image to open the full-size ve
 node extension/tests/engine_stress_test.js   # 74 engine stress / boundary cases
 node extension/tests/simulation_test.js      # 11 real-scenario simulations
 node extension/tests/api_feed_test.js        # 11 third-party price API integration / fault-tolerance cases
-node extension/tests/balance_flip_test.js    # 10 balance-flip secret store / parser / merge cases
+node extension/tests/balance_flip_test.js    # 11 balance-flip secret store / parser / merge cases
 node extension/tests/balance_flip_bg_test.js # 8 balance-flip background message integration cases
+python3 extension/tests/test_balance_flip_e2e.py    # balance-flip real browser E2E
 python3 extension/tests/test_update_e2e.py   # update checker: metadata / fallbacks / stable & pre-release
 # Full E2E suite (23 files): load the unpacked extension in Chromium with mocked Steam
 ```

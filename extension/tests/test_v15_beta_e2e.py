@@ -133,8 +133,8 @@ def main():
         host.locator("css=#hsync").click(); page.wait_for_timeout(500)
         check("ItemZ" in host.locator("css=#sidebody").inner_text(),"可同步 Steam 远程历史")
         # 4 API integration removed
-        check(host.locator("css=#sidetabs button[data-tab='arb']").count()==0,"倒余额/API 接入页签已移除")
-        check(host.locator("css=#arbdtkey").count()==0,"不存在 API Key 输入框")
+        check(host.locator("css=#sidetabs button[data-tab='arb']").count()==1,"倒余额页签已重新接入账号抽屉")
+        check(host.locator("css=#arbdtkey").count()==0,"倒余额使用版本化密钥仓库，不存在旧版 API Key 输入框")
         ht2=host.locator("css=#sidebody").inner_text()
         check("远程卖出入账" in ht2 or "本地成交台账" in ht2,"交易记录抽屉保留并显示本地/远程汇总")
         # 6 favorite tab

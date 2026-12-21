@@ -1208,6 +1208,7 @@
     ['浏览器未开放下载接口', 'Downloads API unavailable'], ['更新包下载启动失败', 'Failed to start update download'],
     ['手动下载', 'Download manually'], ['发布页', 'Release page'],
     ['当前物品暂无外部平台报价（或钱包币种未被外部平台支持）', 'No external quotes for current items (or wallet currency unsupported)'],
+    ['保存', 'Save'], ['清除', 'Clear'], ['收起', 'Collapse'],
   ];
   let lang = (() => { try { return localStorage.getItem('sim_lang') === 'en' ? 'en' : 'zh'; } catch (e) { return 'zh'; } })();
   let logExpanded = false;  // 日志展开态（提前声明，供初始化 applyLang 使用）
@@ -1859,6 +1860,7 @@
     lang = lang === 'zh' ? 'en' : 'zh';
     try { localStorage.setItem('sim_lang', lang); } catch (e) { /* 忽略 */ }
     applyLang();
+    if (sideOpen) renderSide(); // 账号抽屉/倒余额等动态内容随语言立即重绘
     const ub = $('updatebar');
     if (ub) { ub.classList.add('hidden'); ub.textContent = ''; }
     clearLog();
@@ -3539,6 +3541,7 @@
     ioOpen: false, ioMode: '', ioText: '',
   };
   const BF_LABELS = { buff: 'BUFF163', uu: '悠悠有品(UU)', c5: 'C5Game', skinport: 'Skinport', marketcsgo: 'Market.CSGO', waxpeer: 'Waxpeer' };
+  function arbPlatformLabel(id) { return id === 'uu' ? T('悠悠有品(UU)', 'YouPin (UU)') : (BF_LABELS[id] || id); }
   let arbMetaPromise = null;
   let arbLoadSeq = 0;
 
@@ -3617,7 +3620,7 @@
     top.forEach((r) => {
       const rp = Number(r.ratio) || 0;
       html += `<div class="arbrow">
-        <div class="an" title="${esc(r.displayName || r.name)} · ${esc(r.name)}"><span>${esc(r.displayName || r.name)}</span><small>${esc(r.srcName || r.src || '')}</small></div>
+        <div class="an" title="${esc(r.displayName || r.name)} · ${esc(r.name)}"><span>${esc(r.displayName || r.name)}</span><small>${esc(arbPlatformLabel(r.src) || r.srcName || '')}</small></div>
         <div class="num">${esc(fmt(r.extPrice, cur))}</div>
         <div class="num">${esc(fmt(r.received || 0, cur))}</div>
         <div class="num hide-sm">${r.receivedBuy ? esc(fmt(r.receivedBuy, cur)) : '—'}</div>
@@ -3697,7 +3700,7 @@
           <option value="100">${esc(T('成交量 ≥ 100', 'Volume ≥ 100'))}</option>
         </select>
         <button type="button" class="smini" id="arb_refresh">${esc(L('刷新'))}</button>
-        <span class="arbmsg">${ARB_STATE.ts ? esc(fmtTime(ARB_STATE.ts)) : ''}</span>
+        <span class="arbmsg" id="arbts">${ARB_STATE.ts ? esc(fmtTime(ARB_STATE.ts)) : ''}</span>
       </div>
       <div id="arbrows">${renderArbRowsHtml()}</div>
       <div class="arbnote">${esc(T('比例 = Steam 卖家到手（CS2 扣 5%+10%，约 ÷1.15）÷ 外部平台买入价 × 100；≥100% 表示理论上不亏（未计交易冷却、汇率波动、提现成本）。数据只作参考，不构成交易建议。',
@@ -3768,7 +3771,7 @@
     });
     const rbtn = $('arb_restore');
     if (rbtn) rbtn.addEventListener('click', () => {
-      ARB_STATE.ioOpen = true; ARB_STATE.ioMode = 'import';
+      ARB_STATE.ioOpen = true; ARB_STATE.ioMode = 'import'; ARB_STATE.ioText = '';
       ARB_STATE.msg = T('粘贴备份 JSON 后点“导入”。', 'Paste backup JSON, then click Import.');
       ARB_STATE.msgBad = false;
       renderArbSide();
@@ -3872,7 +3875,7 @@
             if (!e || !(Number(e.p) > 0)) return;
             rows.push({
               name: nm, displayName: nm, appid: '730', img: '',
-              src: pid, srcName: (BF_LABELS[pid] || pid), extPrice: Number(e.p),
+              src: pid, srcName: arbPlatformLabel(pid), extPrice: Number(e.p),
               nativePrice: Number(e.native) || 0, nativeCurrency: 'CNY',
               received: rec, receivedBuy: 0, volume: Number(e.v) || 0,
               ratio: rec / Number(e.p) * 100, ratioBuy: 0, mode: 'inventory', ts: Date.now(),
@@ -3906,7 +3909,7 @@
         try { const q = window.SteamSeller.quote(it.lowest, it.market_fee); if (q && q.ok) rec = q.received; } catch (err) {}
         if (!(rec > 0)) return;
         const srcList = String(e.src || '').split('+').filter(Boolean);
-        const label = srcList.map((x) => (BF_LABELS[x] || x)).join('+') || (e.src || '');
+        const label = srcList.map((x) => arbPlatformLabel(x)).join('+') || (e.src || '');
         rows.push({
           name: it.name, displayName: it.name, appid: app, img: it.image || '',
           src: srcList[0] || e.src || 'tp', srcName: label, extPrice: Number(e.p),
@@ -3936,7 +3939,8 @@
     ARB_STATE.loading = false;
     if (sideOpen && sideTab === 'arb') {
       drawArbRows();
-      const tsEl = $('arbbar') || null;
+      const tsEl = $('arbts');
+      if (tsEl) tsEl.textContent = ARB_STATE.ts ? fmtTime(ARB_STATE.ts) : '';
     }
   }
 
@@ -3951,7 +3955,11 @@
     renderSide();
     if (sideTab === 'account') refreshAccountSnap();
   }
-  function closeSide() { sideOpen = false; $('side').classList.remove('open'); }
+  function closeSide() {
+    sideOpen = false; $('side').classList.remove('open');
+    // 备份明文只在用户显式操作期间停留在面板内存，关闭抽屉即清空
+    if (ARB_STATE.ioText || ARB_STATE.ioOpen) { ARB_STATE.ioText = ''; ARB_STATE.ioOpen = false; ARB_STATE.ioMode = ''; }
+  }
   function refreshAccountSnap() {
     if (!apiReady()) return;
     window.SteamSeller.status().then((d) => {

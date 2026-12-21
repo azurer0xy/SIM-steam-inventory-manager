@@ -206,25 +206,28 @@
       });
     }
 
-    // 迁移旧扁平 key：只读取非空字段，写新 key 后按回读结果删除旧 key（幂等）
+    // 迁移旧扁平 key：只读取非空字段，写新 key 后按回读结果删除旧 key（幂等）。
+    // 关键：迁移前同时合并 sync，且旧扁平记录（无时间戳=0）不得复活本地/云端更新的显式清除。
     function migrateLegacyFlat() {
       return readLegacyFlat().then(function (legacy) {
         if (!legacy) return { migrated: false };
-        return readLocal().then(function (local) {
-          var merged = mergeSecret(local, legacy);
-          // 给迁移字段当前时间戳，避免旧记录 at=0 在同步合并里被当“最旧”
+        return Promise.all([readLocal(), readSync()]).then(function (arr) {
+          var local = arr[0], sync = arr[1];
+          var merged = mergeSecret(local, sync || {});
           var t = now();
           SECRET_FIELDS.forEach(function (k) {
             var lf = legacy.fields[k];
-            if (lf && lf.v && (!merged.fields[k] || merged.fields[k].v !== lf.v)) {
-              merged.fields[k] = { v: lf.v, at: t };
-            } else if (lf && lf.v && merged.fields[k] && merged.fields[k].v === lf.v && !merged.fields[k].at) {
-              merged.fields[k].at = t;
-            }
+            if (!lf || !lf.v) return;
+            var cur = merged.fields[k];
+            var legacyAt = lf.at || 0;
+            // 已有的时间戳记录比旧扁平记录更新：保留（尤其是空值清除标记）
+            if (cur && cur.at > legacyAt) return;
+            var at = Math.max(legacyAt, (cur && cur.at) || 0, t);
+            merged.fields[k] = { v: lf.v, at: at };
           });
-          merged.updatedAt = Math.max(merged.updatedAt, t);
+          merged.updatedAt = Math.max(merged.updatedAt || 0, t);
           return writeVerified(merged).then(function (res) {
-            // 确认新 key 已落盘后再清理旧 key
+            // 确认新 key 已落盘并回读一致后再清理旧 key
             try {
               if (env.localRemove) env.localRemove(LEGACY_FLAT_KEY);
               else if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local && chrome.storage.local.remove) {
@@ -239,8 +242,10 @@
 
     function mutate(fn) {
       return readLocal().then(function (cur) {
-        var next = normSecret(fn(cur));
-        next.updatedAt = Math.max(now(), cur.updatedAt || 0);
+        // 单调递增时间戳：同一毫秒内连续“保存→清除”也不会因时间相同被非空值覆盖
+        var ts = Math.max(now(), ((cur && cur.updatedAt) || 0) + 1);
+        var next = normSecret(fn(cur, ts));
+        next.updatedAt = Math.max(ts, (cur && cur.updatedAt) || 0);
         return writeVerified(next);
       });
     }
@@ -253,28 +258,27 @@
         if (SECRET_FIELDS.indexOf(name) < 0) return Promise.reject(new Error('unknown_field'));
         var v = cleanToken(value);
         if (!v) return Promise.reject(new Error('empty_value'));
-        return mutate(function (cur) {
+        return mutate(function (cur, ts) {
           var s = normSecret(cur);
-          s.fields[name] = { v: v, at: now() };
+          s.fields[name] = { v: v, at: ts };
           return s;
         });
       },
       clearField: function (name) {
         if (SECRET_FIELDS.indexOf(name) < 0) return Promise.reject(new Error('unknown_field'));
-        return mutate(function (cur) {
+        return mutate(function (cur, ts) {
           var s = normSecret(cur);
-          s.fields[name] = { v: '', at: now() }; // 空值=显式清除，带时间戳同步
+          s.fields[name] = { v: '', at: ts }; // 空值=显式清除，带时间戳同步
           return s;
         });
       },
       importFields: function (map) {
         map = map || {};
-        return mutate(function (cur) {
+        return mutate(function (cur, ts) {
           var s = normSecret(cur);
-          var t = Math.max(now(), (cur.updatedAt || 0) + 1);
           SECRET_FIELDS.forEach(function (k) {
             var v = cleanToken(map[k]);
-            if (v) s.fields[k] = { v: v, at: t };
+            if (v) s.fields[k] = { v: v, at: ts };
           });
           return s;
         });
@@ -287,7 +291,10 @@
             if (secretEqual(merged, local)) return { restored: false, secret: local };
             return writeLocal(merged).then(function (ok) {
               if (!ok) return { restored: false, secret: local };
-              return { restored: true, secret: merged };
+              return readLocal().then(function (back) {
+                if (!secretEqual(back, merged)) return { restored: false, secret: local };
+                return { restored: true, secret: back };
+              });
             });
           });
         }).catch(function () { return readLocal().then(function (s) { return { restored: false, secret: s }; }); });
@@ -296,8 +303,20 @@
       applySyncValue: function (syncValue) {
         return readLocal().then(function (local) {
           var merged = mergeSecret(local, syncValue);
-          if (secretEqual(merged, local)) return { changed: false, secret: local };
-          return writeLocal(merged).then(function (ok) { return { changed: ok, secret: merged }; });
+          if (secretEqual(merged, local)) {
+            // 本地已是最新（常见于本地清除比云端旧值新）：无需改本地，但把最新副本回写云端
+            if (secretEqual(merged, syncValue)) return { changed: false, secret: local };
+            return writeSync(merged).then(function () { return { changed: false, secret: local }; });
+          }
+          return writeLocal(merged).then(function (ok) {
+            if (!ok) return { changed: false, secret: local };
+            return readLocal().then(function (back) {
+              if (!secretEqual(back, merged)) return { changed: false, secret: local };
+              // 云端副本落后（例如旧值/未带清除）时把合并结果写回，避免第三台设备被旧值复活
+              var push = secretEqual(merged, syncValue) ? Promise.resolve(false) : writeSync(merged);
+              return push.then(function () { return { changed: true, secret: back }; });
+            });
+          });
         });
       },
       exportBackup: function () {

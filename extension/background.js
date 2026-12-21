@@ -565,12 +565,15 @@ function bfFxToWallet(currencyName) {
 
 // --- CSQAQ 挂刀行情：按页抓取，单 IP 限 1 次/秒，缓存 10 分钟 ---
 var bfCsCache = { at: 0, rows: [], error: '', partial: false };
+var bfCsInflight = null;
 var BF_CSQ_MAX_PAGES = 4;
 function bfFetchCsqaq(token, force) {
   var now = Date.now();
   if (!force && bfCsCache.rows && bfCsCache.rows.length && now - bfCsCache.at < 10 * 60 * 1000) {
     return Promise.resolve(bfCsCache);
   }
+  // 单 IP 限 1 次/秒：并发触发（多标签页/多次刷新）时复用同一次分页抓取，不再发第二串请求
+  if (bfCsInflight) return bfCsInflight;
   var all = [], error = '', partial = false, page = 1;
   function onePage() {
     if (page > BF_CSQ_MAX_PAGES) { partial = true; return Promise.resolve(); }
@@ -605,13 +608,19 @@ function bfFetchCsqaq(token, force) {
       });
     });
   }
-  return onePage().catch(function (e) {
+  var p = onePage().catch(function (e) {
     error = String((e && e.message) || e);
   }).then(function () {
     var out = { at: Date.now(), rows: all, error: error, partial: partial };
     if (!error) bfCsCache = out;
+    bfCsInflight = null;
     return out;
+  }, function (e) {
+    bfCsInflight = null;
+    return { at: Date.now(), rows: all, error: String((e && e.message) || e), partial: partial };
   });
+  bfCsInflight = p;
+  return p;
 }
 
 function bfHandleArbPrices(msg) {
