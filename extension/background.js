@@ -508,29 +508,67 @@ function pruneTpCache() {
 // 独立模块实现见 balance-flip.js；接入与需求文档见 docs/BALANCE_FLIP_MODULE.md。
 // 安全约定：Token 只存在 chrome.storage.local + sync 镜像；面板只能写入/查询布尔状态，
 // 仅用户显式点击“导出备份”才返回明文；任何日志/错误消息都不得拼接 Token。
-function bfSyncGet(keys) {
-  return new Promise(function (resolve) {
+// 密钥写入必须拿到真实成败：旧包装忽略 lastError、也无超时，写入异常时会拖到面板 7s 超时，
+// 被误报成“浏览器存储不可写”。这里统一检查 lastError + Promise 返回 + 超时上限。
+var BF_LOCAL_TIMEOUT_MS = 3500;
+var BF_SYNC_TIMEOUT_MS = 700;
+function bfStorageCall(invoke, timeoutMs) {
+  return new Promise(function (resolve, reject) {
+    var settled = false;
+    var timer = setTimeout(function () {
+      if (settled) return;
+      settled = true;
+      reject(new Error('storage_timeout'));
+    }, timeoutMs);
+    function finish(err, val) {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (err) reject(err); else resolve(val);
+    }
+    function cb(result) {
+      var lastErr = null;
+      try { lastErr = chrome.runtime.lastError; } catch (e) {}
+      if (lastErr) finish(new Error((lastErr && lastErr.message) || 'storage_error'));
+      else finish(null, result);
+    }
     try {
-      if (!chrome.storage || !chrome.storage.sync) return resolve({});
-      chrome.storage.sync.get(keys, function (d) { resolve(d || {}); });
-    } catch (e) { resolve({}); }
+      var ret = invoke(cb);
+      if (ret && typeof ret.then === 'function') {
+        ret.then(function (v) { finish(null, v); }, function (e) { finish(e || new Error('storage_error')); });
+      }
+    } catch (e) { finish(e || new Error('storage_error')); }
   });
+}
+function bfLocalGet(keys) {
+  return bfStorageCall(function (cb) {
+    chrome.storage.local.get(keys, cb);
+  }, BF_LOCAL_TIMEOUT_MS).then(function (d) { return d || {}; });
+}
+function bfLocalSet(obj) {
+  return bfStorageCall(function (cb) {
+    chrome.storage.local.set(obj, cb);
+  }, BF_LOCAL_TIMEOUT_MS);
+}
+function bfSyncGet(keys) {
+  try {
+    if (!chrome.storage || !chrome.storage.sync) return Promise.resolve({});
+  } catch (e) { return Promise.resolve({}); }
+  return bfStorageCall(function (cb) {
+    chrome.storage.sync.get(keys, cb);
+  }, BF_SYNC_TIMEOUT_MS).then(function (d) { return d || {}; }, function () { return {}; });
 }
 function bfSyncSet(obj) {
-  return new Promise(function (resolve) {
-    try {
-      if (!chrome.storage || !chrome.storage.sync) return resolve(false);
-      chrome.storage.sync.set(obj, function () {
-        var err = null;
-        try { err = chrome.runtime.lastError; } catch (e) {}
-        resolve(!err);
-      });
-    } catch (e) { resolve(false); }
-  });
+  try {
+    if (!chrome.storage || !chrome.storage.sync) return Promise.resolve(false);
+  } catch (e) { return Promise.resolve(false); }
+  return bfStorageCall(function (cb) {
+    chrome.storage.sync.set(obj, cb);
+  }, BF_SYNC_TIMEOUT_MS).then(function () { return true; }, function () { return false; });
 }
 var bfStore = BF.createSecretStore({
-  localGet: localGet,
-  localSet: localSet,
+  localGet: bfLocalGet,
+  localSet: bfLocalSet,
   syncGet: bfSyncGet,
   syncSet: bfSyncSet,
   now: function () { return Date.now(); }
@@ -1381,15 +1419,21 @@ if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.onInstalle
         var sets = msg.set;
         actP = Promise.resolve();
         var applied = {};
+        var applyErr = '';
         ['csqaqToken', 'steamdtKey'].forEach(function (k) {
           if (typeof sets[k] === 'string' && sets[k].trim()) {
             actP = actP.then(function () {
-              return bfStore.setField(k, sets[k]).then(function (r) { applied[k] = true; }, function () { applied[k] = false; });
+              return bfStore.setField(k, sets[k]).then(function (r) { applied[k] = true; }, function (e) {
+                applied[k] = false;
+                if (!applyErr) applyErr = String((e && e.message) || e || 'storage_write_failed');
+              });
             });
           }
         });
         actP = actP.then(function () { return bfStore.status(); }).then(function (st) {
           st.applied = applied;
+          // 写入失败必须显式回错；不能返回 ok:true 让面板误以为已保存。
+          if (applyErr) { st.ok = false; st.error = applyErr; }
           return st;
         });
       } else if (typeof msg.clear === 'string' && BF.SECRET_FIELDS.indexOf(msg.clear) >= 0) {

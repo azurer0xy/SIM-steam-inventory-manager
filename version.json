@@ -1,13 +1,13 @@
 {
-  "version": "1.5.1",
-  "tag": "v1.5.1-beta",
-  "name": "v1.5.1 Beta — Steam 资产中控台 · 倒余额模块完整回归",
+  "version": "1.5.2",
+  "tag": "v1.5.2-beta",
+  "name": "v1.5.2 Beta — 倒余额直达 API 入口 · 密钥保存修复",
   "prerelease": true,
-  "url": "https://github.com/azurer0xy/SIM-steam-inventory-manager/releases/tag/v1.5.1-beta",
+  "url": "https://github.com/azurer0xy/SIM-steam-inventory-manager/releases/tag/v1.5.2-beta",
   "stable": {
     "version": "1.5",
     "tag": "v1.5",
     "url": "https://github.com/azurer0xy/SIM-steam-inventory-manager/releases/tag/v1.5"
   },
-  "updated_at": "2026-12-21T17:45:49+08:00"
+  "updated_at": "2026-12-21T19:24:52+08:00"
 }

@@ -163,6 +163,15 @@
     env = env || {};
     if (!env.localGet || !env.localSet) throw new Error('secret_store_env_missing');
     var now = env.now || function () { return Date.now(); };
+    // 同仓库内的读改写串行化：避免“启动恢复 sync / sync 变更合并 / 用户保存”并发覆盖，
+    // 导致回读校验读到旧值而误报 storage_write_failed。
+    var opChain = Promise.resolve();
+    function serialize(fn) {
+      var run = function () { return Promise.resolve().then(fn); };
+      var p = opChain.then(run, run);
+      opChain = p.then(function () {}, function () {});
+      return p;
+    }
 
     function readLocal() {
       return Promise.resolve(env.localGet([SECRET_KEY])).then(function (d) {
@@ -185,7 +194,10 @@
     function writeLocal(s) {
       var patch = {};
       patch[SECRET_KEY] = s;
-      return Promise.resolve(env.localSet(patch)).then(function () { return true; }, function () { return false; });
+      return Promise.resolve(env.localSet(patch)).then(function () { return true; }, function (e) {
+        var msg = String((e && e.message) || e || '');
+        throw new Error(/timeout/i.test(msg) ? 'storage_timeout' : 'storage_write_failed');
+      });
     }
     function writeSync(s) {
       if (!env.syncSet) return Promise.resolve(false);
@@ -208,7 +220,7 @@
 
     // 迁移旧扁平 key：只读取非空字段，写新 key 后按回读结果删除旧 key（幂等）。
     // 关键：迁移前同时合并 sync，且旧扁平记录（无时间戳=0）不得复活本地/云端更新的显式清除。
-    function migrateLegacyFlat() {
+    function doMigrate() {
       return readLegacyFlat().then(function (legacy) {
         if (!legacy) return { migrated: false };
         return Promise.all([readLocal(), readSync()]).then(function (arr) {
@@ -250,75 +262,85 @@
       });
     }
 
+    function doRestoreFromSync() {
+      return readLocal().then(function (local) {
+        return readSync().then(function (sync) {
+          if (!sync) return { restored: false, secret: local };
+          var merged = mergeSecret(local, sync);
+          if (secretEqual(merged, local)) return { restored: false, secret: local };
+          return writeLocal(merged).then(function (ok) {
+            if (!ok) return { restored: false, secret: local };
+            return readLocal().then(function (back) {
+              if (!secretEqual(back, merged)) return { restored: false, secret: local };
+              return { restored: true, secret: back };
+            });
+          });
+        });
+      }).catch(function () { return readLocal().then(function (s) { return { restored: false, secret: s }; }); });
+    }
+
+    // sync 区域变化：按时间戳合并回本地（不直接覆盖本地更新的清除）
+    function doApplySyncValue(syncValue) {
+      return readLocal().then(function (local) {
+        var merged = mergeSecret(local, syncValue);
+        if (secretEqual(merged, local)) {
+          // 本地已是最新（常见于本地清除比云端旧值新）：无需改本地，但把最新副本回写云端
+          if (secretEqual(merged, syncValue)) return { changed: false, secret: local };
+          return writeSync(merged).then(function () { return { changed: false, secret: local }; });
+        }
+        return writeLocal(merged).then(function (ok) {
+          if (!ok) return { changed: false, secret: local };
+          return readLocal().then(function (back) {
+            if (!secretEqual(back, merged)) return { changed: false, secret: local };
+            // 云端副本落后（例如旧值/未带清除）时把合并结果写回，避免第三台设备被旧值复活
+            var push = secretEqual(merged, syncValue) ? Promise.resolve(false) : writeSync(merged);
+            return push.then(function () { return { changed: true, secret: back }; });
+          });
+        });
+      });
+    }
+
     return {
       readLocal: readLocal,
       readSync: readSync,
-      migrateLegacyFlat: migrateLegacyFlat,
+      migrateLegacyFlat: function () { return serialize(doMigrate); },
       setField: function (name, value) {
         if (SECRET_FIELDS.indexOf(name) < 0) return Promise.reject(new Error('unknown_field'));
         var v = cleanToken(value);
         if (!v) return Promise.reject(new Error('empty_value'));
-        return mutate(function (cur, ts) {
-          var s = normSecret(cur);
-          s.fields[name] = { v: v, at: ts };
-          return s;
+        return serialize(function () {
+          return mutate(function (cur, ts) {
+            var s = normSecret(cur);
+            s.fields[name] = { v: v, at: ts };
+            return s;
+          });
         });
       },
       clearField: function (name) {
         if (SECRET_FIELDS.indexOf(name) < 0) return Promise.reject(new Error('unknown_field'));
-        return mutate(function (cur, ts) {
-          var s = normSecret(cur);
-          s.fields[name] = { v: '', at: ts }; // 空值=显式清除，带时间戳同步
-          return s;
+        return serialize(function () {
+          return mutate(function (cur, ts) {
+            var s = normSecret(cur);
+            s.fields[name] = { v: '', at: ts }; // 空值=显式清除，带时间戳同步
+            return s;
+          });
         });
       },
       importFields: function (map) {
         map = map || {};
-        return mutate(function (cur, ts) {
-          var s = normSecret(cur);
-          SECRET_FIELDS.forEach(function (k) {
-            var v = cleanToken(map[k]);
-            if (v) s.fields[k] = { v: v, at: ts };
-          });
-          return s;
-        });
-      },
-      restoreFromSync: function () {
-        return readLocal().then(function (local) {
-          return readSync().then(function (sync) {
-            if (!sync) return { restored: false, secret: local };
-            var merged = mergeSecret(local, sync);
-            if (secretEqual(merged, local)) return { restored: false, secret: local };
-            return writeLocal(merged).then(function (ok) {
-              if (!ok) return { restored: false, secret: local };
-              return readLocal().then(function (back) {
-                if (!secretEqual(back, merged)) return { restored: false, secret: local };
-                return { restored: true, secret: back };
-              });
+        return serialize(function () {
+          return mutate(function (cur, ts) {
+            var s = normSecret(cur);
+            SECRET_FIELDS.forEach(function (k) {
+              var v = cleanToken(map[k]);
+              if (v) s.fields[k] = { v: v, at: ts };
             });
-          });
-        }).catch(function () { return readLocal().then(function (s) { return { restored: false, secret: s }; }); });
-      },
-      // sync 区域变化：按时间戳合并回本地（不直接覆盖本地更新的清除）
-      applySyncValue: function (syncValue) {
-        return readLocal().then(function (local) {
-          var merged = mergeSecret(local, syncValue);
-          if (secretEqual(merged, local)) {
-            // 本地已是最新（常见于本地清除比云端旧值新）：无需改本地，但把最新副本回写云端
-            if (secretEqual(merged, syncValue)) return { changed: false, secret: local };
-            return writeSync(merged).then(function () { return { changed: false, secret: local }; });
-          }
-          return writeLocal(merged).then(function (ok) {
-            if (!ok) return { changed: false, secret: local };
-            return readLocal().then(function (back) {
-              if (!secretEqual(back, merged)) return { changed: false, secret: local };
-              // 云端副本落后（例如旧值/未带清除）时把合并结果写回，避免第三台设备被旧值复活
-              var push = secretEqual(merged, syncValue) ? Promise.resolve(false) : writeSync(merged);
-              return push.then(function () { return { changed: true, secret: back }; });
-            });
+            return s;
           });
         });
       },
+      restoreFromSync: function () { return serialize(doRestoreFromSync); },
+      applySyncValue: function (syncValue) { return serialize(function () { return doApplySyncValue(syncValue); }); },
       exportBackup: function () {
         return readLocal().then(function (s) { return exportBackup(s); });
       },

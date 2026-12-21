@@ -15,14 +15,19 @@ let onChangedCb = null;
 let onMessageCb = null;
 
 function clone(v) { return v == null ? v : JSON.parse(JSON.stringify(v)); }
-function area(store) {
+let hangSync = false;
+let noopLocalSet = false;
+function area(store, opts) {
+  opts = opts || {};
   return {
     get(keys, cb) {
+      if (opts.hang && opts.hang()) return;
       const out = {};
       (Array.isArray(keys) ? keys : [keys]).forEach(k => { if (k in store) out[k] = clone(store[k]); });
       setTimeout(() => cb && cb(out), 0);
     },
     set(obj, cb) {
+      if (opts.noop && opts.noop()) { setTimeout(() => cb && cb(), 0); return; }
       Object.keys(obj).forEach(k => { store[k] = clone(obj[k]); });
       setTimeout(() => cb && cb(), 0);
     },
@@ -34,8 +39,8 @@ function area(store) {
 }
 global.chrome = {
   storage: {
-    local: area(localStore),
-    sync: area(syncStore),
+    local: area(localStore, { noop: () => noopLocalSet }),
+    sync: area(syncStore, { hang: () => hangSync }),
     session: area({}),
     onChanged: { addListener(fn) { onChangedCb = fn; } },
   },
@@ -170,7 +175,28 @@ const send = (msg) => new Promise((resolve) => onMessageCb(msg, {}, resolve));
   r = await send({ type: 'sim:arb-config' });
   assert.strictEqual(r.configured.csqaq, true, '请求失败不得清掉已保存 Token');
 
-  console.log('  ok  background sim:arb-config / sim:arb-prices 集成（8 组断言）');
-  console.log('\n8 checks passed');
+  // 9. sync 回调悬挂：保存必须仍成功（仅本地），且不能拖到面板 7s 超时
+  hangSync = true;
+  const t0 = Date.now();
+  r = await send({ type: 'sim:arb-config', set: { steamdtKey: 'HANGKEY' } });
+  const elapsed = Date.now() - t0;
+  assert.strictEqual(r.ok, true, 'sync 不可用时本地保存仍应成功');
+  assert.strictEqual(r.configured.steamdt, true);
+  assert.strictEqual(r.synced.steamdt, false, 'sync 悬挂时标记为仅本地');
+  assert.strictEqual(localStore.sim_secret_cfg_v1.fields.steamdtKey.v, 'HANGKEY');
+  assert.ok(elapsed < 3500, 'sync 超时保护过慢：' + elapsed + 'ms');
+  hangSync = false;
+
+  // 10. 本地写入静默失败：必须显式返回 ok:false + 错误码，不能假装已保存
+  noopLocalSet = true;
+  r = await send({ type: 'sim:arb-config', set: { csqaqToken: 'FAILTOKEN' } });
+  noopLocalSet = false;
+  assert.strictEqual(r.ok, false, '本地写入失败必须返回 ok:false');
+  assert.strictEqual(r.error, 'storage_write_failed');
+  assert.strictEqual(r.configured.csqaq, true, '失败时保留此前已保存配置');
+  assert.strictEqual(localStore.sim_secret_cfg_v1.fields.csqaqToken.v, 'BAD', '失败写入不得改动本地旧值');
+
+  console.log('  ok  background sim:arb-config / sim:arb-prices 集成（10 组断言）');
+  console.log('\n10 checks passed');
   process.exit(0);
 })().catch((e) => { console.error(e); process.exit(1); });

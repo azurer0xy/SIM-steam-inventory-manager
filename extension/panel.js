@@ -3558,6 +3558,7 @@
     if (c === 'rate_limited') return T('请求过快（CSQAQ 限 1 次/秒），稍后再试', 'Rate limited (CSQAQ: 1 req/s), retry later');
     if (c === 'fx_missing') return T('汇率服务不可用', 'Exchange-rate service unavailable');
     if (c === 'storage_write_failed') return T('保存失败：浏览器存储不可写', 'Save failed: browser storage is not writable');
+    if (c === 'storage_timeout') return T('保存失败：浏览器存储无响应', 'Save failed: browser storage timed out');
     if (c === 'invalid_json') return T('备份内容不是合法 JSON', 'Backup is not valid JSON');
     if (c === 'no_valid_fields') return T('备份里没有可导入的字段', 'Backup contains no importable fields');
     if (c.indexOf('steamdt_failed') === 0) return T('SteamDT 查询失败', 'SteamDT query failed');
@@ -3656,14 +3657,15 @@
     body.innerHTML = `
       <div class="arbcfg">
         <div class="arbline"><b>CSQAQ</b><span class="arbstate ${cqOn ? 'ok' : 'bad'}">${esc(arbStatusText('csqaq'))}</span>
-          <a href="https://csqaq.com/home" target="_blank" rel="noopener noreferrer">${esc(T('获取 ApiToken / 绑定 IP ↗', 'Get ApiToken / bind IP ↗'))}</a></div>
+          <a href="https://docs.csqaq.com/doc-4588854" target="_blank" rel="noopener noreferrer">${esc(T('获取 ApiToken / 绑定 IP ↗', 'Get ApiToken / bind IP ↗'))}</a>
+          <a href="https://csqaq.com/home" target="_blank" rel="noopener noreferrer">${esc(T('登录 ↗', 'Sign in ↗'))}</a></div>
         <div class="row">
           <input type="password" id="arb_csqaq" autocomplete="off" spellcheck="false" placeholder="${esc(cqPh)}">
           <button type="button" class="smini" id="arb_csqaq_save">${esc(L('保存'))}</button>
           ${cqOn ? `<button type="button" class="smini" id="arb_csqaq_clear">${esc(L('清除'))}</button>` : ''}
         </div>
         <div class="arbline" style="margin-top:8px"><b>SteamDT</b><span class="arbstate ${dtOn ? 'ok' : 'bad'}">${esc(arbStatusText('steamdt'))}</span>
-          <a href="https://www.steamdt.com/" target="_blank" rel="noopener noreferrer">${esc(T('获取 Key（可选）↗', 'Get Key (optional) ↗'))}</a></div>
+          <a href="https://www.steamdt.com/my/setting?type=api" target="_blank" rel="noopener noreferrer">${esc(T('直达 API 管理 / 获取 Key ↗', 'Open API settings / Get Key ↗'))}</a></div>
         <div class="row">
           <input type="password" id="arb_steamdt" autocomplete="off" spellcheck="false" placeholder="${esc(dtPh)}">
           <button type="button" class="smini" id="arb_steamdt_save">${esc(L('保存'))}</button>
@@ -3728,8 +3730,12 @@
         btn.disabled = true;
         bgSend('sim:arb-config', { set: { [field]: val } }, 7000).then((r) => {
           btn.disabled = false;
-          if (!r || !r.ok) {
-            ARB_STATE.msg = arbErrText((r && r.error) || 'storage_write_failed'); ARB_STATE.msgBad = true; drawArbRows(); return;
+          if (!r) {
+            ARB_STATE.msg = T('保存超时，请重试。', 'Save timed out; please retry.'); ARB_STATE.msgBad = true; drawArbRows(); return;
+          }
+          if (!r.ok) {
+            if (r.configured) ARB_STATE.cfg = r;
+            ARB_STATE.msg = arbErrText(r.error || 'storage_write_failed'); ARB_STATE.msgBad = true; drawArbRows(); return;
           }
           ARB_STATE.cfg = r; ARB_STATE.msg = T('已保存。', 'Saved.'); ARB_STATE.msgBad = false;
           ARB_STATE.rows = []; ARB_STATE.ts = 0;

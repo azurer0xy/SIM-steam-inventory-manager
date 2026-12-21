@@ -127,6 +127,10 @@ def main():
         page.wait_for_function("() => { const b=document.querySelector('#__sbs_host__').shadowRoot.querySelector('#sidebody'); return b && /暂无数据|No data/.test(b.innerText); }", timeout=8000)
         check("CSQAQ Token" in host.locator("css=#sidebody").inner_text(), "未配置时给出 CSQAQ Token 引导")
         check(host.locator("css=#arb_csqaq").get_attribute("placeholder") == "粘贴 CSQAQ ApiToken", "未配置 placeholder 正确")
+        cq_href = host.locator("css=#sidebody a", has_text="获取 ApiToken").get_attribute("href")
+        dt_href = host.locator("css=#sidebody a", has_text="获取 Key").get_attribute("href")
+        check(cq_href == "https://docs.csqaq.com/doc-4588854", "CSQAQ 链接直达官方 Token/绑定 IP 指南: " + str(cq_href))
+        check(dt_href == "https://www.steamdt.com/my/setting?type=api", "SteamDT 链接直达 API 管理页: " + str(dt_href))
 
         # 错误 Token：报错但配置保留
         host.locator("css=#arb_csqaq").fill(CQ_BAD)
