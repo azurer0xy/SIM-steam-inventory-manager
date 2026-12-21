@@ -19,11 +19,16 @@
     "https://market.csgo.com/*",
     "https://api.waxpeer.com/*",
     "https://open.er-api.com/*",
-    "https://open.steamdt.com/*"
+    "https://raw.githubusercontent.com/*",
+    "https://api.github.com/*",
+    "https://github.com/*",
+    "https://objects.githubusercontent.com/*"
   ],
   "permissions": [
     "storage",
-    "alarms"
+    "alarms",
+    "downloads",
+    "notifications"
   ],
   "background": {
     "service_worker": "background.js"

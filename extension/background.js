@@ -528,105 +528,84 @@ function fetchJsonWithTimeout(url, ms) {
   });
 }
 
-// ===== v1.5 Beta：第三方聚合 API（SteamDT）提供 BUFF / 悠悠有品(UU) 价格 =====
-var dtFxCache = { at: 0, rates: null };
-function getCnyFxRates() {
-  if (dtFxCache.rates && Date.now() - dtFxCache.at < 6 * 3600 * 1000) {
-    return Promise.resolve(dtFxCache.rates);
-  }
-  return fetchJsonWithTimeout('https://open.er-api.com/v6/latest/CNY', 6500).then(function (d) {
-    var rates = d && d.rates && typeof d.rates === 'object' ? d.rates : null;
-    if (!rates) throw new Error('FX rates unavailable');
-    dtFxCache = { at: Date.now(), rates: rates };
-    return rates;
+// ===== fetch JSON helper (update check etc.) =====
+function bgFetchJson(url, opts, ms) {
+  return new Promise(function (resolve, reject) {
+    var ctl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+    var timer = setTimeout(function () { if (ctl) { try { ctl.abort(); } catch (e) {} } reject(new Error('timeout')); }, ms || 9000);
+    var o = Object.assign({ credentials: 'omit', cache: 'no-store',
+      headers: { 'Accept': 'application/json' } }, opts || {});
+    if (ctl) o.signal = ctl.signal;
+    var req;
+    try { req = fetch(url, o); } catch (e) { clearTimeout(timer); reject(e); return; }
+    req.then(function (res) {
+      if (!res || !res.ok) throw new Error('HTTP ' + (res ? res.status : 0));
+      return res.json();
+    }).then(function (body) { clearTimeout(timer); resolve(body); }, function (e) { clearTimeout(timer); reject(e); });
   });
 }
-function normDtPlatform(p) {
-  var v = String(p == null ? '' : p).toUpperCase();
-  if (v.indexOf('BUFF') >= 0) return 'buff';
-  if (v.indexOf('YOUPIN') >= 0 || v.indexOf('YYYP') >= 0 || v.indexOf('UU') >= 0 || v.indexOf('悠悠') >= 0) return 'uu';
-  if (v.indexOf('C5') >= 0) return 'c5';
-  if (v.indexOf('STEAM') >= 0) return 'steam';
-  if (v.indexOf('SKINPORT') >= 0) return 'skinport';
-  return v ? v.toLowerCase() : 'other';
-}
-function getSteamDtPrices(apiKey, names, walletCurrency, priceUnit) {
-  var key = String(apiKey || '').trim();
-  if (!key) return Promise.resolve({ ok: false, error: 'missing_key', prices: {}, providers: [] });
-  var uniq = [];
-  var seen = {};
-  (Array.isArray(names) ? names : []).forEach(function (n) {
-    var x = String(n == null ? '' : n);
-    if (x && !seen[x]) { seen[x] = 1; uniq.push(x); }
-  });
-  if (!uniq.length) return Promise.resolve({ ok: true, prices: {}, providers: [], fx: null, currency: walletCurrency || 'CNY' });
-  var cur = String(walletCurrency || 'CNY').toUpperCase();
-  var fxPromise = cur === 'CNY' ? Promise.resolve({ CNY: 1 }) : getCnyFxRates();
-  return fxPromise.then(function (rates) {
-    var fx = cur === 'CNY' ? 1 : Number(rates[cur]);
-    if (!isFinite(fx) || fx <= 0) {
-      return { ok: false, error: 'fx_missing', currency: cur, prices: {}, providers: [] };
+
+// ===== v1.5 Beta：检查更新 & 下载更新包（background 发起请求，避免页面 CSP/跨域失效） =====
+var UPDATE_REPO = 'azurer0xy/SIM-steam-inventory-manager';
+var updateInfoCache = { at: 0, data: null };
+function getUpdateInfo(force) {
+  var now = Date.now();
+  if (!force && updateInfoCache.data && now - updateInfoCache.at < 60 * 1000) return Promise.resolve(updateInfoCache.data);
+  var metaP = bgFetchJson('https://raw.githubusercontent.com/' + UPDATE_REPO + '/main/version.json?t=' + now, null, 8000)
+    .catch(function () { return null; });
+  var relP = bgFetchJson('https://api.github.com/repos/' + UPDATE_REPO + '/releases?per_page=100&t=' + now, {
+    headers: { 'Accept': 'application/vnd.github+json' }
+  }, 9000).catch(function () { return null; });
+  return Promise.all([metaP, relP]).then(function (arr) {
+    var meta = arr[0], releases = Array.isArray(arr[1]) ? arr[1] : null;
+    if (meta || releases) {
+      var data = { ok: true, meta: meta || null, releases: releases || [], tags: [], ts: now };
+      updateInfoCache = { at: now, data: data };
+      return data;
     }
-    var chunks = [];
-    for (var i = 0; i < uniq.length; i += 100) chunks.push(uniq.slice(i, i + 100));
-    var out = {};
-    var providers = {};
-    var err = '';
-    var p = Promise.resolve();
-    chunks.forEach(function (chunk) {
-      p = p.then(function () {
-        if (err) return;
-        return new Promise(function (resolve, reject) {
-          var ctl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
-          var timer = setTimeout(function () { if (ctl) { try { ctl.abort(); } catch (e) {} } reject(new Error('timeout')); }, 9000);
-          var opts = { method: 'POST', credentials: 'omit', cache: 'no-store',
-            headers: { 'Accept': 'application/json', 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + key } };
-          if (ctl) opts.signal = ctl.signal;
-          opts.body = JSON.stringify({ marketHashNames: chunk });
-          fetch('https://open.steamdt.com/open/cs2/v1/price/batch', opts).then(function (res) {
-            if (res.status === 401 || res.status === 403) throw new Error('auth');
-            if (!res || !res.ok) throw new Error('HTTP ' + (res ? res.status : 0));
-            return res.json();
-          }).then(function (body) {
-            clearTimeout(timer);
-            if (!body || body.success === false) throw new Error((body && body.errorMsg) || 'steamdt_failed');
-            (Array.isArray(body.data) ? body.data : []).forEach(function (row) {
-              if (!row || !row.marketHashName) return;
-              var nm = String(row.marketHashName);
-              var list = Array.isArray(row.dataList) ? row.dataList : [];
-              list.forEach(function (it) {
-                if (!it) return;
-                var pid = normDtPlatform(it.platform);
-                if (pid === 'steam' || pid === 'skinport' || pid === 'other') return;
-                var sell = Number(it.sellPrice);
-                if (!isFinite(sell) || sell <= 0) return;
-                var walletPrice = sell * fx;
-                var minor = Math.max(1, Math.round(walletPrice * (Number(priceUnit) || 100)));
-                if (!out[nm]) out[nm] = {};
-                var old = out[nm][pid];
-                if (!old || minor < old.p) {
-                  out[nm][pid] = { p: minor, native: sell, native_currency: 'CNY', v: Math.max(0, Number(it.sellCount) || 0),
-                    bid: Number(it.biddingPrice) || 0, ts: Date.now(), updateTime: it.updateTime || 0 };
-                }
-                providers[pid] = { id: pid, name: (pid === 'buff' ? 'BUFF163' : pid === 'uu' ? '悠悠有品(UU)' : pid === 'c5' ? 'C5Game' : pid) };
-              });
-            });
-            resolve();
-          }, function (e) { clearTimeout(timer); reject(e); });
-        }).catch(function (e) {
-          var msg = String((e && e.message) || e);
-          if (msg === 'auth') err = 'SteamDT API Key 无效或未授权';
-          else err = 'SteamDT 查询失败：' + msg;
-        });
+    return bgFetchJson('https://api.github.com/repos/' + UPDATE_REPO + '/tags?per_page=100&t=' + now, {
+      headers: { 'Accept': 'application/vnd.github+json' }
+    }, 9000).then(function (tags) {
+      if (!Array.isArray(tags) || !tags.length) throw new Error('update_fetch_failed');
+      var data2 = { ok: true, meta: null, releases: [], tags: tags, ts: now };
+      updateInfoCache = { at: now, data: data2 };
+      return data2;
+    }, function () { throw new Error('update_fetch_failed'); });
+  });
+}
+var updateDownloadIds = {};
+function downloadUpdatePackage(url, filename) {
+  return new Promise(function (resolve) {
+    var u = String(url || '');
+    if (!/^https:\/\/(github\.com|objects\.githubusercontent\.com|raw\.githubusercontent\.com)\//i.test(u)) {
+      resolve({ ok: false, error: 'invalid_url' }); return;
+    }
+    if (typeof chrome === 'undefined' || !chrome.downloads || !chrome.downloads.download) {
+      resolve({ ok: false, error: 'downloads_unavailable' }); return;
+    }
+    var fn = String(filename || 'SIM_update.zip').replace(/[\\/:*?"<>|]/g, '_').slice(0, 120) || 'SIM_update.zip';
+    if (!/\.zip$/i.test(fn)) fn += '.zip';
+    try {
+      chrome.downloads.download({ url: u, filename: fn, saveAs: false, conflictAction: 'overwrite' }, function (id) {
+        var err = null;
+        try { err = chrome.runtime && chrome.runtime.lastError; } catch (e) {}
+        if (err || id == null) { resolve({ ok: false, error: String((err && err.message) || 'download_failed') }); return; }
+        updateDownloadIds[id] = { filename: fn, at: Date.now() };
+        resolve({ ok: true, downloadId: id, filename: fn });
       });
-    });
-    return p.then(function () {
-      if (err && !Object.keys(out).length) return { ok: false, error: err, prices: {}, providers: [] };
-      return { ok: true, error: err || '', prices: out, providers: Object.keys(providers).map(function (k) { return providers[k]; }),
-        fx: fx, fx_currency: 'CNY', currency: cur, ts: Date.now() };
-    });
-  }).catch(function (e) {
-    return { ok: false, error: '无法获取 CNY 汇率：' + String((e && e.message) || e), prices: {}, providers: [] };
+    } catch (e) { resolve({ ok: false, error: String((e && e.message) || e) }); }
+  });
+}
+function getUpdateDownloadStatus(id) {
+  return new Promise(function (resolve) {
+    if (typeof chrome === 'undefined' || !chrome.downloads || !chrome.downloads.search) { resolve({ ok: false }); return; }
+    try {
+      chrome.downloads.search({ id: id }, function (items) {
+        var it = Array.isArray(items) ? items[0] : null;
+        if (!it) { resolve({ ok: false, error: 'not_found' }); return; }
+        resolve({ ok: true, id: it.id, state: it.state, filename: it.filename || '', error: it.error || '' });
+      });
+    } catch (e) { resolve({ ok: false, error: String(e) }); }
   });
 }
 
@@ -1107,6 +1086,18 @@ if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.onInstalle
       }).catch(logErr);
     });
   }
+  if (chrome.downloads && chrome.downloads.onChanged) {
+    chrome.downloads.onChanged.addListener(function (delta) {
+      if (!delta || !delta.state || delta.state.current !== 'complete') return;
+      var meta = updateDownloadIds[delta.id];
+      if (!meta) return;
+      delete updateDownloadIds[delta.id];
+      notifyOnce('sim-update-downloaded', 'SIM 新版本已下载',
+        meta.filename + ' 已保存到下载目录；解压覆盖原扩展文件夹后，在扩展管理页点击“重新加载”。',
+        60 * 1000, 'chrome://extensions/');
+      try { if (chrome.downloads.show) chrome.downloads.show(delta.id); } catch (e) {}
+    });
+  }
   if (chrome.notifications && chrome.notifications.onClicked) {
     chrome.notifications.onClicked.addListener(function (nid) {
       var url = notifyUrls[nid];
@@ -1168,10 +1159,28 @@ if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.onInstalle
       return true;
     }
 
-    if (msg.type === 'sim:dt-prices') {
-      getSteamDtPrices(msg.apiKey, msg.names, msg.currencyName, msg.priceUnit).then(function (res) {
+    if (msg.type === 'sim:check-update') {
+      getUpdateInfo(!!msg.force).then(function (res) {
         sendResponse(res);
-      }, function (e) { sendResponse({ ok: false, error: String((e && e.message) || e), prices: {}, providers: [] }); });
+      }, function (e) { sendResponse({ ok: false, error: String((e && e.message) || e) }); });
+      return true;
+    }
+
+    if (msg.type === 'sim:download-update') {
+      downloadUpdatePackage(msg.url, msg.filename).then(function (res) { sendResponse(res); });
+      return true;
+    }
+
+    if (msg.type === 'sim:update-download-status') {
+      getUpdateDownloadStatus(msg.downloadId).then(function (res) { sendResponse(res); });
+      return true;
+    }
+
+    if (msg.type === 'sim:open-extensions') {
+      try {
+        if (chrome.tabs && chrome.tabs.create) chrome.tabs.create({ url: 'chrome://extensions/' });
+        sendResponse({ ok: true });
+      } catch (e) { sendResponse({ ok: false, error: String(e) }); }
       return true;
     }
 
@@ -1318,6 +1327,7 @@ if (typeof module !== 'undefined' && module.exports) {
     tick: tick, mergeInventory: mergeInventory, pickOverdue: pickOverdue,
     collectInventory: collectInventory, acquireLease: acquireLease,
     releaseLease: releaseLease, removeTabLeases: removeTabLeases,
+    getUpdateInfo: getUpdateInfo,
     DEFAULTS: DEFAULTS,
   };
 }

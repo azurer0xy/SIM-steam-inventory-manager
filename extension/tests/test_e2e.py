@@ -80,13 +80,15 @@ def main():
     manifest = json.loads((ROOT / "manifest.json").read_text(encoding="utf-8"))
     check(manifest["manifest_version"] == 3, "manifest MV3")
     perms = set(manifest.get("permissions", []))
-    check(perms == {"storage", "alarms"} and "activeTab" not in perms and "scripting" not in perms,
-          "manifest 最小权限（仅 storage/alarms，无 activeTab/scripting）")
+    check(perms == {"storage", "alarms", "downloads", "notifications"} and "activeTab" not in perms and "scripting" not in perms,
+          "manifest 最小权限（storage/alarms/downloads/notifications，无 activeTab/scripting）")
     hosts = set(manifest.get("host_permissions", []))
     check(hosts == {"*://steamcommunity.com/*", "https://api.skinport.com/*",
                     "https://market.csgo.com/*", "https://api.waxpeer.com/*",
-                    "https://open.steamdt.com/*", "https://open.er-api.com/*"},
-          "host_permissions 仅 Steam + 三个公开批量价源 + 可选 SteamDT/汇率")
+                    "https://open.er-api.com/*", "https://raw.githubusercontent.com/*",
+                    "https://api.github.com/*", "https://github.com/*",
+                    "https://objects.githubusercontent.com/*"},
+          "host_permissions 仅 Steam + 三个公开批量价源 + 汇率 + GitHub 更新")
     check(all((ROOT / v).exists() for v in manifest["icons"].values()), "工具栏图标 16/48/128 齐全")
     check(any(cs.get("world") == "MAIN" for cs in manifest["content_scripts"]), "content script 注入 MAIN world")
 

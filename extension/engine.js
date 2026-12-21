@@ -613,7 +613,8 @@
       lowest: Number(item.lowest) > 0 ? Number(item.lowest) : 0,
       highest_buy: Number(item.buy_price) > 0 ? Number(item.buy_price) : 0,
       buy_qty: 0, sell_qty: 0, listings_total: 0, volume: 0, median_price: 0,
-      change_24h: 0, change_7d: 0, change_pct_24h: 0, change_pct_7d: 0,
+      change_24h: 0, change_7d: 0, change_30d: 0, change_pct_24h: 0, change_pct_7d: 0, change_pct_30d: 0,
+      low_30d: 0, high_30d: 0, volume_30d: 0,
       history: [], fetched_at: Date.now(), sources: [],
     };
     const tasks = [];
@@ -664,7 +665,7 @@
     // 4) 历史价格：走势与涨跌幅
     tasks.push((async () => {
       try {
-        const url = `/market/pricehistory/?appid=${encodeURIComponent(appid)}&market_hash_name=${encodeURIComponent(name)}`;
+        const url = `/market/pricehistory/?appid=${encodeURIComponent(appid)}&market_hash_name=${encodeURIComponent(name)}&currency=${encodeURIComponent(currencyCode)}`;
         const res = await fetch(url, { credentials: 'same-origin', cache: 'no-store' });
         if (!res || !res.ok) return;
         const d = await res.json();
@@ -692,6 +693,7 @@
         };
         const day = pickBefore(24 * 3600 * 1000);
         const week = pickBefore(7 * 24 * 3600 * 1000);
+        const month = pickBefore(30 * 24 * 3600 * 1000);
         if (day && day.p > 0) {
           out.change_24h = last.p - day.p;
           out.change_pct_24h = (out.change_24h / day.p) * 100;
@@ -699,6 +701,23 @@
         if (week && week.p > 0) {
           out.change_7d = last.p - week.p;
           out.change_pct_7d = (out.change_7d / week.p) * 100;
+        }
+        if (month && month.p > 0) {
+          out.change_30d = last.p - month.p;
+          out.change_pct_30d = (out.change_30d / month.p) * 100;
+        }
+        const monthStart = last.t - 30 * 24 * 3600 * 1000;
+        const monthRows = rows.filter((r) => r.t >= monthStart);
+        if (monthRows.length) {
+          let hi = 0, lo = 0, vsum = 0;
+          monthRows.forEach((r) => {
+            if (r.p > hi) hi = r.p;
+            if (!lo || r.p < lo) lo = r.p;
+            vsum += r.v || 0;
+          });
+          out.high_30d = hi;
+          out.low_30d = lo;
+          out.volume_30d = vsum;
         }
         out.sources.push('pricehistory');
       } catch (e) { /* 忽略 */ }
@@ -711,36 +730,68 @@
   }
 
   // 读取 Steam 市场历史（HTML 行解析，best-effort；失败时面板使用本地成交台账）
+  // 真实接口：GET /market/myhistory/render/?count=500&start=0 返回 results_html 或 HTML 片段。
+  // 行结构：.market_listing_row + .market_listing_gainorloss（+ 卖出 / - 买入）+
+  //         .market_listing_item_name + .market_listing_price + .market_listing_listed_date
   async function loadMarketHistory(start, count) {
     const sid = window.g_steamID;
-    const sessionid = getSessionId();
-    if (!sid || sid === '0' || !sessionid) return { ok: false, error: '未登录 Steam', items: [], total_count: 0 };
+    if (!sid || sid === '0') return { ok: false, error: '未登录 Steam', items: [], total_count: 0 };
     const st = Math.max(0, parseInt(start, 10) || 0);
-    const ct = Math.min(100, Math.max(1, parseInt(count, 10) || 50));
+    const ct = Math.min(500, Math.max(1, parseInt(count, 10) || 500));
+    let abortCtl = null, timeoutTimer = null;
     try {
-      const url = '/market/myhistory/render/?query=&start=' + st + '&count=' + ct +
-        '&sessionid=' + encodeURIComponent(sessionid) + '&format=json';
-      const d = await jsonFetch(url, null, 'priceoverview');
-      const html = (d && (d.results_html || d.html || d.result_html)) || '';
-      const total = d && d.total_count != null ? parseInt(d.total_count, 10) || 0 : 0;
-      if (!html) return { ok: !!(d && d.success !== false), items: [], total_count: total };
+      const sessionid = getSessionId();
+      let url = '/market/myhistory/render/?count=' + ct + '&start=' + st + '&format=json';
+      if (sessionid) url += '&sessionid=' + encodeURIComponent(sessionid);
+      const fetchOpts = { credentials: 'same-origin', cache: 'no-store', headers: { 'Accept': 'application/json, text/html' } };
+      if (typeof AbortController !== 'undefined') {
+        abortCtl = new AbortController();
+        timeoutTimer = setTimeout(() => { try { abortCtl.abort(); } catch (e) {} }, 15000);
+        fetchOpts.signal = abortCtl.signal;
+      }
+      const res = await fetch(url, fetchOpts);
+      if (timeoutTimer) { clearTimeout(timeoutTimer); timeoutTimer = null; }
+      if (!res || !res.ok) return { ok: false, error: 'HTTP ' + (res ? res.status : 0), items: [], total_count: 0 };
+      const raw = await res.text();
+      let html = raw;
+      let total = 0;
+      try {
+        const d = JSON.parse(raw);
+        if (d && typeof d === 'object') {
+          html = d.results_html || d.html || d.result_html || '';
+          total = d.total_count != null ? (parseInt(d.total_count, 10) || 0) : 0;
+          if (d.success === false) return { ok: false, error: d.message || 'Steam 历史读取失败', items: [], total_count: total };
+        }
+      } catch (e) { /* 直接返回 HTML 片段 */ }
+      if (!html) return { ok: true, items: [], total_count: total };
       const doc = new DOMParser().parseFromString(html, 'text/html');
       const rows = [];
       doc.querySelectorAll('.market_listing_row').forEach((row) => {
-        const nameEl = row.querySelector('.market_listing_item_name') || row.querySelector('.market_listing_item_name_link');
+        if (row.classList && row.classList.contains('market_listing_table_header')) return;
+        const nameEl = row.querySelector('.market_listing_item_name_link') || row.querySelector('.market_listing_item_name');
         const name = nameEl ? String(nameEl.textContent || '').trim() : '';
         if (!name) return;
         const priceEl = row.querySelector('.market_listing_price') || row.querySelector('.market_listing_their_price');
         const price = parsePrice(priceEl ? String(priceEl.textContent || '') : '');
-        const dateEl = row.querySelector('.market_listing_date');
-        const date = dateEl ? String(dateEl.textContent || '').trim() : '';
-        const txt = String(row.textContent || '');
-        const sold = /sold|出售|售出|卖出/i.test(txt) || !!row.querySelector('.market_listing_gainorloss');
-        rows.push({ name: name, price: price, act: sold ? 'sell' : 'buy', date: date });
+        const dateEl = row.querySelector('.market_listing_listed_date_combined') || row.querySelector('.market_listing_listed_date') || row.querySelector('.market_listing_date');
+        const date = dateEl ? String(dateEl.textContent || '').replace(/\s+/g, ' ').trim() : '';
+        const gainEl = row.querySelector('.market_listing_gainorloss');
+        const sign = gainEl ? String(gainEl.textContent || '').trim() : '';
+        let act = 'buy';
+        if (sign.indexOf('+') >= 0) act = 'sell';
+        else if (sign.indexOf('-') >= 0 || sign.indexOf('−') >= 0) act = 'buy';
+        else {
+          const txt = String(row.textContent || '');
+          if (/sold|出售|售出|卖出/i.test(txt)) act = 'sell';
+        }
+        rows.push({ name: name, price: price, act: act, date: date });
       });
+      if (!total) total = rows.length;
       return { ok: true, items: rows, total_count: total };
     } catch (e) {
-      return { ok: false, error: String(e && e.message || e), items: [], total_count: 0 };
+      if (timeoutTimer) clearTimeout(timeoutTimer);
+      const msg = e && e.name === 'AbortError' ? '请求超时（15s）' : String(e && e.message || e);
+      return { ok: false, error: msg, items: [], total_count: 0 };
     }
   }
 

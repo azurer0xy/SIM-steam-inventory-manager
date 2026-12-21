@@ -88,11 +88,14 @@ def main():
     check(CUR_VERSION == "1.5", "manifest 版本为 1.5: " + CUR_VERSION)
     check(MANIFEST.get("version_name") == "1.5 Beta", "manifest version_name 为 1.5 Beta")
     panel_src = (ROOT / "panel.js").read_text(encoding="utf-8")
-    check("raw.githubusercontent.com/${REPO}/main/version.json" in panel_src
-          and "azurer0xy/SIM-steam-inventory-manager" in panel_src,
-          "更新检查使用 raw version.json")
-    check("/releases/latest" not in panel_src,
-          "不再使用会忽略预发行版的 releases/latest")
+    bg_src = (ROOT / "background.js").read_text(encoding="utf-8")
+    check("sim:check-update" in panel_src and "sim:download-update" in panel_src,
+          "检查更新/下载更新通过 background 消息")
+    check("raw.githubusercontent.com/" in bg_src and "azurer0xy/SIM-steam-inventory-manager" in bg_src
+          and "api.github.com/repos/" in bg_src,
+          "background 使用 raw version.json + GitHub Releases/Tags 兜底")
+    check("UPDATE_META_URL" not in panel_src and "/releases/latest" not in panel_src and "/releases/latest" not in bg_src,
+          "面板不再直接 fetch version.json，也不使用忽略预发行版的 releases/latest")
     icon_tmp = []
     icon_checks(icon_tmp)
     for msg, ok in icon_tmp:
@@ -163,7 +166,7 @@ def main():
                     kwargs["executable_path"] = exe
                 ctx = p.chromium.launch_persistent_context(**kwargs)
                 page = ctx.new_page()
-                page.route("**/*", routing)
+                ctx.route("**/*", routing)
                 if lang == "en":
                     page.add_init_script("try{localStorage.setItem('sim_lang','en')}catch(e){}")
                 page.goto("https://steamcommunity.com/market/", wait_until="domcontentloaded", timeout=30000)

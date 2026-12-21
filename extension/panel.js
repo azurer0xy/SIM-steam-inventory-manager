@@ -738,13 +738,7 @@
       .srow .nm { min-width:0; flex:1; color:#dbe9f5; font-size:11.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
       .srow .mt { text-align:right; font-size:10.5px; color:var(--muted); white-space:nowrap; }
       .srow .mt b { color:var(--lime); }
-      .arbrow { display:grid; grid-template-columns:minmax(0,1fr) 62px 52px 58px 38px; gap:5px; align-items:center;
         padding:7px 7px; border:1px solid #223247; background:#101a25; margin-bottom:5px; font-size:10.5px; }
-      .arbrow .nm { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; color:#dbe9f5; }
-      .arbrow .ratio { font-weight:700; color:var(--lime); text-align:right; }
-      .arbrow .ratio.mid { color:#f0c36a; } .arbrow .ratio.low { color:#9aa7b2; }
-      .arbrow .bar { height:4px; background:#0e1621; margin-top:4px; overflow:hidden; }
-      .arbrow .bar i { display:block; height:100%; background:linear-gradient(90deg,#417a9b,#a4d007); }
       .shead-actions { display:flex; align-items:center; gap:5px; }
       .smini { padding:4px 7px; font-size:10.5px; background:#223247; color:#9fbfd6; border:1px solid var(--line);
         border-radius:2px; cursor:pointer; font-family:inherit; }
@@ -919,7 +913,7 @@
       </div>
     </div>
 
-    <!-- v1.5 Beta：头像旁账号抽屉（账号 / 交易记录 / 倒余额 / 收藏） -->
+    <!-- v1.5 Beta：头像旁账号抽屉（账号 / 交易记录 / 收藏） -->
     <div class="side" id="side">
       <div class="shead"><b><span class="geo-hex"></span><span id="sideTitle">账号中心</span></b>
         <div class="shead-actions">
@@ -930,8 +924,7 @@
       <div class="tabs" id="sidetabs">
         <button type="button" data-tab="account" class="on">账号</button>
         <button type="button" data-tab="history">交易记录</button>
-        <button type="button" data-tab="arb">倒余额</button>
-        <button type="button" data-tab="fav">收藏</button>
+          <button type="button" data-tab="fav">收藏</button>
       </div>
       <div class="sbody" id="sidebody"></div>
     </div>
@@ -987,13 +980,10 @@
   let detailCtx = null; // 当前详情弹窗 { stack, data, loading }
   let sideTab = 'account';
   let sideOpen = false;
-  let arbState = { loading: false, rows: [], ts: 0, error: '', dtError: '', minVolume: 0, platform: 'all', providers: [] };
   const DETAIL_CACHE = new Map();
   let accountRemote = { loading: false, items: [], error: '', ts: 0, total: 0 };
   let accountSnap = null;
   let historyFilter = 'all';
-  let dtKey = '';
-  try { dtKey = localStorage.getItem('sim_steamdt_key') || ''; } catch (e) { dtKey = ''; }
   { const vm = (window.SteamSeller && window.SteamSeller.meta) || {};
     const ch = vm.channel ? (' ' + String(vm.channel).charAt(0).toUpperCase() + String(vm.channel).slice(1)) : '';
     $('ver').textContent = 'v' + (vm.version || '1.5') + ch; }
@@ -1125,7 +1115,9 @@
     ['定价', 'Pricing'], ['详情', 'Details'], ['收藏', 'Favorite'], ['已收藏', 'Favorited'],
     ['取消收藏', 'Remove favorite'], ['仅收藏', 'Favorites only'], ['仅看收藏', 'Favorites only'],
     ['仅看收藏 / Favorites only', 'Favorites only'], ['查看市场详情', 'View market details'],
-    ['账号抽屉：账号 / 交易记录 / 倒余额 / 收藏', 'Account drawer: account / history / balance flip / favorites'],
+    ['账号抽屉：账号 / 交易记录 / 收藏', 'Account drawer: Account / History / Favorites'],
+    ['账号中心', 'Account center'], ['交易记录', 'Sales history'], ['我的收藏', 'Favorites'], ['账号', 'Account'],
+    ['刷新', 'Refresh'], ['Steam 历史读取失败', 'Failed to load Steam history'],
     ['出售二级面板：定价 / 压价 / 费用明细', 'Sell panel: pricing / undercut / fee breakdown'],
     ['切换浮窗/全屏 / Floating or fullscreen', 'Floating or fullscreen'],
     ['切换浮窗或全屏', 'Toggle floating or fullscreen'], ['切换为全屏 / Fullscreen mode', 'Switch to fullscreen'],
@@ -1146,14 +1138,12 @@
     ['跟随市场最低价（压价）', 'Follow market low (undercut)'], ['固定到手价', 'Fixed net price'],
     ['固定到手价（最小单位）', 'Fixed net (minor units)'], ['最低到手（最小单位）', 'Min net (minor units)'],
     ['正在读取市场行情…', 'Loading market data…'], ['加载中', 'Loading'], ['行情读取失败', 'Failed to load market data'],
-    ['市场详情', 'Market details'], ['24h 涨跌', '24h change'], ['7日', '7d'],
+    ['市场详情', 'Market details'], ['24h 涨跌', '24h change'], ['7日', '7d'], ['30日', '30d'], ['30日涨跌', '30d change'], ['30日区间', '30d range'], ['30日成交量', '30d volume'],
     ['当前最低价', 'Current lowest'], ['最高求购价', 'Highest buy order'], ['求购数量', 'Buy order qty'],
     ['日成交量', 'Daily volume'], ['在售挂单', 'Active listings'], ['最低在售档', 'Best sell level'],
     ['中位价', 'Median price'], ['更新时间', 'Updated'], ['刷新行情', 'Refresh quotes'],
     ['Steam 市场', 'Steam Market'], ['求购', 'Buy'], ['量', 'Vol'], ['区间最低 ', 'Low '], ['最高 ', 'High '],
     ['暂无历史走势 · 当前 ', 'No history yet · current '], ['ID', 'ID'],
-    ['账号中心', 'Account center'], ['交易记录', 'Sales history'], ['倒余额参考', 'Balance flip'],
-    ['我的收藏', 'Favorites'], ['账号', 'Account'], ['倒余额', 'Balance flip'],
     ['Steam 玩家', 'Steam user'], ['已登录 Steam', 'Steam signed in'], ['未读取到登录态', 'Session unavailable'],
     ['钱包余额', 'Wallet balance'], ['已售件数（本地台账）', 'Sold items (local)'], ['交易总额（挂牌）', 'Total sales (listed)'],
     ['到手总额', 'Total net'], ['收藏物品', 'Favorites'],
@@ -1165,18 +1155,15 @@
     ['Steam 远程市场历史', 'Steam remote market history'],
     ['暂无本地成交记录；成功上架后会记入台账。', 'No local sales yet; successful listings will be recorded here.'],
     ['正在读取 Steam 历史…', 'Loading Steam history…'], ['尚未同步远程历史，点刷新读取 Steam 市场历史。', 'Remote history not synced; refresh to load Steam market history.'],
-    ['正在计算倒余额比例…', 'Calculating balance flip ratios…'], ['点击刷新获取倒余额参考', 'Refresh to load balance flip references'],
     ['没有匹配的外部平台报价（可能该钱包币种或游戏暂不被支持）', 'No matching external quotes (wallet currency or game may be unsupported)'],
     ['当前物品暂无外部平台报价（或钱包币种未被外部平台支持）', 'No external quotes for these items (or wallet currency unsupported)'],
     ['请先抓取库存与底价', 'Load inventory and prices first'], ['全部平台', 'All platforms'], ['平台', 'Platform'],
     ['平台价', 'Platform price'], ['Steam 到手', 'Steam net'], ['比例', 'Ratio'], ['成交量', 'Volume'], ['不限', 'Any'],
-    ['刷新', 'Refresh'], ['比例 = Steam 卖家到手价 ÷ 外部购买平台价格；绿色 ≥100% 表示理论上可倒余额（未计充值/提现损耗、库存流动性与平台手续费差异）。', 'Ratio = Steam seller net ÷ external platform price; green ≥100% indicates theoretical balance flip (excludes top-up/withdrawal costs, liquidity and fee differences).'],
     ['外部报价来自已接入的公开批量 API（Skinport / Market.CSGO / Waxpeer）。UU / BUFF 需登录授权接口，如后续接入将复用同一平台适配层。', 'External quotes use connected public bulk APIs (Skinport / Market.CSGO / Waxpeer). UU / BUFF require authorized login APIs and will reuse the same adapter layer.'],
     ['共收藏 ', 'Favorites: '], [' 种；收藏保存在本机，换库存仍保留。', ' kinds saved locally across inventories.'],
     ['还没有收藏物品，点击卡片右上角 ☆ 收藏。', 'No favorites yet. Click ☆ on a card to add one.'],
     ['已收藏：', 'Added to favorites: '], ['已取消收藏：', 'Removed favorite: '], ['已取消收藏', 'Removed favorite'],
     ['仅显示收藏（', 'Favorites only ('], [' 种）', ' kinds)'], ['显示全部物品', 'Showing all items'],
-    ['倒余额数据读取失败：', 'Balance flip load failed: '], ['Steam 历史读取失败', 'Failed to load Steam history'],
     ['Steam 历史接口未返回可解析记录', 'Steam history returned no parseable rows'],
     ['Steam 历史读取失败：', 'Failed to load Steam history: '], ['未登录 Steam', 'Not signed in to Steam'],
     ['缺少物品信息', 'Missing item info'], ['售价无效', 'Invalid price'],
@@ -1184,13 +1171,12 @@
     ['底价', 'Lowest'], ['未压价', 'No undercut'],
     ['仅显示收藏', 'Favorites only'], ['显示全部物品', 'All items'],
     ['停止当前操作', 'Stop current operation'], ['打开确认上架弹窗', 'Open confirm listings dialog'],
-    ['第三方聚合 API', 'Third-party aggregation API'], ['SteamDT 免费申请 Key ↗', 'Get free SteamDT key ↗'],
-    ['粘贴 SteamDT API Key', 'Paste SteamDT API key'], ['已配置（留空保持不变）', 'Configured (leave blank to keep)'],
-    ['保存', 'Save'], ['清除', 'Clear'],
-    ['已启用：SteamDT 批量查询 BUFF / 悠悠有品价格（CS2），按汇率换算至钱包币种后计算比例。', 'Enabled: SteamDT batch quotes BUFF / UU prices (CS2), converted to wallet currency for ratios.'],
-    ['未配置 Key：当前仅显示 Skinport / Market.CSGO / Waxpeer；配置后增加 BUFF / 悠悠(UU) 报价与成交量。', 'No key: showing Skinport / Market.CSGO / Waxpeer only; add a key for BUFF / UU quotes and volume.'],
-    ['请输入 SteamDT API Key', 'Enter SteamDT API key'],
-    ['BUFF / 悠悠有品(UU) · ', 'BUFF / UU · '],
+    ['远程卖出笔数', 'Remote sold count'], ['远程卖出入账', 'Remote sold proceeds'],
+    ['下载并安装更新包', 'Download & install update'], ['打开扩展管理页 →', 'Open extensions page →'],
+    ['更新服务不可用', 'Update service unavailable'], ['更新链接无效', 'Invalid update URL'],
+    ['浏览器未开放下载接口', 'Downloads API unavailable'], ['更新包下载启动失败', 'Failed to start update download'],
+    ['手动下载', 'Download manually'], ['发布页', 'Release page'],
+    ['当前物品暂无外部平台报价（或钱包币种未被外部平台支持）', 'No external quotes for current items (or wallet currency unsupported)'],
   ];
   let lang = (() => { try { return localStorage.getItem('sim_lang') === 'en' ? 'en' : 'zh'; } catch (e) { return 'zh'; } })();
   let logExpanded = false;  // 日志展开态（提前声明，供初始化 applyLang 使用）
@@ -1447,11 +1433,12 @@
       <text x="510" y="14" text-anchor="end" fill="#8f98a0" font-size="10">${esc(T('区间最低 ', 'Low '))}${esc(fmt(min, cur))} · ${esc(T('最高 ', 'High '))}${esc(fmt(max, cur))}</text>
     </svg>`;
   }
-  function chgHtml(units, pct, cur) {
-    if (!pct && !units) return `<span class="chg">0.00%</span>`;
+  function chgHtml(units, pct, cur, pctOnly) {
     const up = units >= 0;
     const sign = up ? '+' : '';
-    return `<span class="chg ${up ? 'up' : 'down'}">${sign}${esc(fmt(units, cur))} · ${sign}${pct.toFixed(2)}%</span>`;
+    if (pctOnly) return `<span class="chg ${up ? 'up' : 'down'}">${sign}${Number(pct || 0).toFixed(2)}%</span>`;
+    if (!pct && !units) return `<span class="chg">0.00%</span>`;
+    return `<span class="chg ${up ? 'up' : 'down'}">${sign}${esc(fmt(units, cur))} · ${sign}${Number(pct || 0).toFixed(2)}%</span>`;
   }
   function renderDetailModal() {
     if (!detailCtx) return;
@@ -1475,12 +1462,14 @@
     const hist = d.history || [];
     const vol = d.volume || rep.volume || 0;
     const buy = d.highest_buy || rep.buy_price || 0;
+    const hasHist = hist.length > 0;
+    const pctText = (x) => x == null ? '—' : (x >= 0 ? '+' : '') + Number(x).toFixed(2) + '%';
     const marketUrl = 'https://steamcommunity.com/market/listings/' + encodeURIComponent(rep.appid || '730') + '/' + encodeURIComponent(stack.name);
     $('dbody').innerHTML = `
       <div class="dtop"><div class="dimg">${thumb ? `<img src="${esc(thumb)}" alt="">` : '◈'}</div>
         <div><div class="dname">${esc(stack.name)}</div>
           <div class="dprice">${low ? esc(fmt(low, cur)) : '—'}${chgHtml(d.change_24h || 0, d.change_pct_24h || 0, cur)}</div>
-          <div class="dsub">${esc(T('24h 涨跌', '24h change'))} · ${esc(T('7日', '7d'))}: ${d.change_pct_7d != null ? (d.change_pct_7d >= 0 ? '+' : '') + Number(d.change_pct_7d).toFixed(2) + '%' : '—'}</div></div></div>
+          <div class="dsub">${esc(T('24h 涨跌', '24h change'))}: ${hasHist ? pctText(d.change_pct_24h) : '—'} · ${esc(T('7日', '7d'))}: ${hasHist ? pctText(d.change_pct_7d) : '—'} · ${esc(T('30日', '30d'))}: ${hasHist ? pctText(d.change_pct_30d) : '—'}</div></div></div>
       <div class="sparkwrap geo-bg">${svgSparkline(hist, cur, low ? fmt(low, cur) : '—')}</div>
       <div class="dgrid">
         <div class="dcell"><div class="k">${esc(L('当前最低价'))}</div><div class="v good">${low ? esc(fmt(low, cur)) : '—'}</div></div>
@@ -1490,6 +1479,9 @@
         <div class="dcell"><div class="k">${esc(L('在售挂单'))}</div><div class="v">${d.listings_total ? esc(String(d.listings_total)) : '—'}</div></div>
         <div class="dcell"><div class="k">${esc(L('最低在售档'))}</div><div class="v">${d.sell_qty ? esc(String(d.sell_qty)) : '—'}</div></div>
         <div class="dcell"><div class="k">${esc(L('中位价'))}</div><div class="v">${d.median_price ? esc(fmt(d.median_price, cur)) : '—'}</div></div>
+        <div class="dcell"><div class="k">${esc(L('30日涨跌'))}</div><div class="v">${hasHist ? chgHtml(d.change_30d || 0, d.change_pct_30d || 0, cur, true) : '—'}</div></div>
+        <div class="dcell"><div class="k">${esc(L('30日区间'))}</div><div class="v" style="font-size:11px">${d.low_30d && d.high_30d ? esc(fmt(d.low_30d, cur) + ' ~ ' + fmt(d.high_30d, cur)) : '—'}</div></div>
+        <div class="dcell"><div class="k">${esc(L('30日成交量'))}</div><div class="v">${d.volume_30d ? esc(String(d.volume_30d)) : '—'}</div></div>
         <div class="dcell"><div class="k">${esc(L('更新时间'))}</div><div class="v" style="font-size:10.5px">${esc(new Date(d.fetched_at || Date.now()).toLocaleTimeString())}</div></div>
       </div>
       <div class="dacts">
@@ -2069,11 +2061,7 @@
   }
 
 
-  // ---- 检查更新（version.json 优先，GitHub Releases/Tags 兜底；面板运行于 MAIN world） ----
-  const UPDATE_META_URL = `https://raw.githubusercontent.com/${REPO}/main/version.json`;
-  const REPO_TAGS_URL = `https://api.github.com/repos/${REPO}/tags?per_page=100`;
-  const REPO_RELEASES_URL = `https://api.github.com/repos/${REPO}/releases?per_page=100`;
-
+  // ---- 检查更新（background 统一请求，避免页面 CSP / 跨域导致按钮失效） ----
   // "v1.3-beta" -> { nums:[1,3,0], pre:'beta' }；稳定版 pre 为空
   function parseVer(v) {
     const m = String(v == null ? '' : v).trim()
@@ -2084,7 +2072,6 @@
       pre: m[4] ? (m[4].toLowerCase() + (m[5] || '')) : ''
     };
   }
-  // 展示版本号：1.3.0 -> 1.3；预发行拼接 -beta
   function verText(v) {
     const p = (v && v.nums) ? v : (parseVer(v) || { nums: [0, 0, 0], pre: '' });
     const base = p.nums[2] === 0 ? `${p.nums[0]}.${p.nums[1]}` : p.nums.join('.');
@@ -2092,7 +2079,6 @@
     const m = p.pre.match(/^(alpha|beta|rc)(\d+)?$/);
     return base + '-' + (m ? m[1] + (m[2] ? '.' + m[2] : '') : p.pre);
   }
-  // a > b 返回 1，a == b 返回 0，a < b 返回 -1；同号正式版高于预发行版
   function cmpVer(a, b) {
     const aa = (a && a.nums) ? a : { nums: a || [0, 0, 0], pre: '' };
     const bb = (b && b.nums) ? b : { nums: b || [0, 0, 0], pre: '' };
@@ -2116,20 +2102,7 @@
     if (a2[1] !== b2[1]) return a2[1] > b2[1] ? 1 : -1;
     return 0;
   }
-
-  // 带 8 秒超时的简单 GET（无自定义头，避免 CORS 预检）；返回 Response
-  function getWithTimeout(url, ms) {
-    const ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
-    const timer = ctrl ? setTimeout(() => ctrl.abort(), ms) : null;
-    return fetch(url, ctrl ? { signal: ctrl.signal, cache: 'no-store' } : { cache: 'no-store' })
-      .finally(() => { if (timer) clearTimeout(timer); });
-  }
-  async function getJson(url, ms) {
-    const r = await getWithTimeout(url, ms || 8000);
-    if (!r.ok) throw new Error('HTTP ' + r.status);
-    return r.json();
-  }
-  function releaseEntry(tag, url, prerelease) {
+  function releaseEntry(tag, url, prerelease, assetUrl) {
     const p = parseVer(tag);
     if (!p) return null;
     const tagText = String(tag || '').trim();
@@ -2137,7 +2110,8 @@
       tag: tagText,
       parsed: p,
       isPrerelease: !!prerelease || !!p.pre,
-      url: url || RELEASES_URL
+      url: url || RELEASES_URL,
+      assetUrl: assetUrl || ''
     };
   }
   function pickLatest(list) {
@@ -2162,54 +2136,137 @@
     if (stable) { best.stableTag = stable.tag; best.stableUrl = stable.url; }
     return best;
   }
-  // 首选 raw version.json：不占 GitHub API 配额，避免匿名 API 限流时按钮失效
-  async function fetchLatestRelease(ts) {
-    let lastErr = null;
-    try {
-      const meta = await getJson(UPDATE_META_URL + '?t=' + ts);
-      if (!meta || typeof meta !== 'object') throw new Error(T('版本信息无效', 'Invalid version metadata'));
+  function releaseAssetUrl(rel, releases, tag) {
+    if (Array.isArray(releases)) {
+      const hit = releases.find((r) => r && !r.draft && String(r.tag_name || '') === String(tag || ''));
+      if (hit && Array.isArray(hit.assets)) {
+        const zips = hit.assets.filter((a) => a && typeof a.browser_download_url === 'string' && /\.zip(\?|$)/i.test(a.browser_download_url));
+        const pref = zips.find((a) => /^SIM[_-]/i.test(String(a.name || ''))) || zips[0];
+        if (pref) return pref.browser_download_url;
+      }
+    }
+    if (rel && rel.assetUrl) return rel.assetUrl;
+    return tag ? `https://github.com/${REPO}/releases/download/${encodeURIComponent(tag)}/SIM_${encodeURIComponent(tag)}.zip` : '';
+  }
+  async function fetchLatestRelease() {
+    // 关键修复：扩展 MAIN world 直接 fetch GitHub 会被 Steam CSP 拦截；改走 background SW。
+    const data = await bgSend('sim:check-update', { force: true }, 15000);
+    if (!data || !data.ok) throw new Error(T('更新服务不可用', 'Update service unavailable'));
+    let best = null;
+    if (Array.isArray(data.releases) && data.releases.length) {
+      best = pickLatest(data.releases);
+      if (best) attachStable(best, data.releases);
+    }
+    if (!best && Array.isArray(data.tags) && data.tags.length) {
+      const mapped = data.tags.map((t) => ({
+        tag_name: t && t.name ? t.name : '',
+        html_url: (t && t.name) ? (`https://github.com/${REPO}/releases/tag/${encodeURIComponent(t.name)}`) : ''
+      }));
+      best = pickLatest(mapped);
+    }
+    const meta = data.meta;
+    if (meta && typeof meta === 'object') {
       const tag = meta.tag || meta.tag_name || meta.version;
-      const info = releaseEntry(tag, meta.url || meta.html_url, meta.prerelease);
-      if (!info) throw new Error(T('无法解析版本号：', 'Cannot parse version: ') + tag);
+      const mi = releaseEntry(tag, meta.url || meta.html_url, meta.prerelease);
+      if (mi && (!best || cmpVer(mi.parsed, best.parsed) > 0)) best = mi;
       const st = meta.stable || {};
       const stTag = st.tag || st.tag_name || '';
-      if (stTag || st.url) {
-        info.stableTag = stTag;
-        info.stableUrl = st.url || (stTag ? 'https://github.com/' + REPO + '/releases/tag/' + stTag : '');
+      if (best && (stTag || st.url) && !best.stableUrl) {
+        best.stableTag = stTag;
+        best.stableUrl = st.url || (stTag ? `https://github.com/${REPO}/releases/tag/${encodeURIComponent(stTag)}` : '');
       }
-      return info;
-    } catch (e) { lastErr = e; }
-    try {
-      const arr = await getJson(REPO_RELEASES_URL + '&t=' + ts);
-      const best = pickLatest(arr);
-      if (best) return attachStable(best, arr);
-      throw new Error(T('无版本标签', 'No version tags'));
-    } catch (e) { lastErr = e; }
-    try {
-      const arr = await getJson(REPO_TAGS_URL + '&t=' + ts);
-      const mapped = (Array.isArray(arr) ? arr : []).map((t) => ({
-        tag_name: t && t.name ? t.name : '',
-        html_url: (t && t.name) ? ('https://github.com/' + REPO + '/releases/tag/' + t.name) : ''
-      }));
-      const best = pickLatest(mapped);
-      if (best) return best;
-      throw new Error(T('无版本标签', 'No version tags'));
-    } catch (e) { lastErr = e; }
-    throw lastErr || new Error(T('检查更新失败', 'Update check failed'));
+    }
+    if (!best) throw new Error(T('无版本标签', 'No version tags'));
+    best.assetUrl = releaseAssetUrl(best, data.releases, best.tag);
+    if (!best.stableTag && best.stableUrl) best.stableTag = String(best.stableUrl).split('/').pop();
+    return best;
   }
 
-  async function checkUpdate() {
+  let updateBusy = false;
+  let downloadingUpdate = false;
+  async function promptDownloadUpdate(rel) {
+    if (!rel || !rel.assetUrl || downloadingUpdate) return;
+    const _m = (window.SteamSeller && window.SteamSeller.meta) || {};
+    const curText = verText(parseVer(String(_m.version || '1.5') + (_m.channel ? '-' + _m.channel : '')) || { nums: [1, 5, 0], pre: '' });
+    const ok = window.confirm(T(
+      `发现新版本 ${rel.tag}（当前 v${curText}）。\n\n现在下载更新包到本机下载目录吗？下载完成后会打开所在文件夹并提示替换步骤。`,
+      `New version ${rel.tag} found (current v${curText}).\n\nDownload the update package to your Downloads folder now? The folder will open after download with replacement steps.`));
+    if (!ok) return;
+    downloadingUpdate = true;
+    const bar = $('updatebar');
+    bar.className = 'updatebar new';
+    bar.innerHTML = esc(T(`正在下载 ${rel.tag} 更新包…`, `Downloading ${rel.tag} update package…`));
+    const filename = `SIM_${rel.tag}.zip`;
+    const r = await bgSend('sim:download-update', { url: rel.assetUrl, filename: filename }, 10000);
+    if (!r || !r.ok) {
+      downloadingUpdate = false;
+      bar.className = 'updatebar bad';
+      const errText = r && r.error === 'invalid_url' ? T('更新链接无效', 'Invalid update URL')
+        : r && r.error === 'downloads_unavailable' ? T('浏览器未开放下载接口', 'Downloads API unavailable')
+        : T('更新包下载启动失败', 'Failed to start update download');
+      bar.innerHTML = esc(errText + (r && r.error ? '：' + r.error : '')) +
+        ` · <a href="${esc(rel.url)}" target="_blank" rel="noopener noreferrer">${esc(T('手动下载', 'Download manually'))}</a>`;
+      log(T('检查更新：', 'Update check: ') + errText);
+      return;
+    }
+    log(T(`开始下载更新包 ${filename}…`, `Downloading update package ${filename}…`));
+    const dlId = r.downloadId;
+    let shownDone = false;
+    for (let i = 0; i < 120 && downloadingUpdate; i++) {
+      await new Promise((res) => setTimeout(res, 1000));
+      const st = await bgSend('sim:update-download-status', { downloadId: dlId }, 2500);
+      if (!st || !st.ok) continue;
+      if (st.state === 'in_progress') {
+        bar.innerHTML = esc(T(`正在下载 ${rel.tag} 更新包…`, `Downloading ${rel.tag} update package…`)) +
+          ` (${i + 1}s)`;
+      } else if (st.state === 'complete') {
+        shownDone = true;
+        downloadingUpdate = false;
+        bar.className = 'updatebar new';
+        bar.innerHTML = esc(T(
+          `更新包 ${filename} 已下载到：${st.filename || filename}。请解压覆盖原扩展文件夹，然后在扩展管理页点击“重新加载”。`,
+          `Update package ${filename} saved to: ${st.filename || filename}. Extract it over your extension folder, then click "Reload" on the extensions page.`)) +
+          ` · <a href="#" id="updOpenExt">${esc(T('打开扩展管理页 →', 'Open extensions page →'))}</a>` +
+          ` · <a href="${esc(rel.url)}" target="_blank" rel="noopener noreferrer">${esc(T('发布页', 'Release page'))}</a>`;
+        const oe = $('updOpenExt');
+        if (oe) oe.addEventListener('click', (ev) => { ev.preventDefault(); bgSend('sim:open-extensions', {}, 1500); });
+        log(T(`更新包已下载：${st.filename || filename}（解压覆盖原扩展目录后重新加载）`,
+          `Update package downloaded: ${st.filename || filename} (extract over the extension folder and reload)`));
+        break;
+      } else if (st.state === 'interrupted') {
+        shownDone = true;
+        downloadingUpdate = false;
+        bar.className = 'updatebar bad';
+        bar.innerHTML = esc(T('更新包下载中断：', 'Update download interrupted: ') + (st.error || '')) +
+          ` · <a href="${esc(rel.url)}" target="_blank" rel="noopener noreferrer">${esc(T('手动下载', 'Download manually'))}</a>`;
+        log(T('检查更新：更新包下载中断 ', 'Update check: download interrupted ') + (st.error || ''));
+        break;
+      }
+    }
+    if (!shownDone && downloadingUpdate) {
+      downloadingUpdate = false;
+      bar.className = 'updatebar new';
+      bar.innerHTML = esc(T('更新包仍在下后台下载；完成后会通知并打开所在文件夹。',
+        'Update package is still downloading in the background; you will be notified and the folder will open when done.'));
+    }
+  }
+
+  async function checkUpdate(autoPrompt) {
     const bar = $('updatebar');
     const meta = (window.SteamSeller && window.SteamSeller.meta) || {};
     const curRaw = String(meta.version || '1.0.0') + (meta.channel ? '-' + meta.channel : '');
     const cur = parseVer(curRaw) || { nums: [0, 0, 0], pre: '' };
     const curText = verText(cur);
+    if (updateBusy) return null;
+    updateBusy = true;
     try {
       const rel = await fetchLatestRelease(Date.now());
       const cmp = cmpVer(rel.parsed, cur);
       const stableTag = rel.stableTag ? String(rel.stableTag) : (rel.stableUrl ? 'v1.2' : '');
       const stableLink = rel.stableUrl || RELEASES_URL;
       if (cmp > 0) {
+        const canDownload = !!rel.assetUrl;
+        const dlBtn = canDownload ? ` · <button type="button" class="smini" id="updDownload">${esc(T('下载并安装更新包', 'Download & install update'))}</button>` : '';
         if (rel.isPrerelease) {
           bar.className = 'updatebar new warn';
           const hint = stableTag
@@ -2217,21 +2274,24 @@
                 `Pre-release, may be unstable; keep using stable ${esc(stableTag)}`)
             : T('预发行版本，可能不稳定；不建议日常使用', 'Pre-release, may be unstable; not for daily use');
           bar.innerHTML = T(
-            `发现预发行版 <b>${esc(rel.tag)}</b> · ${hint} · ` +
+            `发现预发行版 <b>${esc(rel.tag)}</b> · ${hint}${dlBtn} · ` +
               `<a href="${esc(rel.url)}" target="_blank" rel="noopener noreferrer">查看 →</a>`,
-            `Pre-release <b>${esc(rel.tag)}</b> · ${hint} · ` +
+            `Pre-release <b>${esc(rel.tag)}</b> · ${hint}${dlBtn} · ` +
               `<a href="${esc(rel.url)}" target="_blank" rel="noopener noreferrer">View →</a>`);
           log(T(`检查更新：发现预发行版 ${rel.tag}（可能不稳定）`,
             `Update check: pre-release ${rel.tag} (may be unstable)`));
         } else {
           bar.className = 'updatebar new';
           bar.innerHTML = T(
-            `发现新版本 <b>${esc(rel.tag)}</b>（当前 v${esc(curText)}） · ` +
+            `发现新版本 <b>${esc(rel.tag)}</b>（当前 v${esc(curText)}）${dlBtn} · ` +
               `<a href="${esc(rel.url)}" target="_blank" rel="noopener noreferrer">查看更新 →</a>`,
-            `New version <b>${esc(rel.tag)}</b> (current v${esc(curText)}) · ` +
+            `New version <b>${esc(rel.tag)}</b> (current v${esc(curText)})${dlBtn} · ` +
               `<a href="${esc(rel.url)}" target="_blank" rel="noopener noreferrer">View update →</a>`);
           log(T(`检查更新：发现新版本 ${rel.tag}`, `Update check: new version ${rel.tag}`));
         }
+        const dl = $('updDownload');
+        if (dl) dl.addEventListener('click', () => promptDownloadUpdate(rel));
+        if (autoPrompt) promptDownloadUpdate(rel);
       } else if (cur.pre) {
         bar.className = 'updatebar warn';
         const hint = rel.stableUrl
@@ -2259,13 +2319,18 @@
           `Up to date: <b>v${esc(curText)}</b>`);
         log(T('检查更新：已是最新版本', 'Update check: already up to date'));
       }
+      return rel;
     } catch (e) {
+      const rawMsg = String((e && e.message) || e);
+      const errMsg = rawMsg === 'update_fetch_failed' ? T('更新服务不可用', 'Update service unavailable') : rawMsg;
       bar.className = 'updatebar bad';
-      bar.innerHTML = T(`检查失败：${esc(String(e && e.message || e))} · `,
-        `Check failed: ${esc(String(e && e.message || e))} · `) +
+      bar.innerHTML = T(`检查失败：${esc(errMsg)} · `,
+        `Check failed: ${esc(errMsg)} · `) +
         `<a href="${RELEASES_URL}" target="_blank" rel="noopener noreferrer">${esc(T('手动查看', 'View manually'))}</a>`;
-      log(T('检查更新失败：', 'Update check failed: ') + e);
+      log(T('检查更新失败：', 'Update check failed: ') + errMsg);
+      return null;
     } finally {
+      updateBusy = false;
       $('upd').disabled = false;
     }
   }
@@ -2275,7 +2340,7 @@
     $('updatebar').className = 'updatebar';
     $('updatebar').textContent = T('正在检查更新…', 'Checking for updates…');
     $('upd').disabled = true;
-    await checkUpdate();
+    await checkUpdate(true);
   });
 
   // 登录态
@@ -2314,7 +2379,7 @@
                 `<span class="wallet">${balText}</span></div></div>` +
             `<span class="fee" title="${esc(L('费率与账户详情'))}${T('：', ': ')}${feeTip}">%</span>` +
           `</div>` +
-          `<button type="button" class="acctbtn" id="acctbtn" title="${esc(L('账号抽屉：账号 / 交易记录 / 倒余额 / 收藏'))}">▤</button>`;
+          `<button type="button" class="acctbtn" id="acctbtn" title="${esc(L('账号抽屉：账号 / 交易记录 / 收藏'))}">▤</button>`;
         st.title = `${esc(L('已登录'))} · ${esc(d.currency || m.currency_name)}${bal != null ? ' · ' + esc(L('余额 ')) + esc(bal) : ''}`;
         // 头像加载失败 -> 显示首字母占位（用 JS 绑定，避免 inline 事件在 CSP 下失效）
         if (avatar) {
@@ -3430,11 +3495,7 @@
     runSell(chosen, T(`选中的 ${kinds} 种`, ` (${kinds} selected kinds)`));
   });
 
-  // ===== v1.5 Beta：头像旁账号抽屉（账号 / 交易记录 / 倒余额 / 收藏） =====
-  const PLATFORM_NAMES = { skinport: 'Skinport', marketcsgo: 'Market.CSGO', waxpeer: 'Waxpeer', buff: 'BUFF163', uu: '悠悠有品(UU)', c5: 'C5Game' };
-  function platformLabel(id) {
-    return String(id || '').split('+').map((x) => PLATFORM_NAMES[x] || x).filter(Boolean).join(' / ');
-  }
+  // ===== v1.5 Beta：头像旁账号抽屉（账号 / 交易记录 / 收藏） =====
   function fmtTime(ts) {
     if (!ts) return '—';
     try { return new Date(ts).toLocaleString(); } catch (e) { return '—'; }
@@ -3445,7 +3506,6 @@
     $('side').classList.add('open');
     renderSide();
     if (sideTab === 'account') refreshAccountSnap();
-    if (sideTab === 'arb' && !arbState.rows.length && !arbState.loading) loadArbData();
   }
   function closeSide() { sideOpen = false; $('side').classList.remove('open'); }
   function refreshAccountSnap() {
@@ -3457,12 +3517,11 @@
   }
   function renderSide() {
     if (!sideOpen || !$('sidebody')) return;
-    const titles = { account: T('账号中心', 'Account center'), history: T('交易记录', 'Sales history'), arb: T('倒余额参考', 'Balance flip reference'), fav: T('我的收藏', 'Favorites') };
+    const titles = { account: T('账号中心', 'Account center'), history: T('交易记录', 'Sales history'), fav: T('我的收藏', 'Favorites') };
     $('sideTitle').textContent = titles[sideTab] || titles.account;
     $('sidetabs').querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.tab === sideTab));
     if (sideTab === 'account') renderAccountSide();
     else if (sideTab === 'history') renderHistorySide();
-    else if (sideTab === 'arb') renderArbSide();
     else renderFavSide();
   }
   function renderAccountSide() {
@@ -3488,7 +3547,7 @@
         <div class="acct-tile"><div class="k">${esc(L('手续费合计'))}</div><div class="v">${esc(fmt(st.totalFee, cur))}</div></div>
         <div class="acct-tile"><div class="k">${esc(L('收藏物品'))}</div><div class="v">${Object.keys(favorites).length}</div></div>
       </div>
-      <div class="sfilter"><span>${esc(L('数据说明：交易额与已售件数来自本机成功上架台账；远程历史可在「交易记录」同步。'))}</span></div>
+      <div class="sfilter"><span>${esc(L('数据说明：交易额与已售件数来自本机成功上架台账；远程历史可在「交易记录」同步。'))}${accountRemote.ts ? esc(T(` 已同步 Steam 远程历史 ${accountRemote.total || accountRemote.items.length} 条。`, ` Steam remote history synced: ${accountRemote.total || accountRemote.items.length} rows.`)) : ''}</span></div>
       <div class="row"><button class="act" id="sideSync">↻ ${esc(L('同步 Steam 历史'))}</button><button class="act" id="sideGoHistory">${esc(L('查看交易记录'))}</button></div>`;
     const a = $('sideSync'); if (a) a.addEventListener('click', () => { sideTab = 'history'; syncRemoteHistory(); renderSide(); });
     const b = $('sideGoHistory'); if (b) b.addEventListener('click', () => { sideTab = 'history'; renderSide(); });
@@ -3498,7 +3557,7 @@
     accountRemote.loading = true; accountRemote.error = '';
     renderSide();
     try {
-      const r = await window.SteamSeller.loadMarketHistory(0, 50);
+      const r = await window.SteamSeller.loadMarketHistory(0, 500);
       if (r && r.ok) {
         accountRemote.items = Array.isArray(r.items) ? r.items : [];
         accountRemote.total = r.total_count || accountRemote.items.length;
@@ -3516,6 +3575,8 @@
     const st = ledgerStats();
     const localRows = salesLedger.filter((r) => historyFilter === 'all' || historyFilter === 'sell');
     const remoteRows = (accountRemote.items || []).filter((r) => historyFilter === 'all' || r.act === historyFilter);
+    const remoteSellRows = (accountRemote.items || []).filter((r) => r.act === 'sell');
+    const remoteSellTotal = remoteSellRows.reduce((sum, r) => sum + (Number(r.price) || 0), 0);
     const localHtml = localRows.length ? localRows.slice(0, 100).map((r) => `
       <div class="srow"><span class="ic">▣</span><span class="nm" title="${esc(r.name)}">${esc(r.name)}</span>
       <span class="mt">${esc(fmt(r.listing, r.currency || cur))}<br><b>${esc(L('到手'))} ${esc(fmt(r.received, r.currency || cur))}</b><br>${esc(fmtTime(r.ts))}</span></div>`).join('')
@@ -3530,8 +3591,10 @@
       <div class="acct-grid">
         <div class="acct-tile"><div class="k">${esc(L('本地成交笔数'))}</div><div class="v">${st.count}</div></div>
         <div class="acct-tile good"><div class="k">${esc(L('本地成交总额'))}</div><div class="v">${esc(fmt(st.totalListing, cur))}</div></div>
-        <div class="acct-tile"><div class="k">${esc(L('远程历史条数'))}</div><div class="v">${accountRemote.ts ? (accountRemote.total || accountRemote.items.length) : '—'}</div></div>
         <div class="acct-tile"><div class="k">${esc(L('本地到手总额'))}</div><div class="v">${esc(fmt(st.totalNet, cur))}</div></div>
+        <div class="acct-tile"><div class="k">${esc(L('远程历史条数'))}</div><div class="v">${accountRemote.ts ? (accountRemote.total || accountRemote.items.length) : '—'}</div></div>
+        <div class="acct-tile"><div class="k">${esc(L('远程卖出笔数'))}</div><div class="v">${accountRemote.ts ? remoteSellRows.length : '—'}</div></div>
+        <div class="acct-tile good"><div class="k">${esc(L('远程卖出入账'))}</div><div class="v">${accountRemote.ts ? esc(fmt(remoteSellTotal, cur)) : '—'}</div></div>
       </div>
       <div class="sfilter">
         <span>${esc(L('筛选'))}</span>
@@ -3542,158 +3605,6 @@
       <div class="spsec">${esc(L('Steam 远程市场历史'))}</div>${remoteHtml}`;
     const hf = $('hfilter'); if (hf) hf.addEventListener('change', () => { historyFilter = hf.value; renderSide(); });
     const hs = $('hsync'); if (hs) hs.addEventListener('click', () => syncRemoteHistory());
-  }
-  function arbFilteredRows() {
-    let rows = arbState.rows || [];
-    if (arbState.platform && arbState.platform !== 'all') rows = rows.filter((r) => String(r.src || '').split('+').includes(arbState.platform));
-    const mv = Number(arbState.minVolume) || 0;
-    if (mv > 0) rows = rows.filter((r) => (Number(r.volume) || 0) >= mv);
-    return rows;
-  }
-  function renderArbSide() {
-    const cur = (window.SteamSeller && window.SteamSeller.meta || {}).currency_code ?? 1;
-    const meta = window.SteamSeller && window.SteamSeller.meta || {};
-    const rows = arbFilteredRows();
-    const provIds = Array.from(new Set((arbState.providers || []).map((p) => p.id).filter(Boolean)));
-    const platOpts = ['<option value="all">' + esc(L('全部平台')) + '</option>'].concat(provIds.map((id) => `<option value="${esc(id)}"${arbState.platform === id ? ' selected' : ''}>${esc(platformLabel(id))}</option>`)).join('');
-    const listHtml = arbState.loading ? `<div class="empty">${esc(L('正在计算倒余额比例…'))}</div>`
-      : (arbState.error ? `<div class="empty">${esc(L(arbState.error))}</div>`
-      : (rows.length ? rows.slice(0, 80).map((r) => {
-          const cls = r.ratio >= 100 ? '' : (r.ratio >= 80 ? ' mid' : ' low');
-          return `<div class="arbrow">
-            <div><div class="nm" title="${esc(r.name)}">${esc(r.name)}</div><div class="bar"><i style="width:${Math.min(100, Math.max(2, r.ratio / 1.3))}%"></i></div></div>
-            <div style="color:#8fb8d4;text-align:right">${esc(platformLabel(r.src))}</div>
-            <div style="text-align:right">${esc(fmt(r.extPrice, cur))}</div>
-            <div style="text-align:right"><b style="color:var(--lime)">${esc(fmt(r.received, cur))}</b><br><span style="color:var(--muted)">${esc(L('到手'))}</span></div>
-            <div class="ratio ${cls}">${r.ratio.toFixed(1)}%</div>
-          </div>`; }).join('')
-        : `<div class="empty">${esc(arbState.ts ? L('没有匹配的外部平台报价（可能该钱包币种或游戏暂不被支持）') : L('点击刷新获取倒余额参考'))}</div>`));
-    const dtConfigured = !!dtKey;
-    const dtBox = `<div class="acct-card" style="margin-bottom:7px;display:block">
-      <div style="display:flex;align-items:center;gap:6px;justify-content:space-between"><b style="color:#fff;font-size:11.5px">BUFF / 悠悠有品(UU) · ${esc(L('第三方聚合 API'))}</b><a href="https://doc.steamdt.com/6279815m0" target="_blank" rel="noopener" style="color:#66c0f4;font-size:10px">${esc(L('SteamDT 免费申请 Key ↗'))}</a></div>
-      <div class="sfilter" style="margin:6px 0 0">
-        <input id="arbdtkey" type="password" autocomplete="off" placeholder="${esc(dtConfigured ? L('已配置（留空保持不变）') : L('粘贴 SteamDT API Key'))}" style="flex:1;min-width:120px">
-        <button class="smini" id="arbdtsave">${esc(L('保存'))}</button>${dtConfigured ? `<button class="smini" id="arbdtclear">${esc(L('清除'))}</button>` : ''}
-      </div>
-      <div class="fee-note" style="margin-top:4px">${esc(dtConfigured ? L('已启用：SteamDT 批量查询 BUFF / 悠悠有品价格（CS2），按汇率换算至钱包币种后计算比例。') : L('未配置 Key：当前仅显示 Skinport / Market.CSGO / Waxpeer；配置后增加 BUFF / 悠悠(UU) 报价与成交量。'))}</div>
-    </div>`;
-    $('sidebody').innerHTML = `
-      ${dtBox}
-      <div class="sfilter">
-        <span>${esc(L('平台'))}</span><select id="arbplat">${platOpts}</select>
-        <span>${esc(L('成交量'))}</span><select id="arbminvol">
-          <option value="0"${Number(arbState.minVolume) === 0 ? ' selected' : ''}>${esc(L('不限'))}</option>
-          <option value="5"${Number(arbState.minVolume) === 5 ? ' selected' : ''}>≥ 5</option>
-          <option value="20"${Number(arbState.minVolume) === 20 ? ' selected' : ''}>≥ 20</option>
-          <option value="100"${Number(arbState.minVolume) === 100 ? ' selected' : ''}>≥ 100</option>
-        </select>
-        <button class="smini" id="arbgo">↻ ${esc(L('刷新'))}</button>
-      </div>
-      <div class="fee-note" style="margin-bottom:6px">${esc(T('比例 = Steam 卖家到手价 ÷ 外部购买平台价格；绿色 ≥100% 表示理论上可倒余额（未计充值/提现损耗、库存流动性与平台手续费差异）。', 'Ratio = Steam net proceeds ÷ external buy price; green ≥100% means theoretical balance arbitrage (excludes top-up/withdrawal costs, liquidity and platform fee differences).'))}</div>
-      <div class="arbrow" style="background:#16202d;color:#8fb8d4;border-color:#2a475e"><span>${esc(L('物品'))}</span><span style="text-align:right">${esc(L('平台'))}</span><span style="text-align:right">${esc(L('平台价'))}</span><span style="text-align:right">${esc(L('Steam 到手'))}</span><span style="text-align:right">${esc(L('比例'))}</span></div>
-      ${arbState.dtError ? `<div class="empty" style="color:#f0c36a;padding:8px">${esc(arbState.dtError)}</div>` : ''}
-      ${listHtml}
-      <div class="fee-note" style="margin-top:8px">${esc(T('外部报价来自 SteamDT 第三方聚合 API（BUFF / 悠悠有品，需填写免费 API Key）与公开批量 API（Skinport / Market.CSGO / Waxpeer）；BUFF/UU 为 CNY 报价并按汇率换算至钱包币种。数据仅供参考，未计充值/提现损耗与平台手续费差异。', 'External quotes come from SteamDT third-party aggregation (BUFF / UU, free API key required) and public bulk APIs (Skinport / Market.CSGO / Waxpeer); BUFF/UU are CNY quotes converted to wallet currency. Reference only; excludes top-up/withdrawal costs and fee differences.'))}${meta.currency_name ? ' · ' + esc(String(meta.currency_name)) : ''}${arbState.ts ? ' · ' + esc(new Date(arbState.ts).toLocaleTimeString()) : ''}</div>`;
-    const ap = $('arbplat'); if (ap) ap.addEventListener('change', () => { arbState.platform = ap.value; renderSide(); });
-    const av = $('arbminvol'); if (av) av.addEventListener('change', () => { arbState.minVolume = Number(av.value) || 0; renderSide(); });
-    const ag = $('arbgo'); if (ag) ag.addEventListener('click', () => loadArbData());
-    const ds = $('arbdtsave'); if (ds) ds.addEventListener('click', () => {
-      const inp = $('arbdtkey');
-      const k = inp ? String(inp.value || '').trim() : '';
-      if (!k) { if (!dtKey) arbState.error = '请输入 SteamDT API Key'; renderSide(); return; }
-      dtKey = k;
-      try { localStorage.setItem('sim_steamdt_key', dtKey); } catch (e) {}
-      arbState.rows = []; arbState.ts = 0; arbState.dtError = '';
-      loadArbData();
-    });
-    const dc = $('arbdtclear'); if (dc) dc.addEventListener('click', () => {
-      dtKey = '';
-      try { localStorage.removeItem('sim_steamdt_key'); } catch (e) {}
-      arbState.rows = []; arbState.dtError = ''; arbState.ts = 0;
-      renderSide();
-    });
-  }
-  async function loadArbData() {
-    if (arbState.loading) return;
-    if (!apiReady()) return;
-    const meta = window.SteamSeller.meta || {};
-    const sellable = items.filter((it) => it && it.sellable !== false && it.lowest > 0 && it.name);
-    if (!sellable.length) { arbState.rows = []; arbState.error = '请先抓取库存与底价'; arbState.ts = Date.now(); renderSide(); return; }
-    arbState.loading = true; arbState.error = ''; arbState.dtError = ''; renderSide();
-    try {
-      const byApp = new Map();
-      sellable.forEach((it) => {
-        const a = String(it.appid);
-        if (!byApp.has(a)) byApp.set(a, new Set());
-        byApp.get(a).add(it.name);
-      });
-      const apps = Array.from(byApp.entries()).slice(0, 12);
-      const cs2Names = Array.from(new Set(sellable.filter((it) => String(it.appid) === '730').map((it) => it.name)));
-      const dtPromise = (dtKey && cs2Names.length)
-        ? bgSend('sim:dt-prices', { apiKey: dtKey, names: cs2Names, currencyName: meta.currency_name || 'CNY', priceUnit: meta.price_unit || 100 }, 15000).catch((e) => ({ ok: false, error: humanErr(e), prices: {}, providers: [] }))
-        : Promise.resolve(null);
-      const responses = await Promise.all(apps.map(([appid, set]) =>
-        bgSend('sim:tp-prices', { appid: appid, currencyName: meta.currency_name || 'USD', priceUnit: meta.price_unit || 100, names: Array.from(set) }, 9000).catch(() => null)));
-      const dtResp = await dtPromise;
-      const pmap = {};
-      const provAll = [];
-      responses.forEach((r) => {
-        if (!r) return;
-        if (r.prices) Object.keys(r.prices).forEach((k) => { pmap[k] = r.prices[k]; });
-        if (Array.isArray(r.providers)) r.providers.forEach((p) => { if (p && p.id) provAll.push(p); });
-      });
-      let dtError = '';
-      if (dtResp) {
-        if (dtResp.ok) {
-          if (Array.isArray(dtResp.providers)) dtResp.providers.forEach((p) => { if (p && p.id) provAll.push(p); });
-        } else {
-          dtError = dtResp.error === 'fx_missing' ? 'SteamDT 报价为 CNY，缺少当前钱包币种汇率，无法换算'
-            : /API Key|auth/i.test(String(dtResp.error || '')) ? 'SteamDT API Key 无效或未授权，请检查后重试'
-            : ('SteamDT 第三方报价失败：' + String(dtResp.error || ''));
-        }
-      }
-      arbState.dtError = dtError;
-      const quoteMap = {};
-      sellable.forEach((it) => {
-        const p = window.SteamSeller.plan([it], { priceMode: 'undercut', undercut: 0 })[0];
-        if (p && p.ok) quoteMap[String(it.appid) + '|' + it.name] = p;
-      });
-      const rows = [];
-      sellable.forEach((it) => {
-        const e = pmap[String(it.appid) + '|' + it.name];
-        const p = quoteMap[String(it.appid) + '|' + it.name];
-        if (!e || !(Number(e.p) > 0) || !p) return;
-        rows.push({ name: it.name, appid: it.appid, icon: it.icon_thumb || it.icon_url || '', lowest: it.lowest, received: p.received,
-          extPrice: Number(e.p), src: e.src || '', volume: Number(it.volume || e.v || 0), ttl: e.ttl || 0,
-          ratio: p.received / Number(e.p) * 100 });
-      });
-      if (dtResp && dtResp.ok && dtResp.prices) {
-        sellable.forEach((it) => {
-          if (String(it.appid) !== '730') return;
-          const dt = dtResp.prices[String(it.name)] || dtResp.prices[it.name];
-          const p = quoteMap[String(it.appid) + '|' + it.name];
-          if (!dt || !p) return;
-          ['buff', 'uu', 'c5'].forEach((pid) => {
-            const pe = dt[pid];
-            if (!pe || !(Number(pe.p) > 0)) return;
-            rows.push({ name: it.name, appid: it.appid, icon: it.icon_thumb || it.icon_url || '', lowest: it.lowest, received: p.received,
-              extPrice: Number(pe.p), src: pid, volume: Number(pe.v || it.volume || 0), ttl: 0,
-              native: pe.native, nativeCurrency: pe.native_currency,
-              ratio: p.received / Number(pe.p) * 100 });
-          });
-        });
-      }
-      rows.sort((a, b) => b.ratio - a.ratio);
-      arbState.rows = rows;
-      const uniqProv = {}; provAll.forEach((p) => { uniqProv[p.id] = p; });
-      arbState.providers = Object.values(uniqProv);
-      arbState.ts = Date.now();
-      if (!rows.length) arbState.error = '当前物品暂无外部平台报价（或钱包币种未被外部平台支持）';
-    } catch (e) {
-      arbState.error = '倒余额数据读取失败：' + humanErr(e);
-    }
-    arbState.loading = false;
-    renderSide();
   }
   function renderFavSide() {
     const cur = (window.SteamSeller && window.SteamSeller.meta || {}).currency_code ?? 1;
@@ -3741,12 +3652,10 @@
     sideTab = b.dataset.tab;
     renderSide();
     if (sideTab === 'account') refreshAccountSnap();
-    if (sideTab === 'arb' && !arbState.rows.length && !arbState.loading) loadArbData();
   });
   $('srefresh').addEventListener('click', () => {
     if (sideTab === 'account') refreshAccountSnap();
     else if (sideTab === 'history') syncRemoteHistory();
-    else if (sideTab === 'arb') loadArbData();
     else renderSide();
   });
   document.addEventListener('keydown', (e) => {

@@ -56,12 +56,22 @@ def handler(route):
     if "/sellitem" in u:
         SELL_REQUESTS.append(route.request.post_data or "")
         return route.fulfill(status=200, content_type="application/json", body=json.dumps({"success": True}))
-    if "api.github.com/repos/" in u:
+    if "raw.githubusercontent.com" in u:
         if STATE["gh_fail"]:
             return route.fulfill(status=500, content_type="application/json", body="{}")
         return route.fulfill(status=200, content_type="application/json",
-                             body=json.dumps({"tag_name": "v9.9.9",
-                                              "html_url": "https://github.com/example/releases/tag/v9.9.9"}))
+                             body=json.dumps({"version": "9.9.9", "tag": "v9.9.9", "prerelease": False,
+                                              "url": "https://github.com/example/releases/tag/v9.9.9"}))
+    if "api.github.com/repos/" in u:
+        if STATE["gh_fail"]:
+            return route.fulfill(status=500, content_type="application/json", body="{}")
+        if "/releases" in u:
+            return route.fulfill(status=200, content_type="application/json",
+                                 body=json.dumps([{"tag_name": "v9.9.9", "prerelease": False, "draft": False,
+                                                   "html_url": "https://github.com/example/releases/tag/v9.9.9",
+                                                   "assets": []}]))
+        return route.fulfill(status=200, content_type="application/json",
+                             body=json.dumps([{"name": "v9.9.9"}]))
     return route.fulfill(status=200, content_type="text/html", body=PAGE)
 
 
@@ -95,7 +105,7 @@ def main():
         page = ctx.new_page()
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
-        page.route("**/*", handler)
+        ctx.route("**/*", handler)
         page.add_init_script("try{localStorage.setItem('sim_lang','en')}catch(e){}")
         page.goto("https://steamcommunity.com/my/inventory/#730_2",
                   wait_until="domcontentloaded", timeout=30000)

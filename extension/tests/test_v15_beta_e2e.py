@@ -43,8 +43,9 @@ def handler(route):
     if "/market/listings/" in u:
         return route.fulfill(status=200,content_type="text/html",body='<div class="market_listing_num_listings_qty">123</div>')
     if "/market/myhistory/render/" in u:
-        html='<div class="market_listing_row"><div class="market_listing_item_name">ItemZ</div><span class="market_listing_price">$3.50</span><div class="market_listing_gainorloss">+</div><div class="market_listing_date">Dec 20</div></div>'
-        return route.fulfill(status=200,content_type="application/json",body=json.dumps({"success":True,"total_count":1,"results_html":html}))
+        html=('<div class="market_listing_row"><div class="market_listing_item_name">ItemZ</div><span class="market_listing_price">$3.50</span><div class="market_listing_gainorloss">+</div><div class="market_listing_listed_date">Dec 20</div></div>'
+              '<div class="market_listing_row"><div class="market_listing_item_name">ItemBuy</div><span class="market_listing_price">$2.00</span><div class="market_listing_gainorloss">-</div><div class="market_listing_listed_date">Dec 19</div></div>')
+        return route.fulfill(status=200,content_type="application/json",body=json.dumps({"success":True,"total_count":2,"results_html":html}))
     if "/market/sellitem" in u:
         SELL_REQ.append(route.request.post_data or "")
         return route.fulfill(status=200,content_type="application/json",body=json.dumps({"success":True}))
@@ -58,14 +59,6 @@ def handler(route):
         return route.fulfill(status=200,content_type="application/json",body=json.dumps(rows))
     if "market.csgo.com" in u or "waxpeer.com" in u:
         return route.fulfill(status=200,content_type="application/json",body=json.dumps({"items":[]}))
-    if "open.steamdt.com/open/cs2/v1/price/batch" in u:
-        auth=route.request.headers.get("authorization","")
-        if "test-dt-key" not in auth:
-            return route.fulfill(status=401,content_type="application/json",body=json.dumps({"success":False,"errorMsg":"unauthorized"}))
-        return route.fulfill(status=200,content_type="application/json",body=json.dumps({"success":True,"data":[
-            {"marketHashName":"ItemA","dataList":[{"platform":"BUFF","sellPrice":7.0,"sellCount":25,"biddingPrice":6.5},{"platform":"YOUPIN","sellPrice":6.8,"sellCount":40,"biddingPrice":6.3}]},
-            {"marketHashName":"ItemB","dataList":[{"platform":"BUFF","sellPrice":12.0,"sellCount":12},{"platform":"YOUPIN","sellPrice":11.5,"sellCount":8}]}
-        ]}))
     if "open.er-api.com/v6/latest/CNY" in u:
         return route.fulfill(status=200,content_type="application/json",body=json.dumps({"rates":{"CNY":1,"USD":0.14,"UAH":5.8}}))
     return route.fulfill(status=200,content_type="text/html",body=PAGE)
@@ -83,7 +76,6 @@ def main():
         ctx.route("**/*",handler)
         page=ctx.new_page(); errs=[]
         page.on("pageerror",lambda e: errs.append(str(e)))
-        page.add_init_script("try{localStorage.setItem('sim_steamdt_key','test-dt-key')}catch(e){}")
         page.goto("https://steamcommunity.com/my/inventory/#730_2",wait_until="domcontentloaded",timeout=30000)
         page.wait_for_function("window.SteamSeller&&window.SteamSeller.lastPriceRun&&window.SteamSeller.lastPriceRun.done===2",timeout=15000)
         host=page.locator("#__sbs_host__")
@@ -140,15 +132,11 @@ def main():
         check("ItemA" in ht,"交易记录含已售物品 ItemA")
         host.locator("css=#hsync").click(); page.wait_for_timeout(500)
         check("ItemZ" in host.locator("css=#sidebody").inner_text(),"可同步 Steam 远程历史")
-        # 4 balance flip
-        host.locator("css=#sidetabs button[data-tab='arb']").click()
-        page.wait_for_timeout(1200)
-        ab=host.locator("css=#sidebody").inner_text()
-        check("倒余额" in host.locator("css=#sideTitle").inner_text(),"倒余额页签标题")
-        check("Skinport" in ab or "没有匹配" in ab,"倒余额显示平台/提示: "+ab[:180])
-        check("BUFF163" in ab,"第三方 SteamDT 返回 BUFF 报价: "+ab[:260])
-        check("悠悠有品" in ab or "UU" in ab,"第三方 SteamDT 返回悠悠有品(UU) 报价: "+ab[:260])
-        check("已启用" in ab,"SteamDT Key 配置区显示已启用")
+        # 4 API integration removed
+        check(host.locator("css=#sidetabs button[data-tab='arb']").count()==0,"倒余额/API 接入页签已移除")
+        check(host.locator("css=#arbdtkey").count()==0,"不存在 API Key 输入框")
+        ht2=host.locator("css=#sidebody").inner_text()
+        check("远程卖出入账" in ht2 or "本地成交台账" in ht2,"交易记录抽屉保留并显示本地/远程汇总")
         # 6 favorite tab
         host.locator("css=#sidetabs button[data-tab='fav']").click(); page.wait_for_timeout(100)
         check("ItemA" in host.locator("css=#sidebody").inner_text(),"收藏页签列出 ItemA")
