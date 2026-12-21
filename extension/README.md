@@ -2,10 +2,11 @@
 
 **Microsoft Edge 加载项 / Add-ons：** [简体中文](https://microsoftedge.microsoft.com/addons/detail/lhpdegggfikmhhimiecllojedddpldbf?hl=zh-CN) · [English](https://microsoftedge.microsoft.com/addons/detail/lhpdegggfikmhhimiecllojedddpldbf?hl=en-US)
 
-当前源码版本 **v1.5.3 Beta**（Steam 资产中控台：倒余额筛选增强 / 直达入口与密钥保存修复 / 费用明细 / 市场详情 / 账号抽屉 / 收藏 / 全屏模式）。
+当前源码版本 **v1.5.4 Beta**（Steam 资产中控台：倒余额 CSQAQ 口径对齐与全量分页 / 筛选增强 / 直达入口与密钥保存修复 / 费用明细 / 市场详情 / 账号抽屉 / 收藏 / 全屏模式）。
 
 > **SIM — Steam 库存管理器 / Steam Inventory Manager**：在 Steam 社区市场页面内抓取库存底价并批量出售，完整中英双语，无后端、无 API Key。
 
+**v1.5.4 Beta（倒余额 CSQAQ 口径对齐 / 全量分页修复）**：界面按 CSQAQ 展示物品缩略图、平台售价、Steam求购价、到手Steam余额、成交量、比例；到手余额 = round(Steam求购价 × 0.87, 3)，比例 = 平台售价 ÷ 到手Steam余额（越低越划算），支持「比例 ≤」筛选；CSQAQ 后台按 1.1 秒/页全量分页（首屏先出、后台轮询、最多 120 页、10 分钟缓存），修复武器箱等物品遗漏；Token/Key 未填写前显示一次填写即可长期使用的提示。
 **v1.5.3 Beta（倒余额筛选增强）**：倒余额筛选栏支持物品搜索、自定义最小成交量、比例下限、平台价上限、排序（比例 / 成交量 / 平台价 / 到手）与重置，行内显示成交量。
 **v1.5.2 Beta（倒余额修复）**：CSQAQ 链接直达官方 ApiToken / 绑定 IP 指南（另附登录入口），SteamDT 链接直达 API 管理页；修复保存 Key 报“浏览器存储不可写”——`storage.sync` 镜像设置 700ms 超时且不影响本地保存，密钥读改写串行化，失败时显式返回错误，本地保存后立即可用。
 **v1.5.1 Beta（倒余额模块完整版）**：账号抽屉「倒余额」页签完整接入——CSQAQ 全市场挂刀行情（分页最多 4 页、单 IP 限速 1 次/秒、10 分钟缓存，并发刷新复用同一次抓取）、可选 SteamDT 库存 CS2 报价、公共免 Key 平台（Skinport / Market.CSGO / Waxpeer）三路合并去重，支持平台与最低成交量筛选、CNY 汇率换算钱包币种（含 UAH）；Token 存于版本化 `sim_secret_cfg_v1`（本地 + Chrome 同步镜像、逐字段时间戳、显式清除不被旧值/旧配置复活、留空不覆盖、备份/恢复明文仅在显式操作时导出）；补齐英文界面（保存/清除/收起/平台名）与语言切换即时重绘。

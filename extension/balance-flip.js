@@ -18,9 +18,9 @@
   var MAX_TOKEN_LEN = 4096;
   var SECRET_SCHEMA_VERSION = 1;
 
-  // Steam 卖家手续费：交易费 5% + 游戏发行商费 10%（CS2 / Dota2 / TF2）。
-  // 费用按“卖家到手金额”加收，所以 买家挂牌价 ÷ 1.15 ≈ 卖家到手。
-  var STEAM_FEE_MULTIPLIER = 1.15;
+  // 对齐 CSQAQ 页面口径：Steam 卖家到手余额 = Steam 价格 × 0.87（5% 交易费 + 10% 发行商费）。
+  var STEAM_NET_RATE = 0.87;
+  var STEAM_FEE_MULTIPLIER = 1.15; // 保留旧导出，兼容外部引用
 
   var PLATFORM_LABELS = {
     buff: 'BUFF163',
@@ -43,12 +43,25 @@
   function steamNetFromGross(gross) {
     var g = Number(gross);
     if (!isFinite(g) || g <= 0) return 0;
-    return g / STEAM_FEE_MULTIPLIER;
+    return g * STEAM_NET_RATE;
+  }
+  // CSQAQ 页面“到手Steam余额”展示 3 位小数，比例用该 3 位小数金额计算
+  function roundNet3(v) {
+    var n = Number(v);
+    if (!isFinite(n) || n <= 0) return 0;
+    return Number(n.toFixed(3));
   }
   function ratioPercent(received, extPrice) {
     var r = Number(received), e = Number(extPrice);
     if (!isFinite(r) || !isFinite(e) || e <= 0 || r <= 0) return 0;
     return r / e * 100;
+  }
+  // CSQAQ 口径：比例 = 平台售价 ÷ 到手 Steam 余额（成本/余额，越低越划算）。
+  // 例如平台售价 13.7、到手余额 52.287 → 0.262；与旧版“余额÷成本×100”互为倒数。
+  function ratioCost(extPrice, received) {
+    var e = Number(extPrice), r = Number(received);
+    if (!isFinite(e) || !isFinite(r) || e <= 0 || r <= 0) return 0;
+    return e / r;
   }
 
   // ---- 密钥记录：版本化 + 每字段时间戳（空值=显式清除，也按时间戳生效） ----------
@@ -372,7 +385,7 @@
       page_index: Math.max(1, Math.floor(Number(pageIndex) || 1)),
       res: 0,                  // 0: 买饰品 → Steam 卖出得到余额
       platforms: 'BUFF-YYYP',
-      sort_by: 0,              // 主比例使用 Steam 挂底价，因此按挂底价排序；数据仍同时含 buy 价
+      sort_by: 1,              // 对齐 CSQAQ 页面：按 Steam 最高求购价（丢求购）排序
       min_price: 1,
       max_price: 5000,
       turnover: 10
@@ -380,6 +393,9 @@
   }
 
   // 把 CSQAQ 行转换为统一报价（钱包币种最小单位）
+  // 对齐 CSQAQ 页面字段：平台售价 / Steam求购价 / 到手Steam余额 / 成交量 / 比例。
+  // CSQAQ 页面的“到手Steam余额”按 Steam求购价（丢求购）× 0.87 计算，
+  // “比例”按 平台售价 ÷ 到手余额 展示（越低越划算）；公式与 CSQAQ 页面完全一致。
   // opts: { fx: CNY→钱包币种汇率, priceUnit: 钱包最小单位(100/1) }
   function parseCsqaqRows(list, opts) {
     opts = opts || {};
@@ -389,10 +405,10 @@
     var out = [];
     (Array.isArray(list) ? list : []).forEach(function (row) {
       if (!row || !row.market_hash_name) return;
-      var sell = toFiniteNumber(row.steam_sell_price, 0); // Steam 最低在售价（CNY）
-      var buyOrd = toFiniteNumber(row.steam_buy_price, 0); // Steam 最高求购价（CNY）
-      var netSell = steamNetFromGross(sell);
-      var netBuy = steamNetFromGross(buyOrd);
+      var sell = toFiniteNumber(row.steam_sell_price, 0);   // Steam 最低在售价（CNY）
+      var buyOrd = toFiniteNumber(row.steam_buy_price, 0);  // Steam 最高求购价（CNY）
+      var netSell = roundNet3(steamNetFromGross(sell));
+      var netBuy = roundNet3(steamNetFromGross(buyOrd));
       var platforms = [
         { id: 'buff', buy: toFiniteNumber(row.buff_sell_price, 0), vol: toFiniteNumber(row.buff_sell_num, 0), name: 'BUFF163' },
         { id: 'uu', buy: toFiniteNumber(row.yyyp_sell_price, 0), vol: toFiniteNumber(row.yyyp_sell_num, 0), name: '悠悠有品(UU)' }
@@ -400,10 +416,13 @@
       platforms.forEach(function (p) {
         if (!(p.buy > 0)) return;
         var extPrice = Math.max(1, Math.round(p.buy * fx * unit));
-        var received = netSell > 0 ? Math.max(1, Math.round(netSell * fx * unit)) : 0;
-        var receivedBuy = netBuy > 0 ? Math.max(1, Math.round(netBuy * fx * unit)) : 0;
-        if (!(received > 0) && !(receivedBuy > 0)) return;
-        var useReceived = received > 0 ? received : receivedBuy; // 没有在售价时退回求购价
+        var netSellMinor = netSell > 0 ? Math.max(1, Math.round(netSell * fx * unit)) : 0;
+        var netBuyMinor = netBuy > 0 ? Math.max(1, Math.round(netBuy * fx * unit)) : 0;
+        if (!(netSellMinor > 0) && !(netBuyMinor > 0)) return;
+        var primaryNet = netBuyMinor > 0 ? netBuyMinor : netSellMinor; // 主口径：Steam 求购价到手余额
+        // 比例用原始 CNY 价格计算，避免钱包币种换算/取整后产生 0.001 的偏差（与 CSQAQ 页面一致）
+        var primaryNetNative = netBuy > 0 ? netBuy : netSell;
+        var cost = ratioCost(p.buy, primaryNetNative);
         out.push({
           name: String(row.market_hash_name),
           displayName: String(row.name || row.market_hash_name),
@@ -414,12 +433,16 @@
           extPrice: extPrice,
           nativePrice: p.buy,
           nativeCurrency: 'CNY',
-          lowest: sell > 0 ? Math.round(sell * fx * unit) : 0,
-          received: useReceived,
-          receivedBuy: receivedBuy,
+          lowest: sell > 0 ? Math.round(sell * fx * unit) : 0,   // Steam 挂底价（兼容旧字段）
+          steamSellPrice: sell > 0 ? Math.round(sell * fx * unit) : 0,
+          steamBuyPrice: buyOrd > 0 ? Math.round(buyOrd * fx * unit) : 0, // Steam 求购价
+          received: primaryNet,
+          receivedSell: netSellMinor,
+          receivedBuy: netBuyMinor,
           volume: p.vol,
-          ratio: ratioPercent(useReceived, extPrice),
-          ratioBuy: ratioPercent(receivedBuy, extPrice),
+          ratio: ratioPercent(primaryNetNative, p.buy),
+          ratioBuy: ratioPercent(netBuy, p.buy),
+          costRatio: cost,
           mode: 'market',
           ts: Date.now()
         });
@@ -534,11 +557,14 @@
     LEGACY_FLAT_KEY: LEGACY_FLAT_KEY,
     SECRET_FIELDS: SECRET_FIELDS,
     STEAM_FEE_MULTIPLIER: STEAM_FEE_MULTIPLIER,
+    STEAM_NET_RATE: STEAM_NET_RATE,
     PLATFORM_LABELS: PLATFORM_LABELS,
     CSQAQ_ENDPOINT: CSQAQ_ENDPOINT,
     cleanToken: cleanToken,
     steamNetFromGross: steamNetFromGross,
+    roundNet3: roundNet3,
     ratioPercent: ratioPercent,
+    ratioCost: ratioCost,
     normSecret: normSecret,
     mergeSecret: mergeSecret,
     secretEqual: secretEqual,

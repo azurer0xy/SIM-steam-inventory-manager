@@ -602,19 +602,70 @@ function bfFxToWallet(currencyName) {
 }
 
 // --- CSQAQ 挂刀行情：按页抓取，单 IP 限 1 次/秒，缓存 10 分钟 ---
-var bfCsCache = { at: 0, rows: [], error: '', partial: false };
-var bfCsInflight = null;
-var BF_CSQ_MAX_PAGES = 4;
+// 不再只抓前 4 页：首屏先返回已抓到的页，后续在后台按 1.1s/页继续抓取；
+// 面板通过 peek 轮询直到 done，避免武器箱等排在后面的物品被截断。
+var BF_CSQ_MAX_PAGES = 120;
+var BF_CSQ_CACHE_MS = 10 * 60 * 1000;
+var bfCsState = {
+  token: '', rows: [], page: 0, done: false, loading: false, partial: false,
+  error: '', startedAt: 0, updatedAt: 0, finishedAt: 0, pagesFetched: 0
+};
+var bfCsWaiters = [];
+
+function bfCsSnapshot() {
+  return {
+    at: bfCsState.finishedAt || bfCsState.updatedAt || bfCsState.startedAt || 0,
+    rows: bfCsState.rows.slice(),
+    error: bfCsState.error || '',
+    partial: !!bfCsState.partial,
+    loading: !!bfCsState.loading,
+    done: !!bfCsState.done,
+    pages: bfCsState.pagesFetched || bfCsState.page || 0,
+    total: bfCsState.rows.length
+  };
+}
+function bfCsFlushWaiters() {
+  var list = bfCsWaiters; bfCsWaiters = [];
+  list.forEach(function (fn) { try { fn(); } catch (e) {} });
+}
+function bfCsWait(ms) {
+  return new Promise(function (resolve) {
+    var settled = false;
+    var finish = function () {
+      if (settled) return; settled = true; clearTimeout(timer); resolve(bfCsSnapshot());
+    };
+    var timer = setTimeout(finish, ms || 12000);
+    if (bfCsState.page > 0 || bfCsState.done || bfCsState.error) { finish(); return; }
+    bfCsWaiters.push(finish);
+  });
+}
+function bfCsFinish(err, partial) {
+  bfCsState.error = err || '';
+  if (partial) bfCsState.partial = true;
+  bfCsState.loading = false;
+  bfCsState.done = true;
+  bfCsState.finishedAt = Date.now();
+  bfCsFlushWaiters();
+}
 function bfFetchCsqaq(token, force) {
   var now = Date.now();
-  if (!force && bfCsCache.rows && bfCsCache.rows.length && now - bfCsCache.at < 10 * 60 * 1000) {
-    return Promise.resolve(bfCsCache);
+  var cacheOk = bfCsState.done && !bfCsState.loading && !bfCsState.error &&
+    bfCsState.token === token && bfCsState.rows.length > 0 &&
+    (now - bfCsState.finishedAt) < BF_CSQ_CACHE_MS;
+  if (!force && cacheOk) return Promise.resolve(bfCsSnapshot());
+  if (bfCsState.loading) {
+    // 并发触发（多标签页/多标签页刷新）复用当前抓取；已有首屏数据则立即返回快照
+    if (bfCsState.page > 0 || bfCsState.done || bfCsState.error) return Promise.resolve(bfCsSnapshot());
+    return bfCsWait(12000);
   }
-  // 单 IP 限 1 次/秒：并发触发（多标签页/多次刷新）时复用同一次分页抓取，不再发第二串请求
-  if (bfCsInflight) return bfCsInflight;
-  var all = [], error = '', partial = false, page = 1;
+  // force 或缓存失效：重新开始；先替换状态，避免新旧 token/行情混在一起
+  bfCsState = {
+    token: token, rows: [], page: 0, done: false, loading: true, partial: false,
+    error: '', startedAt: now, updatedAt: now, finishedAt: 0, pagesFetched: 0
+  };
+  var page = 1;
   function onePage() {
-    if (page > BF_CSQ_MAX_PAGES) { partial = true; return Promise.resolve(); }
+    if (page > BF_CSQ_MAX_PAGES) { bfCsFinish('', true); return Promise.resolve(); }
     var wait = page === 1 ? 0 : 1100;
     return new Promise(function (r) { setTimeout(r, wait); }).then(function () {
       var ctl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
@@ -636,9 +687,13 @@ function bfFetchCsqaq(token, force) {
           var code = body && (body.code === 401 || body.code === 400) ? 'auth' : 'csqaq_failed';
           throw new Error(code);
         }
-        if (!body.data.length) return false;
-        all = all.concat(body.data);
+        if (!body.data.length) { bfCsFinish('', false); return false; }
+        bfCsState.rows = bfCsState.rows.concat(body.data);
+        bfCsState.page = page;
+        bfCsState.pagesFetched = page;
+        bfCsState.updatedAt = Date.now();
         page++;
+        bfCsFlushWaiters(); // 首屏先交给面板，后续页在后台继续抓
         return true;
       }).then(function (more) {
         if (more === false) return;
@@ -646,19 +701,33 @@ function bfFetchCsqaq(token, force) {
       });
     });
   }
-  var p = onePage().catch(function (e) {
-    error = String((e && e.message) || e);
-  }).then(function () {
-    var out = { at: Date.now(), rows: all, error: error, partial: partial };
-    if (!error) bfCsCache = out;
-    bfCsInflight = null;
-    return out;
-  }, function (e) {
-    bfCsInflight = null;
-    return { at: Date.now(), rows: all, error: String((e && e.message) || e), partial: partial };
+  onePage().catch(function (e) {
+    var msg = String((e && e.message) || e);
+    bfCsFinish(msg, bfCsState.rows.length > 0);
   });
-  bfCsInflight = p;
-  return p;
+  return bfCsWait(12000);
+}
+
+function bfCsResponse(data, fx, unit, cur) {
+  var rows = BF.parseCsqaqRows(data.rows, { fx: fx, priceUnit: unit });
+  if (data.error && !rows.length) {
+    return {
+      ok: false, error: data.error, rows: [], providers: [], fx: fx, currency: cur,
+      loading: !!data.loading, done: data.done !== false, pages: Number(data.pages) || 0, ts: Date.now()
+    };
+  }
+  var warning = data.error || '';
+  if (!warning && data.partial) warning = 'csqaq_partial';
+  return {
+    ok: true,
+    rows: rows,
+    providers: [{ id: 'buff', name: 'BUFF163' }, { id: 'uu', name: '悠悠有品(UU)' }],
+    fx: fx, fx_currency: 'CNY', currency: cur,
+    partial: !!data.partial, warning: warning,
+    loading: !!data.loading, done: data.done !== false,
+    pages: Number(data.pages) || 0, total: Number(data.total) || (Array.isArray(data.rows) ? data.rows.length : 0),
+    ts: Date.now()
+  };
 }
 
 function bfHandleArbPrices(msg) {
@@ -671,21 +740,12 @@ function bfHandleArbPrices(msg) {
       if (!token) return { ok: false, error: 'missing_key', rows: [], providers: [] };
       return bfFxToWallet(cur).catch(function () { return null; }).then(function (fx) {
         if (!(fx > 0)) return { ok: false, error: 'fx_missing', rows: [], providers: [] };
+        if (msg.peek) {
+          // 只读取当前抓取进度快照，不触发新请求（面板轮询全量抓取用）
+          return Promise.resolve(bfCsResponse(bfCsSnapshot(), fx, unit, cur));
+        }
         return bfFetchCsqaq(token, !!msg.force).then(function (data) {
-          if (data.error === 'auth' && !data.rows.length) {
-            return { ok: false, error: 'auth', rows: [], providers: [], fx: fx, currency: cur };
-          }
-          var rows = BF.parseCsqaqRows(data.rows, { fx: fx, priceUnit: unit });
-          if (data.error && !rows.length) {
-            return { ok: false, error: data.error, rows: [], providers: [], fx: fx, currency: cur };
-          }
-          return {
-            ok: true,
-            rows: rows,
-            providers: [{ id: 'buff', name: 'BUFF163' }, { id: 'uu', name: '悠悠有品(UU)' }],
-            fx: fx, fx_currency: 'CNY', currency: cur,
-            partial: !!data.partial, warning: data.error || '', ts: Date.now()
-          };
+          return bfCsResponse(data, fx, unit, cur);
         });
       });
     });

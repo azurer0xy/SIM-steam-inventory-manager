@@ -1,7 +1,7 @@
 # SIM 倒余额（挂刀）参考模块 · 模块 README
 
 > 独立模块文档。后续改版、重构面板或背景脚本时，按本文档的**需求清单**和**接入清单**把模块接回去即可，不需要重新设计。
-> 最后更新：2026-12-21（对应扩展 v1.5 Beta 主线）。
+> 最后更新：2026-12-21（对应扩展 v1.5.4 Beta）。
 
 ---
 
@@ -13,15 +13,16 @@
 
 **不是**展示 Steam 钱包余额本身。
 
-### 1.1 核心公式（必须保持）
+### 1.1 核心公式（对齐 CSQAQ 页面口径）
 
 ```
-Steam 卖家到手 = Steam 买家挂牌价 ÷ 1.15      （CS2 / Dota2 / TF2：5% 交易费 + 10% 发行商费）
-倒余额比例(%) = Steam 卖家到手(换算到钱包币种) ÷ 外部平台买入价(换算到钱包币种) × 100
+到手 Steam 余额 = round(Steam 最高求购价 × 0.87, 3)   （对齐 CSQAQ 页面；5% 交易费 + 10% 发行商费口径）
+比例 = 外部平台买入价(换算到钱包币种) ÷ 到手 Steam 余额(换算到钱包币种)
 ```
 
-- 比例 **≥ 100%** 表示理论上不亏；越高越划算（例：125% 相当于 8 折拿到余额）。
-- 主比例口径为 **Steam 最低在售（挂底价）**；CSQAQ 请求用 `sort_by=0`（挂底价排序）保持一致，另展示丢求购到手列。
+- 比例是 **成本 / 余额**，**越低越划算**；例如平台售价 13.7、Steam 求购价 60.1 → 到手约 52.26 → 比例约 0.262（约 0.262 元买 1 元 Steam 余额）。
+- 主口径为 **Steam 最高求购价（丢求购）**，对应 CSQAQ 页面的「Steam求购价 / 到手Steam余额 / 比例」；CSQAQ 请求用 `sort_by=1` 保持一致。
+- 公式与 CSQAQ 页面完全一致：到手余额 = `round(Steam最高求购价 × 0.87, 3)`，比例 = `平台售价 ÷ 到手余额`（保留 3 位小数展示，如 0.262）；已按两张参考截图逐行核对 16/16 一致。比例用原始 CNY 价格计算，避免钱包币种换算/取整造成 0.001 偏差。
 - 库存物品的 Steam 到手价**必须调用引擎** `window.SteamSeller.quote(item.lowest, item.market_fee)`，不能在后端/前端另写一套费率。
 - CSQAQ 返回的第三方价格与 Steam 价都是 **CNY**，通过 `https://open.er-api.com/v6/latest/CNY`（免 Key）换算到钱包币种（如 UAH），再乘 `meta.price_unit` 转成钱包最小单位。
 - 实际有每笔手续费取整/最低 0.01 的误差，仅供参考，不构成交易建议。
@@ -33,15 +34,16 @@ Steam 卖家到手 = Steam 买家挂牌价 ÷ 1.15      （CS2 / Dota2 / TF2：5
 ### 2.1 功能需求
 
 1. 账号抽屉新增「倒余额」Tab（与 账号 / 交易记录 / 收藏 并列），中英双语。
-2. 展示内容：物品名、平台、外部平台买入价、Steam 挂底价到手、Steam 丢求购到手（CSQAQ 行）、比例，按比例从高到低排序。
-3. 筛选栏支持物品搜索、平台筛选（全部 / BUFF / UU / C5 / Skinport / Market.CSGO / Waxpeer）、自定义最小成交量、比例下限、平台价上限、排序（比例 / 成交量 / 平台价 / 到手）与重置，手动刷新。
+2. 展示内容（参考 CSQAQ 倒余额页）：物品缩略图（低分辨率即可，CSQAQ / 库存图标，加载失败自动隐藏占位）、物品名、平台、平台售价、Steam求购价、到手Steam余额、成交量、比例，默认按比例从低到高排序。同一物品/平台仍会合并展示；非 CSQAQ 行没有求购价时该列显示“—”。
+3. 筛选栏支持物品搜索、平台筛选（全部 / BUFF / UU / C5 / Skinport / Market.CSGO / Waxpeer）、自定义最小成交量、比例上限（如 ≤ 0.8）、平台价上限、排序（比例↑ / 成交量↓ / 平台价↑ / 到手余额↓）与重置，手动刷新。
 4. 数据源分三层，能取到则合并、按 `name|src` 去重（同名同平台优先 CSQAQ/SteamDT，再公共平台）：
-   - **CSQAQ**（主，需用户自备 ApiToken）：`POST https://api.csqaq.com/api/v1/info/exchange_detail`，全市场挂刀行情，返回 BUFF/UU 买卖价与 Steam 买卖价。单 IP 限 1 次/秒；Token 需在 CSQAQ 网站绑定当前出口 IP。分页抓取最多 4 页，结果内存缓存 10 分钟。
+   - **CSQAQ**（主，需用户自备 ApiToken）：`POST https://api.csqaq.com/api/v1/info/exchange_detail`，全市场挂刀行情，返回 BUFF/UU 买卖价与 Steam 买卖价。单 IP 限 1 次/秒；Token 需在 CSQAQ 网站绑定当前出口 IP。**后台全量分页抓取**（上限 120 页，约 1.1s/页，首屏先返回、面板每 1.2s peek 轮询直到 done），结果内存缓存 10 分钟；修复旧版只抓 4 页导致武器箱等排名靠后的物品被截断遗漏的问题。
    - **SteamDT**（备选，可有可无）：`POST https://open.steamdt.com/open/cs2/v1/price/batch`，请求头 `Authorization: Bearer <key>`，按库存 CS2 物品名批量查 BUFF/UU/C5。
    - **公共免 Key 平台**（无需任何配置）：复用现有 `sim:tp-prices`（Skinport / Market.CSGO / Waxpeer，后台已有 5 分钟缓存与多平台取最低价），只匹配当前库存里的可售物品。
 5. 没有任何 Token 时也必须可用：至少显示公共平台的库存物品参考比例，并提示“配置 CSQAQ Token 可获取第三方平台挂刀行情”。
 6. 未登录 Steam / 未加载库存时，CSQAQ 全市场行情仍应能显示；库存类数据为空时不报错。
 7. 刷新失败要显示可读的错误提示（Token 无效 / IP 未加白名单 / 请求过快 / 汇率不可用 / 网络异常），不弹阻塞式对话框。
+8. API Token/Key 未填写前，在配置区顶部显示提示：「首次使用提示：API Token / Key 只需填写一次并点击“保存”，即可长期使用；重启浏览器或更新扩展都无需重填。」两项都配置后自动隐藏。
 
 ### 2.2 “填一次，永不丢失”密钥持久化需求
 
@@ -111,9 +113,10 @@ Steam 卖家到手 = Steam 买家挂牌价 ÷ 1.15      （CS2 / Dota2 / TF2：5
 - `{action:'import', backup:'<JSON 字符串或对象>'}` → 校验后覆盖式写入（时间戳取当前+1 保证导入生效），返回状态或 `{ok:false,error}`
 
 `sim:arb-prices`
-- `{source:'csqaq', currencyName:'UAH', priceUnit:100, force:false}` →
-  `{ok, rows:[{name,displayName,appid,img,src,srcName,extPrice,nativePrice,nativeCurrency,lowest,received,receivedBuy,volume,ratio,ratioBuy,mode:'market',ts}], providers, partial, warning, fx, currency, ts}`
-  - `extPrice/received/receivedBuy/lowest` 均为**钱包币种最小单位**；`nativePrice` 为 CNY 原值。
+- `{source:'csqaq', currencyName:'UAH', priceUnit:100, force:false, peek?:true}` →
+  `{ok, rows:[{name,displayName,appid,img,src,srcName,extPrice,nativePrice,nativeCurrency,lowest,steamSellPrice,steamBuyPrice,received,receivedSell,receivedBuy,volume,ratio,ratioBuy,costRatio,mode:'market',ts}], providers, partial, warning, loading, done, pages, total, fx, currency, ts}`
+  - `extPrice/steamBuyPrice/received/receivedBuy/lowest` 均为**钱包币种最小单位**；`nativePrice` 为 CNY 原值。`received` 为 Steam 求购价扣费后的到手余额，`receivedSell` 为挂底价到手；`costRatio = extPrice / received`。
+  - `force:false` 返回首屏快照并置 `loading:true`，后台继续按页抓取；`peek:true` 只返回当前进度不发起新请求；`loading:false` 且 `done:true` 表示抓完。`warning:'csqaq_partial'` 表示触达 120 页上限。
   - 错误：`missing_key` / `auth` / `rate_limited` / `fx_missing` / `csqaq_failed` / `HTTP xxx` / abort。
 - `{source:'steamdt', names:[...], currencyName, priceUnit}` →
   `{ok, prices:{ [marketHashName]: { buff|uu|c5: {p,native,native_currency:'CNY',v,bid,updateTime} } }, providers, fx, currency, ts}`
@@ -121,7 +124,7 @@ Steam 卖家到手 = Steam 买家挂牌价 ÷ 1.15      （CS2 / Dota2 / TF2：5
 
 ### 3.2 后台函数/常量速查（`balance-flip.js`）
 
-- 常量：`SECRET_KEY='sim_secret_cfg_v1'`、`LEGACY_FLAT_KEY='sim_bg_arbcfg'`、`SECRET_FIELDS=['csqaqToken','steamdtKey']`、`STEAM_FEE_MULTIPLIER=1.15`、`CSQAQ_ENDPOINT`。
+- 常量：`SECRET_KEY='sim_secret_cfg_v1'`、`LEGACY_FLAT_KEY='sim_bg_arbcfg'`、`SECRET_FIELDS=['csqaqToken','steamdtKey']`、`STEAM_NET_RATE=0.87`、`CSQAQ_ENDPOINT`。
 - `normSecret` / `mergeSecret` / `secretEqual` / `secretStatus` / `getToken` / `hasAnyValue`
 - `exportBackup` / `parseBackup`
 - `createSecretStore({localGet, localSet, syncGet, syncSet, now})` → `readLocal/readSync/migrateLegacyFlat/setField/clearField/importFields/restoreFromSync/applySyncValue/exportBackup/status`

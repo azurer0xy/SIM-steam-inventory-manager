@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "__MSG_extensionName__",
-  "version": "1.5.3",
-  "version_name": "1.5.3 Beta",
+  "version": "1.5.4",
+  "version_name": "1.5.4 Beta",
   "description": "__MSG_extensionDescription__",
   "default_locale": "en",
   "short_name": "SIM",

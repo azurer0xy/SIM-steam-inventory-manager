@@ -61,10 +61,15 @@ function syncPair() {
   });
 
   ok('比例/手续费公式', () => {
-    assert.ok(Math.abs(BF.steamNetFromGross(115) - 100) < 1e-9);
+    assert.ok(Math.abs(BF.steamNetFromGross(100) - 87) < 1e-9);
+    assert.ok(Math.abs(BF.steamNetFromGross(60.1) - 52.287) < 1e-9);
     assert.ok(Math.abs(BF.ratioPercent(100, 80) - 125) < 1e-9);
     assert.strictEqual(BF.ratioPercent(0, 10), 0);
     assert.strictEqual(BF.ratioPercent(10, 0), 0);
+    // CSQAQ 口径：比例 = 平台售价 ÷ 到手余额（越低越划算）
+    assert.ok(Math.abs(BF.ratioCost(1370, 5226) - 0.26215) < 1e-4);
+    assert.strictEqual(BF.ratioCost(0, 100), 0);
+    assert.strictEqual(BF.ratioCost(100, 0), 0);
   });
 
   ok('parseCsqaqRows 金额换算 + 双平台 + 去重', () => {
@@ -82,15 +87,35 @@ function syncPair() {
     ], { fx: 6, priceUnit: 100 }); // 1 CNY = 6 UAH，钱包最小单位 1/100
     const buff = rows.find(r => r.src === 'buff');
     assert.ok(buff);
-    // 100 CNY → 600.00 UAH = 60000 minor；Steam 130/1.15 = 113.043 CNY → 67826 minor
-    // 同名同平台去重保留比例更优（买价更低 90 CNY）的一条
+    // 100 CNY → 600.00 UAH = 60000 minor；同名同平台去重保留比例更优（买价更低 90 CNY）的一条
     assert.strictEqual(buff.extPrice, 54000);
-    assert.strictEqual(buff.received, Math.round(130 / 1.15 * 6 * 100));
-    assert.strictEqual(buff.receivedBuy, Math.round(120 / 1.15 * 6 * 100));
-    assert.ok(buff.ratio > 120 && buff.ratio < 130);
+    // 主口径对齐 CSQAQ 截图：到手余额 = Steam 求购价 × 0.87，而非挂底价或 ÷1.15
+    assert.strictEqual(buff.received, Math.round(120 * 0.87 * 6 * 100));
+    assert.strictEqual(buff.receivedBuy, Math.round(120 * 0.87 * 6 * 100));
+    assert.strictEqual(buff.receivedSell, Math.round(130 * 0.87 * 6 * 100));
+    assert.strictEqual(buff.steamBuyPrice, 120 * 6 * 100);
+    assert.strictEqual(buff.steamSellPrice, 130 * 6 * 100);
+    assert.ok(buff.ratio > 100 && buff.ratio < 130);
+    assert.ok(Math.abs(buff.costRatio - 90 / (120 * 0.87)) < 1e-9, '比例按原始 CNY 价格计算，避免换汇取整误差');
     assert.strictEqual(rows.filter(r => r.src === 'buff').length, 1, '同名同平台去重并取更优价');
     assert.ok(rows.some(r => r.src === 'uu'));
     assert.ok(!rows.some(r => r.name === 'NoSteamPrice'));
+
+    // 对照 CSQAQ 截图首行：平台 13.7 / Steam 求购 60.1 ×0.87=52.287 → 比例 0.262
+    const ref = BF.parseCsqaqRows([{
+      market_hash_name: 'Ref', name: 'Ref', buff_sell_price: '13.7', buff_sell_num: '125',
+      steam_sell_price: '65', steam_buy_price: '60.1',
+    }], { fx: 1, priceUnit: 100 })[0];
+    assert.strictEqual(ref.steamBuyPrice, 6010);
+    assert.strictEqual(ref.extPrice, 1370);
+    assert.strictEqual(ref.costRatio.toFixed(3), '0.262');
+    // 对照截图第 8 行：2.98 / 5.25 → 到手 4.567（3 位小数）→ 比例 0.653
+    assert.strictEqual(BF.roundNet3(5.25 * 0.87), 4.567);
+    const ref2 = BF.parseCsqaqRows([{
+      market_hash_name: 'Ref2', name: 'Ref2', buff_sell_price: '2.98', buff_sell_num: '27',
+      steam_sell_price: '5.5', steam_buy_price: '5.25',
+    }], { fx: 1, priceUnit: 100 })[0];
+    assert.strictEqual(ref2.costRatio.toFixed(3), '0.653');
   });
 
   ok('parseSteamDtBatch 平台归一与最低价', () => {
@@ -121,7 +146,7 @@ function syncPair() {
     const b = BF.buildCsqaqBody(2);
     assert.strictEqual(b.page_index, 2);
     assert.strictEqual(b.platforms, 'BUFF-YYYP');
-    assert.strictEqual(b.sort_by, 0, '按主比例口径（Steam 挂底价）排序');
+    assert.strictEqual(b.sort_by, 1, '对齐 CSQAQ 页面：按 Steam 最高求购价（丢求购）排序');
     assert.strictEqual(BF.buildSteamDtBody(new Array(200).fill('x')).marketHashNames.length, 100);
   });
 

@@ -7,12 +7,13 @@
 
 **Install from Microsoft Edge Add-ons:** [English](https://microsoftedge.microsoft.com/addons/detail/lhpdegggfikmhhimiecllojedddpldbf?hl=en-US) · [简体中文](https://microsoftedge.microsoft.com/addons/detail/lhpdegggfikmhhimiecllojedddpldbf?hl=zh-CN)
 
-![version](https://img.shields.io/badge/version-1.5.3--beta-orange)
+![version](https://img.shields.io/badge/version-1.5.4--beta-orange)
 ![platform](https://img.shields.io/badge/platform-Chrome%20%7C%20Edge%20%7C%20Firefox-7289da)
 ![manifest](https://img.shields.io/badge/manifest-V3-orange)
 
 **English** · [简体中文](#简体中文)
 
+> **v1.5.4 Beta — CSQAQ-aligned balance flip** — align columns and ratio with CSQAQ (Steam bid → net balance, ratio = buy price ÷ net balance, lower is better), fetch all CSQAQ pages progressively in the background (fixes missing weapon cases and other truncated items), and show a persistent-key hint before API tokens are filled.
 > **v1.5.3 Beta — Balance-flip filters** — add item search, ratio floor, max buy price, custom minimum volume, sort options (ratio / volume / buy price / net), and one-click reset to the balance-flip filter bar.
 >
 > **v1.5.2 Beta — Balance-flip fixes** — CSQAQ / SteamDT links now open the official token guide / API settings directly; token saves are serialized, bounded by storage timeouts, and succeed locally even when Chrome sync is unavailable, with explicit error reporting if local storage really fails.
@@ -42,6 +43,7 @@ A quick look at the three main surfaces. Click an image to open the full-size ve
 - **Non-blocking workflow** — select and list already-priced items before a fetch reaches 100%; the fetch stops cleanly when you confirm a sale.
 - **Prices stay fresh** — fetched lows are written to `sessionStorage` immediately (5-minute TTL) and missing items auto-resume with short backoff.
 - **Flexible pricing** — undercut the current lowest listing, edit prices per row in the confirm dialog, or set a minimum received; the secondary **Pricing** panel previews initial low → listing price → Steam/publisher fees → seller net with a unified engine calculation.
+- **v1.5.4 Beta** — align balance-flip UI and ratio with the CSQAQ reference: columns item thumbnail / 平台售价 / Steam求购价 / 到手Steam余额 / 成交量 / 比例; use round(Steam highest buy-order price × 0.87, 3) for net balance; ratio = buy price ÷ net balance (lower is better), filter ratio ≤ X; progressive full CSQAQ pagination (up to 120 pages, 1.1s/page, first page shown first, background polling) fixes missing weapon cases and other truncated items; add a hint before tokens are configured that one-time save persists across restarts/updates.
 - **v1.5.3 Beta** — balance-flip filter bar: item keyword search, custom min volume (any number), min ratio %, max buy price (wallet currency), sorting by ratio / volume / buy price / net, row volume display, and reset.
 - **v1.5.2 Beta** — balance-flip token save fix & direct API entry links: CSQAQ opens the official ApiToken/IP-binding guide (plus sign-in link), SteamDT opens `/my/setting?type=api`; `storage.sync` hangs/failures no longer block or time out local saves (bounded sync mirror, serialized writes, explicit local failure reporting).
 - **v1.5.1 Beta** — balance-flip reference module is fully integrated in the account drawer: three-layer quotes (CSQAQ market-wide, optional SteamDT for inventory CS2 items, keyless Skinport / Market.CSGO / Waxpeer), BUFF / UU / C5 platform and minimum-volume filters, CNY → wallet-currency conversion (including UAH), versioned per-field-timestamp token storage (`chrome.storage.local` + `storage.sync` mirror) with one-time migration, explicit clear, plaintext backup/restore, CSQAQ pagination/rate-limit/cache, concurrent-refresh deduplication, fully localized English/Chinese UI, and regression tests + real-browser E2E.
@@ -100,6 +102,8 @@ See [`extension/README.md`](extension/README.md) for full features and parameter
 
 [English](#sim--steam-inventory-manager) · **简体中文**
 
+> **v1.5.4 Beta —— 倒余额 CSQAQ 口径对齐 / 全量分页修复**：界面按 CSQAQ 倒余额页展示「物品缩略图 / 平台售价 / Steam求购价 / 到手Steam余额 / 成交量 / 比例」，到手余额按 `round(Steam求购价 × 0.87, 3)` 计算，比例改为「平台售价 ÷ 到手Steam余额」（越低越划算），筛选改为「比例 ≤」；CSQAQ 后台按 1.1 秒/页全量分页（首屏先出、最多 120 页、10 分钟缓存），修复武器箱等排名靠后物品被截断遗漏；Token/Key 未填写前显示“一次填写并保存即可长期使用”提示。
+
 > **v1.5.3 Beta —— 倒余额筛选增强版**：筛选栏新增物品搜索、自定义成交量、比例下限、平台价上限、排序（比例 / 成交量 / 平台价 / 到手）与一键重置；列表每次显示成交量。
 >
 > **v1.5.2 Beta —— 倒余额修复版**：CSQAQ / SteamDT 入口改为直达官方 Token 指南 / API 管理页；修复填完 Key 保存提示“浏览器存储不可写”的问题——同步存储镜像改为有超时保护且不阻塞本地保存，密钥读改写串行化，本地确实失败时显式报错。
@@ -129,6 +133,7 @@ See [`extension/README.md`](extension/README.md) for full features and parameter
 - **流程不阻塞** —— 底价未到 100% 时也可勾选、确认并上架已有底价的物品；确认出售会自动中止未完成抓价
 - **价格不丢不旧** —— 底价实时写入 `sessionStorage`（5 分钟 TTL），未抓完自动短冷却续抓
 - **灵活定价** —— 在最低价基础上压价、确认窗逐行改价与 ± 微调，或设置最低到手价；出售二级面板统一展示初始最低价、上架挂牌价、Steam 手续费、发行商费与卖家到手价
+- **v1.5.4 Beta** —— 倒余额对齐 CSQAQ：平台售价、Steam求购价、到手Steam余额、成交量、比例（成本/余额，越低越划算）；CSQAQ 全量后台分页抓取修复武器箱等物品遗漏；API 未填写前提示一次填写即可长期使用。
 - **v1.5.3 Beta** —— 倒余额筛选栏升级：物品搜索、自定义最小成交量（任意数值）、比例 ≥ X%、平台价 ≤ X（当前钱包币种）、按比例/成交量/平台价/到手排序、重置；行内显示成交量。
 - **v1.5.2 Beta** —— 倒余额修复：CSQAQ 直达官方令牌/绑定 IP 指南并保留登录入口，SteamDT 直达 API 管理页；修复保存 Key 时同步存储异常导致超时报“浏览器存储不可写”的问题，保存仅依赖本地写入成功，sync 仅作带超时的镜像，并修复并发读改写覆盖与失败误报成功。
 - **v1.5.1 Beta** —— 账号抽屉完整接入倒余额（挂刀）参考模块：CSQAQ 全市场行情（分页 / 限速 / 10 分钟缓存）+ 可选 SteamDT + 公共免 Key 平台三路报价合并，支持 BUFF / UU / C5 / Skinport / Market.CSGO / Waxpeer 与成交量筛选，CNY 汇率换算钱包币种（含 UAH）；Token 版本化本地 + 同步存储、旧配置一次性迁移、清除不被旧值复活、备份/恢复，并发刷新去重；补全英文界面并新增单元测试与真实浏览器 E2E。

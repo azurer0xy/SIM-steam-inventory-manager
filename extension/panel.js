@@ -663,6 +663,7 @@
       .spx:hover { color:#fff; border-color:#a4362f; background:#3a2525; }
       /* 倒余额（挂刀）参考模块 */
       .arbcfg { border:1px solid #223247; background:#13202d; border-radius:3px; padding:8px 10px; margin-bottom:8px; font-size:11px; }
+      .arbtip { border:1px solid #2f536b; background:#122130; color:#b9d5e8; border-radius:2px; padding:5px 7px; margin-bottom:7px; line-height:1.5; font-size:10.5px; }
       .arbline { display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-top:4px; color:#9fbfd6; }
       .arbline b { color:#dbe9f5; }
       .arbline a { color:var(--blue); text-decoration:none; }
@@ -684,16 +685,21 @@
       .arbbar .arbnum { display:flex; align-items:center; gap:3px; color:#9fbfd6; white-space:nowrap; }
       .arbbar .arbnum input { width:58px; text-align:right; }
       .arbbar input::-webkit-outer-spin-button, .arbbar input::-webkit-inner-spin-button { -webkit-appearance:none; margin:0; }
-      .arbhead, .arbrow { display:grid; grid-template-columns:minmax(0,1fr) 74px 74px 74px 54px; gap:5px; align-items:center; }
+      .arbhead, .arbrow { display:grid; grid-template-columns:minmax(0,1fr) 64px 64px 72px 42px 38px; gap:4px; align-items:center; }
       .arbhead { font-size:10px; color:#8fb8d4; padding:3px 5px; border-bottom:1px solid #223247; }
       .arbrow { padding:5px; border-bottom:1px solid #1a2836; font-size:11px; }
       .arbrow:hover { background:#172b3a; }
-      .arbrow .an { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:#dbe9f5; }
-      .arbrow .an small { color:#8fb8d4; margin-left:4px; }
+      .arbrow .an { display:flex; align-items:center; gap:5px; min-width:0; overflow:hidden; color:#dbe9f5; }
+      .arbrow .arbico { flex:0 0 26px; width:26px; height:26px; border:1px solid #223247; border-radius:2px; background:#0e1620; overflow:hidden; display:flex; align-items:center; justify-content:center; }
+      .arbrow .arbico img { width:100%; height:100%; object-fit:contain; display:block; }
+      .arbrow .antxt { min-width:0; display:flex; flex-direction:column; line-height:1.25; overflow:hidden; }
+      .arbrow .anm { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+      .arbrow .an small { display:block; color:#8fb8d4; margin-left:0; font-size:9.5px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
       .arbrow .num { text-align:right; font-variant-numeric:tabular-nums; color:#9fbfd6; }
-      .arbrow .rat { text-align:right; font-weight:600; color:var(--lime); font-variant-numeric:tabular-nums; }
+      .arbrow .rat { text-align:right; font-weight:600; color:#dbe9f5; font-variant-numeric:tabular-nums; }
+      .arbrow .rat.good { color:var(--lime); }
       .arbrow .rat.low { color:#9fbfd6; }
-      @media (max-width:520px) { .arbhead, .arbrow { grid-template-columns:minmax(0,1fr) 58px 58px 54px 46px; gap:3px; font-size:10px; } .arbrow .hide-sm { display:none; } }
+      @media (max-width:520px) { .arbhead, .arbrow { grid-template-columns:minmax(0,1fr) 58px 0 64px 0 40px; gap:3px; font-size:10px; } .arbhead .hide-sm, .arbrow .hide-sm { display:none; } }
       .spsec { font-size:10.5px; letter-spacing:.5px; color:#8fb8d4; margin:10px 0 5px; text-transform:uppercase; }
       .fee-grid { display:grid; grid-template-columns:repeat(4,1fr); gap:6px; margin-top:6px; }
       .fee-tile { background:#101a25; border:1px solid #223247; padding:7px 6px; position:relative; overflow:hidden; }
@@ -3541,7 +3547,9 @@
     cfg: null,        // { configured:{csqaq,steamdt}, synced:{...} }
     rows: [], ts: 0, loading: false, started: false,
     warnings: [], msg: '', msgBad: false,
-    filter: 'all', minVol: 0, minRatio: 0, maxPrice: 0, query: '', sort: 'ratio',
+    filter: 'all', minVol: 0, maxRatio: 0, maxPrice: 0, query: '', sort: 'ratio',
+    // CSQAQ 全量分页进度：baseRows 为非 CSQAQ 行，cqRows 为当前已抓到的 CSQAQ 行
+    baseRows: [], baseWarnings: [], cqRows: [], cqPages: 0, cqCount: 0, cqPartial: false,
     ioOpen: false, ioMode: '', ioText: '',
   };
   const BF_LABELS = { buff: 'BUFF163', uu: '悠悠有品(UU)', c5: 'C5Game', skinport: 'Skinport', marketcsgo: 'Market.CSGO', waxpeer: 'Waxpeer' };
@@ -3565,6 +3573,7 @@
     if (c === 'storage_timeout') return T('保存失败：浏览器存储无响应', 'Save failed: browser storage timed out');
     if (c === 'invalid_json') return T('备份内容不是合法 JSON', 'Backup is not valid JSON');
     if (c === 'no_valid_fields') return T('备份里没有可导入的字段', 'Backup contains no importable fields');
+    if (c === 'csqaq_partial') return T('CSQAQ 行情达到分页上限，可能仍有部分物品未收录，可稍后刷新重试', 'CSQAQ data reached the page cap; some items may still be missing — refresh later');
     if (c.indexOf('steamdt_failed') === 0) return T('SteamDT 查询失败', 'SteamDT query failed');
     if (c.indexOf('HTTP ') === 0) return T('网络或服务异常（', 'Network/service error (') + c + ')';
     if (/abort/i.test(c)) return T('请求超时', 'Request timed out');
@@ -3597,20 +3606,47 @@
     return arbMetaPromise;
   }
 
+  function arbItemLabel(r) {
+    if (!r) return '';
+    // 英文界面优先显示 market_hash_name，避免 CSQAQ 的中文 name 在英文界面残留中文
+    return lang === 'en' ? (r.name || r.displayName || '') : (r.displayName || r.name || '');
+  }
+
+  // 比例口径对齐 CSQAQ：平台售价 ÷ 到手 Steam 余额（成本/余额，越低越划算）
+  function arbCost(r) {
+    if (!r) return 0;
+    const c = Number(r.costRatio);
+    if (isFinite(c) && c > 0) return c;
+    const e = Number(r.extPrice), rec = Number(r.received);
+    return (isFinite(e) && isFinite(rec) && e > 0 && rec > 0) ? e / rec : 0;
+  }
+
+  function mergeArbRows(cqRows, baseRows) {
+    const rows = (Array.isArray(cqRows) ? cqRows : []).concat(Array.isArray(baseRows) ? baseRows : []);
+    const seen = new Map();
+    rows.forEach((r) => { if (r && r.name && r.src && !seen.has(r.name + '|' + r.src)) seen.set(r.name + '|' + r.src, r); });
+    return Array.from(seen.values()).sort((a, b) => {
+      const d = arbCost(a) - arbCost(b);
+      return d || (Number(b.volume) || 0) - (Number(a.volume) || 0);
+    });
+  }
+
   function arbRowsFiltered() {
     const f = ARB_STATE.filter;
     const mv = Number(ARB_STATE.minVol) || 0;
-    const mr = Number(ARB_STATE.minRatio) || 0;
+    const mr = Number(ARB_STATE.maxRatio) || 0;
     const mp = Number(ARB_STATE.maxPrice) || 0;
     const priceUnit = Number((window.SteamSeller && window.SteamSeller.meta || {}).price_unit) || 100;
     const mpRaw = mp * priceUnit;
     const q = String(ARB_STATE.query || '').trim().toLowerCase();
     const sort = ARB_STATE.sort || 'ratio';
     return (ARB_STATE.rows || []).filter((r) => {
-      if (!r || !r.name || !(Number(r.ratio) > 0)) return false;
+      if (!r || !r.name) return false;
+      const cost = arbCost(r);
+      if (!(cost > 0)) return false;
       if (f !== 'all' && r.src !== f) return false;
       if (mv > 0 && !(Number(r.volume) >= mv)) return false;
-      if (mr > 0 && !(Number(r.ratio) >= mr)) return false;
+      if (mr > 0 && !(cost <= mr)) return false;
       if (mp > 0 && !(Number(r.extPrice) > 0 && Number(r.extPrice) <= mpRaw)) return false;
       if (q) {
         const hay = `${r.name || ''} ${r.displayName || ''}`.toLowerCase();
@@ -3618,7 +3654,8 @@
       }
       return true;
     }).sort((a, b) => {
-      const dRatio = Number(b.ratio) - Number(a.ratio);
+      const ca = arbCost(a), cb = arbCost(b);
+      const dRatio = (ca - cb) || ((Number(b.volume) || 0) - (Number(a.volume) || 0));
       if (sort === 'volume') return ((Number(b.volume) || 0) - (Number(a.volume) || 0)) || dRatio;
       if (sort === 'priceAsc') return ((Number(a.extPrice) || Infinity) - (Number(b.extPrice) || Infinity)) || dRatio;
       if (sort === 'net') return ((Number(b.received) || 0) - (Number(a.received) || 0)) || dRatio;
@@ -3627,38 +3664,52 @@
   }
 
   function renderArbRowsHtml() {
+    const progress = ARB_STATE.loading
+      ? `<div class="arbnote">${esc(T(`正在抓取 CSQAQ 行情（${ARB_STATE.cqPages} 页 / ${ARB_STATE.cqCount} 条，1 次/秒）…`, `Fetching CSQAQ quotes (${ARB_STATE.cqPages} pages / ${ARB_STATE.cqCount} rows, 1 req/s)…`))}</div>`
+      : '';
     if (ARB_STATE.loading && !ARB_STATE.rows.length) {
-      return `<div class="arbnote">${esc(T('正在查询倒余额行情…', 'Loading balance-flip quotes…'))}</div>`;
+      return progress || `<div class="arbnote">${esc(T('正在查询倒余额行情…', 'Loading balance-flip quotes…'))}</div>`;
     }
     const list = arbRowsFiltered();
     if (!list.length) {
-      return `<div class="arbnote">${esc(ARB_STATE.rows.length
+      return progress + `<div class="arbnote">${esc(ARB_STATE.rows.length
         ? T('当前筛选条件下没有结果。', 'No results under current filters.')
         : T('暂无数据。配置 CSQAQ Token 可获取第三方平台挂刀行情；未配置时只显示公共平台与库存物品的参考比例。',
             'No data yet. Configure a CSQAQ token for cross-market quotes; without it only public providers and inventory items are shown.'))}</div>`;
     }
     const cur = (window.SteamSeller && window.SteamSeller.meta || {}).currency_code ?? 1;
     const top = list.slice(0, 120);
-    let html = `<div class="arbhead"><span>${esc(T('物品 / 平台', 'Item / platform'))}</span><span class="num">${esc(T('平台价', 'Buy'))}</span><span class="num">${esc(T('挂底到手', 'Net'))}</span><span class="num">${esc(T('丢求购到手', 'Bid net'))}</span><span class="num">${esc(T('比例', 'Ratio'))}</span></div>`;
+    let html = progress + `<div class="arbhead"><span>${esc(T('饰品名称', 'Item'))}</span><span class="num">${esc(T('平台售价', 'Buy'))}</span><span class="num hide-sm">${esc(T('Steam求购价', 'Steam bid'))}</span><span class="num">${esc(T('到手Steam余额', 'Steam net'))}</span><span class="num hide-sm">${esc(T('成交量', 'Volume'))}</span><span class="num">${esc(T('比例', 'Ratio'))}</span></div>`;
     top.forEach((r) => {
-      const rp = Number(r.ratio) || 0;
+      const cost = arbCost(r);
+      const bid = Number(r.steamBuyPrice) || 0;
+      const label = arbItemLabel(r);
+      const ico = r.img
+        ? `<span class="arbico"><img class="arbico-img" src="${esc(r.img)}" alt="" loading="lazy" referrerpolicy="no-referrer"></span>`
+        : `<span class="arbico" aria-hidden="true"></span>`;
       html += `<div class="arbrow">
-        <div class="an" title="${esc(r.displayName || r.name)} · ${esc(r.name)}"><span>${esc(r.displayName || r.name)}</span><small>${esc(arbPlatformLabel(r.src) || r.srcName || '')} · ${esc(T('量', 'vol'))} ${esc(String(Number(r.volume) || 0))}</small></div>
+        <div class="an" title="${esc(label)} · ${esc(r.name)}">${ico}<span class="antxt"><span class="anm">${esc(label)}</span><small>${esc(arbPlatformLabel(r.src) || r.srcName || '')}</small></span></div>
         <div class="num">${esc(fmt(r.extPrice, cur))}</div>
+        <div class="num hide-sm">${bid ? esc(fmt(bid, cur)) : '—'}</div>
         <div class="num">${esc(fmt(r.received || 0, cur))}</div>
-        <div class="num hide-sm">${r.receivedBuy ? esc(fmt(r.receivedBuy, cur)) : '—'}</div>
-        <div class="rat ${rp >= 100 ? '' : 'low'}" title="${esc(T('比例 = Steam 到手 ÷ 平台买入价 × 100', 'Ratio = Steam net received ÷ external buy price × 100'))}">${rp.toFixed(1)}%</div>
+        <div class="num hide-sm">${esc(String(Number(r.volume) || 0))}</div>
+        <div class="rat ${cost <= 0.8 ? 'good' : ''}" title="${esc(T('比例 = 平台售价 ÷ 到手Steam余额，越低越划算', 'Ratio = buy price ÷ Steam net balance; lower is better'))}">${cost.toFixed(3)}</div>
       </div>`;
     });
     if (list.length > top.length) {
-      html += `<div class="arbnote">${esc(T(`仅显示前 ${top.length} 条，共 ${list.length} 条`, `Showing top ${top.length} of ${list.length}`))}</div>`;
+      html += `<div class="arbnote">${esc(T(`仅显示前 ${top.length} 条，共 ${list.length} 条（可用搜索或筛选缩小范围）`, `Showing top ${top.length} of ${list.length} — use search or filters to narrow down`))}</div>`;
     }
     return html;
   }
 
   function drawArbRows() {
     const box = $('arbrows');
-    if (box) box.innerHTML = renderArbRowsHtml();
+    if (box) {
+      box.innerHTML = renderArbRowsHtml();
+      box.querySelectorAll('img.arbico-img').forEach((img) => {
+        img.addEventListener('error', () => { img.style.display = 'none'; }, { once: true });
+      });
+    }
     const msg = $('arbmsg');
     if (msg) {
       const war = (ARB_STATE.warnings || []).map(arbErrText).filter(Boolean);
@@ -3676,8 +3727,10 @@
     const dtOn = !!(cfg.configured && cfg.configured.steamdt);
     const cqPh = cqOn ? T('已配置（留空保持不变）', 'Configured (leave blank to keep)') : T('粘贴 CSQAQ ApiToken', 'Paste CSQAQ ApiToken');
     const dtPh = dtOn ? T('已配置（留空保持不变）', 'Configured (leave blank to keep)') : T('粘贴 SteamDT Key（可选）', 'Paste SteamDT Key (optional)');
+    const showKeyTip = !cqOn && !dtOn;
     body.innerHTML = `
       <div class="arbcfg">
+        ${showKeyTip ? `<div class="arbtip">${esc(T('首次使用提示：API Token / Key 只需填写一次并点击“保存”，即可长期使用；重启浏览器或更新扩展都无需重填。', 'First-time tip: enter each API token / key once and click Save — it stays available across browser restarts and extension updates.'))}</div>` : ''}
         <div class="arbline"><b>CSQAQ</b><span class="arbstate ${cqOn ? 'ok' : 'bad'}">${esc(arbStatusText('csqaq'))}</span>
           <a href="https://docs.csqaq.com/doc-4588854" target="_blank" rel="noopener noreferrer">${esc(T('获取 ApiToken / 绑定 IP ↗', 'Get ApiToken / bind IP ↗'))}</a>
           <a href="https://csqaq.com/home" target="_blank" rel="noopener noreferrer">${esc(T('登录 ↗', 'Sign in ↗'))}</a></div>
@@ -3704,8 +3757,8 @@
           <button type="button" class="smini" id="arb_ioapply">${esc(T('导入', 'Import'))}</button>
           <button type="button" class="smini" id="arb_ioclose">${esc(L('收起'))}</button>
         </div>
-        <div class="arbnote">${esc(T('Token 只保存在本机扩展存储并同步一份到 Chrome 同步空间，不会回显到页面；填一次后重启、更新扩展都不需要重填。备份 JSON 是明文，请自行妥善保存。',
-          'Tokens are kept in extension storage and mirrored to Chrome sync, never echoed back to the page; fill once and restarts/updates keep them. Backup JSON is plaintext — store it safely.'))}</div>
+        <div class="arbnote">${esc(T('Token 只保存在本机扩展存储并同步一份到浏览器同步空间，不会回显到页面；填一次后重启、更新扩展都不需要重填。备份 JSON 是明文，请自行妥善保存。',
+          'Tokens are kept in extension storage and mirrored to browser sync, never echoed back to the page; fill once and restarts/updates keep them. Backup JSON is plaintext — store it safely.'))}</div>
       </div>
       <div class="arbbar">
         <input type="search" id="arb_q" class="arbf" autocomplete="off" spellcheck="false" placeholder="${esc(T('搜索物品…', 'Search item…'))}">
@@ -3719,27 +3772,27 @@
           <option value="waxpeer">Waxpeer</option>
         </select>
         <select id="arb_sort" title="${esc(T('排序', 'Sort'))}">
-          <option value="ratio">${esc(T('比例 ↓', 'Ratio ↓'))}</option>
+          <option value="ratio">${esc(T('比例 ↑', 'Ratio ↑'))}</option>
           <option value="volume">${esc(T('成交量 ↓', 'Volume ↓'))}</option>
           <option value="priceAsc">${esc(T('平台价 ↑', 'Buy price ↑'))}</option>
-          <option value="net">${esc(T('到手 ↓', 'Net ↓'))}</option>
+          <option value="net">${esc(T('到手余额 ↓', 'Net ↓'))}</option>
         </select>
         <label class="arbnum"><span>${esc(T('成交量 ≥', 'Volume ≥'))}</span><input type="number" id="arb_minvol" min="0" step="1" inputmode="numeric" placeholder="${esc(T('不限', 'Any'))}"></label>
-        <label class="arbnum"><span>${esc(T('比例 ≥ %', 'Ratio ≥ %'))}</span><input type="number" id="arb_minratio" min="0" step="0.1" inputmode="decimal" placeholder="${esc(T('不限', 'Any'))}"></label>
+        <label class="arbnum"><span>${esc(T('比例 ≤', 'Ratio ≤'))}</span><input type="number" id="arb_maxratio" min="0" step="0.01" inputmode="decimal" placeholder="${esc(T('如 0.8', 'e.g. 0.8'))}"></label>
         <label class="arbnum"><span>${esc(T('平台价 ≤', 'Buy ≤'))}</span><input type="number" id="arb_maxprice" min="0" step="0.01" inputmode="decimal" placeholder="${esc(T('不限', 'Any'))}"></label>
         <button type="button" class="smini" id="arb_refresh">${esc(L('刷新'))}</button>
         <button type="button" class="smini" id="arb_reset">${esc(T('重置', 'Reset'))}</button>
         <span class="arbmsg" id="arbts">${ARB_STATE.ts ? esc(fmtTime(ARB_STATE.ts)) : ''}</span>
       </div>
       <div id="arbrows">${renderArbRowsHtml()}</div>
-      <div class="arbnote">${esc(T('比例 = Steam 挂底价 ÷ 1.15（卖家扣 5%+10% 手续费后到手）÷ 外部平台买入价 × 100；丢求购列按最高求购价同样扣费计算；≥100% 表示理论上不亏（未计交易冷却、汇率波动、提现成本）。数据只作参考，不构成交易建议。',
-        'Ratio = Steam lowest listing ÷ 1.15 (seller net after 5%+10% fees) ÷ external buy price × 100; the bid-net column applies the same fees to the highest buy order; ≥100% is break-even before trade holds, FX moves and payout costs. Reference only.'))}</div>
+      <div class="arbnote">${esc(T('比例 = 平台售价 ÷ 到手Steam余额（到手Steam余额 = Steam求购价 × 0.87，已扣 5%+10% 手续费），越低越划算；例如 0.262 表示约 0.262 元买 1 元 Steam 余额。数据只作参考，未计交易冷却、汇率波动与提现成本。',
+        'Ratio = buy price ÷ Steam net balance (Steam net = Steam bid × 0.87 after 5%+10% fees); lower is better — 0.262 means about 0.262 CNY buys 1 CNY of Steam balance. Reference only; trade holds, FX moves and payout costs are not included.'))}</div>
     `;
     const sel = $('arb_filter'); if (sel) sel.value = ARB_STATE.filter;
     const ss = $('arb_sort'); if (ss) ss.value = ARB_STATE.sort || 'ratio';
     const q = $('arb_q'); if (q) q.value = ARB_STATE.query || '';
     const mv = $('arb_minvol'); if (mv) mv.value = ARB_STATE.minVol ? String(ARB_STATE.minVol) : '';
-    const mr = $('arb_minratio'); if (mr) mr.value = ARB_STATE.minRatio ? String(ARB_STATE.minRatio) : '';
+    const mr = $('arb_maxratio'); if (mr) mr.value = ARB_STATE.maxRatio ? String(ARB_STATE.maxRatio) : '';
     const mp = $('arb_maxprice'); if (mp) mp.value = ARB_STATE.maxPrice ? String(ARB_STATE.maxPrice) : '';
     if (ARB_STATE.ioOpen) {
       const ta = $('arb_iotext');
@@ -3864,12 +3917,12 @@
       });
     };
     bindNum('arb_minvol', 'minVol');
-    bindNum('arb_minratio', 'minRatio');
+    bindNum('arb_maxratio', 'maxRatio');
     bindNum('arb_maxprice', 'maxPrice');
     const reset = $('arb_reset');
     if (reset) reset.addEventListener('click', () => {
       ARB_STATE.filter = 'all'; ARB_STATE.sort = 'ratio';
-      ARB_STATE.minVol = 0; ARB_STATE.minRatio = 0; ARB_STATE.maxPrice = 0; ARB_STATE.query = '';
+      ARB_STATE.minVol = 0; ARB_STATE.maxRatio = 0; ARB_STATE.maxPrice = 0; ARB_STATE.query = '';
       renderArbSide();
     });
     const ref = $('arb_refresh');
@@ -3886,6 +3939,47 @@
   }
 
   // 拉取三类行情：CSQAQ（需 Token，全市场）→ SteamDT（需 Key，库存物品）→ 公共平台（免 Key，库存物品）
+  async function pollArbCs(seq, curName, unit) {
+    let failCount = 0;
+    while (seq === arbLoadSeq) {
+      await new Promise((r) => setTimeout(r, 1200));
+      if (seq !== arbLoadSeq) return;
+      const snap = await bgSend('sim:arb-prices', { source: 'csqaq', currencyName: curName, priceUnit: unit, peek: true }, 6000).catch(() => null);
+      if (seq !== arbLoadSeq) return;
+      if (!snap || !snap.ok) {
+        if (snap && snap.error) {
+          ARB_STATE.loading = false;
+          ARB_STATE.warnings = (ARB_STATE.baseWarnings || []).concat([snap.error]);
+          if (sideOpen && sideTab === 'arb') drawArbRows();
+          return;
+        }
+        if (++failCount >= 2) {
+          ARB_STATE.loading = false;
+          if (sideOpen && sideTab === 'arb') drawArbRows();
+          return;
+        }
+        continue;
+      }
+      failCount = 0;
+      const cqRows = Array.isArray(snap.rows) ? snap.rows : [];
+      ARB_STATE.cqRows = cqRows;
+      ARB_STATE.cqPages = Number(snap.pages) || 0;
+      ARB_STATE.cqCount = cqRows.length;
+      ARB_STATE.cqPartial = !!snap.partial;
+      ARB_STATE.rows = mergeArbRows(cqRows, ARB_STATE.baseRows || []);
+      ARB_STATE.ts = Date.now();
+      ARB_STATE.loading = !!snap.loading;
+      ARB_STATE.warnings = (ARB_STATE.baseWarnings || []).concat(snap.warning ? [snap.warning] : []);
+      if (sideOpen && sideTab === 'arb') {
+        drawArbRows();
+        const tsEl = $('arbts');
+        if (tsEl) tsEl.textContent = ARB_STATE.ts ? fmtTime(ARB_STATE.ts) : '';
+      }
+      if (!snap.loading) return;
+    }
+  }
+
+  // 拉取三类行情：CSQAQ（需 Token，全市场，首屏先出、后台继续分页）→ SteamDT（需 Key，库存物品）→ 公共平台（免 Key，库存物品）
   async function loadArbData(force) {
     if (!apiReady()) return;
     const seq = ++arbLoadSeq;
@@ -3893,25 +3987,33 @@
     const curName = String(meta.currency_name || 'CNY').toUpperCase();
     const unit = Number(meta.price_unit) || 100;
     const cfg = ARB_STATE.cfg || await ensureArbMeta();
+    if (seq !== arbLoadSeq) return;
     ARB_STATE.loading = true; ARB_STATE.started = true;
     ARB_STATE.msg = ''; ARB_STATE.msgBad = false; ARB_STATE.warnings = [];
-    if (!force) ARB_STATE.rows = [];
+    if (!force) {
+      ARB_STATE.rows = []; ARB_STATE.cqRows = []; ARB_STATE.baseRows = [];
+      ARB_STATE.cqPages = 0; ARB_STATE.cqCount = 0; ARB_STATE.cqPartial = false;
+    } else {
+      ARB_STATE.cqPages = 0; ARB_STATE.cqCount = 0;
+    }
     drawArbRows();
 
-    const warnings = [];
-    let rows = [];
+    const baseRows = [];
+    const baseWarnings = [];
 
-    // 1) CSQAQ 全市场挂刀行情：与库存/公共平台查询并行发起，结果稍后合并
+    // 1) CSQAQ 全市场挂刀行情：与库存/公共平台查询并行发起；首屏返回后继续后台轮询全量分页
     const cqPromise = (cfg.configured && cfg.configured.csqaq)
-      ? bgSend('sim:arb-prices', { source: 'csqaq', currencyName: curName, priceUnit: unit, force: !!force }, 24000).catch(() => null)
+      ? bgSend('sim:arb-prices', { source: 'csqaq', currencyName: curName, priceUnit: unit, force: !!force }, 12000).catch(() => null)
       : Promise.resolve(null);
 
     // 2) 库存物品：Steam 到手价（引擎 quote：买家挂牌价 → 卖家到手），供 SteamDT 与公共平台共用
     const allSellable = items.filter((it) => it && it.sellable !== false && it.lowest && it.name);
     const receivedByNameCs2 = {};
+    const imageByNameCs2 = {};
     try {
       allSellable.forEach((it) => {
         if (String(it.appid) !== '730') return;
+        if (it.image && !imageByNameCs2[it.name]) imageByNameCs2[it.name] = it.image;
         const q = window.SteamSeller.quote(it.lowest, it.market_fee);
         if (q && q.ok && q.received > 0) receivedByNameCs2[it.name] = q.received;
       });
@@ -3930,17 +4032,18 @@
           Object.keys(per).forEach((pid) => {
             const e = per[pid];
             if (!e || !(Number(e.p) > 0)) return;
-            rows.push({
-              name: nm, displayName: nm, appid: '730', img: '',
+            baseRows.push({
+              name: nm, displayName: nm, appid: '730', img: imageByNameCs2[nm] || '',
               src: pid, srcName: arbPlatformLabel(pid), extPrice: Number(e.p),
               nativePrice: Number(e.native) || 0, nativeCurrency: 'CNY',
               received: rec, receivedBuy: 0, volume: Number(e.v) || 0,
-              ratio: rec / Number(e.p) * 100, ratioBuy: 0, mode: 'inventory', ts: Date.now(),
+              ratio: rec / Number(e.p) * 100, ratioBuy: 0, costRatio: Number(e.p) / rec,
+              mode: 'inventory', ts: Date.now(),
             });
           });
         });
-        if (dt.error) warnings.push(dt.error);
-      } else if (dt) warnings.push(dt.error || 'steamdt_failed');
+        if (dt.error) baseWarnings.push(dt.error);
+      } else if (dt) baseWarnings.push(dt.error || 'steamdt_failed');
     }
 
     // 4) 公共免 Key 平台（Skinport / Market.CSGO / Waxpeer）：按库存 appid 分组查询
@@ -3967,38 +4070,45 @@
         if (!(rec > 0)) return;
         const srcList = String(e.src || '').split('+').filter(Boolean);
         const label = srcList.map((x) => arbPlatformLabel(x)).join('+') || (e.src || '');
-        rows.push({
+        baseRows.push({
           name: it.name, displayName: it.name, appid: app, img: it.image || '',
           src: srcList[0] || e.src || 'tp', srcName: label, extPrice: Number(e.p),
           nativePrice: 0, nativeCurrency: '', received: rec, receivedBuy: 0,
           volume: Number(e.v) || 0, ratio: rec / Number(e.p) * 100, ratioBuy: 0,
-          mode: 'inventory', ts: Date.now(),
+          costRatio: Number(e.p) / rec, mode: 'inventory', ts: Date.now(),
         });
       });
     } catch (e) {}
 
-    // 5) 等 CSQAQ 返回并放在最前（同名同平台优先保留 CSQAQ 结果），再去重排序
+    // 5) 等 CSQAQ 首屏返回，再与库存/公共平台行合并；CSQAQ 行优先
     const cq = await cqPromise;
     if (seq !== arbLoadSeq) return;
+    ARB_STATE.baseRows = baseRows;
+    ARB_STATE.baseWarnings = baseWarnings;
+    const warnings = baseWarnings.slice();
+    let cqRows = [];
     if (cq && cq.ok && Array.isArray(cq.rows)) {
-      rows = cq.rows.concat(rows);
+      cqRows = cq.rows;
       if (cq.warning) warnings.push(cq.warning);
-    } else if (cq) {
-      warnings.push(cq.error || 'csqaq_failed');
+      ARB_STATE.cqPages = Number(cq.pages) || 0;
+      ARB_STATE.cqCount = cqRows.length;
+      ARB_STATE.cqPartial = !!cq.partial;
+      ARB_STATE.loading = !!cq.loading;
+    } else {
+      if (cq) warnings.push(cq.error || 'csqaq_failed');
+      ARB_STATE.cqPages = 0; ARB_STATE.cqCount = 0; ARB_STATE.cqPartial = false;
+      ARB_STATE.loading = false;
     }
-    const seen = new Map();
-    rows.forEach((r) => { if (r && r.name && r.src && !seen.has(r.name + '|' + r.src)) seen.set(r.name + '|' + r.src, r); });
-    rows = Array.from(seen.values()).sort((a, b) => Number(b.ratio) - Number(a.ratio));
-    if (seq !== arbLoadSeq) return;
-    ARB_STATE.rows = rows;
+    ARB_STATE.cqRows = cqRows;
+    ARB_STATE.rows = mergeArbRows(cqRows, baseRows);
     ARB_STATE.ts = Date.now();
     ARB_STATE.warnings = warnings;
-    ARB_STATE.loading = false;
     if (sideOpen && sideTab === 'arb') {
       drawArbRows();
       const tsEl = $('arbts');
       if (tsEl) tsEl.textContent = ARB_STATE.ts ? fmtTime(ARB_STATE.ts) : '';
     }
+    if (cq && cq.ok && cq.loading) pollArbCs(seq, curName, unit);
   }
 
   function fmtTime(ts) {

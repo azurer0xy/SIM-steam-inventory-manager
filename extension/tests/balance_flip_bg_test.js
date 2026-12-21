@@ -72,6 +72,14 @@ global.fetch = async (url, opts) => {
         steam_sell_price: '130', steam_buy_price: '120',
       }] });
     }
+    if (b.page_index === 2) {
+      return json({ code: 200, data: [{
+        market_hash_name: 'Left Wheel Case', name: '左轮武器箱',
+        buff_sell_price: '13.82', buff_sell_num: '3442',
+        yyyp_sell_price: '0', yyyp_sell_num: '0',
+        steam_sell_price: '19.5', steam_buy_price: '18.42',
+      }] });
+    }
     return json({ code: 200, data: [] });
   }
   if (url.includes('open.steamdt.com')) {
@@ -84,6 +92,14 @@ global.fetch = async (url, opts) => {
 require('../background.js');
 
 const send = (msg) => new Promise((resolve) => onMessageCb(msg, {}, resolve));
+async function waitCsDone() {
+  for (let i = 0; i < 40; i++) {
+    const snap = await send({ type: 'sim:arb-prices', source: 'csqaq', currencyName: 'UAH', priceUnit: 1, peek: true });
+    if (snap && snap.ok && !snap.loading) return snap;
+    await new Promise(r => setTimeout(r, 150));
+  }
+  throw new Error('CSQAQ 分页抓取超时');
+}
 
 (async () => {
   // 1. 未配置状态：不返回明文
@@ -102,24 +118,38 @@ const send = (msg) => new Promise((resolve) => onMessageCb(msg, {}, resolve));
   assert.strictEqual(syncStore.sim_secret_cfg_v1.fields.csqaqToken.v, 'CQTOKEN');
   assert.ok(!JSON.stringify(r).includes('CQTOKEN'), '状态响应不得包含 Token');
 
-  // 3. CSQAQ 取价：请求头 ApiToken、CNY→UAH、÷1.15、分页、缓存
+  // 3. CSQAQ 取价：请求头 ApiToken、CNY→UAH、求购价 ×0.87 保留3位小数、后台全量分页（首屏先返回，再 peek 到 done）
   const before = seen.length;
   const cq = await send({ type: 'sim:arb-prices', source: 'csqaq', currencyName: 'UAH', priceUnit: 1 });
   assert.strictEqual(cq.ok, true, JSON.stringify(cq));
   assert.strictEqual(cq.rows.length, 2);
+  assert.strictEqual(cq.loading, true, '首屏先返回第 1 页，后续页后台继续抓取');
   const buff = cq.rows.find(x => x.src === 'buff');
   assert.strictEqual(buff.extPrice, 100 * 40);
-  assert.strictEqual(buff.received, Math.round(130 / 1.15 * 40));
-  assert.strictEqual(buff.receivedBuy, Math.round(120 / 1.15 * 40));
-  assert.ok(buff.ratio > 100);
+  assert.strictEqual(buff.received, Math.round(120 * 0.87 * 40), '主口径按 Steam 求购价 ×0.87 到手');
+  assert.strictEqual(buff.receivedBuy, Math.round(120 * 0.87 * 40));
+  assert.strictEqual(buff.steamBuyPrice, 120 * 40);
+  assert.ok(buff.costRatio > 0 && buff.costRatio < 1.2);
   const firstCall = seen.slice(before).find(x => x.url.includes('csqaq'));
   assert.strictEqual(firstCall.opts.headers.ApiToken, 'CQTOKEN');
   assert.ok(!firstCall.url.includes('CQTOKEN'), 'Token 不得进入 URL');
+  assert.strictEqual(JSON.parse(firstCall.opts.body).sort_by, 1, '请求按 Steam 求购价排序');
+  const cqDone = await waitCsDone();
+  assert.strictEqual(cqDone.ok, true);
+  assert.strictEqual(cqDone.loading, false);
+  assert.strictEqual(cqDone.done, true);
+  assert.strictEqual(cqDone.rows.length, 3, '第 2 页的武器箱等后续物品必须补齐');
+  assert.strictEqual(cqDone.pages, 2, '统计有数据的页数；第 3 页为空后停止');
+  assert.ok(cqDone.rows.some(x => x.displayName === '左轮武器箱'), '后续页武器箱进入结果');
+  const caseRow = cqDone.rows.find(x => x.displayName === '左轮武器箱');
+  assert.strictEqual(caseRow.steamBuyPrice, Math.round(18.42 * 40));
+  assert.strictEqual(caseRow.costRatio.toFixed(3), '0.862', 'CSQAQ 口径武器箱比例 0.862');
   const cqCalls = seen.filter(x => x.url.includes('csqaq')).length;
-  assert.strictEqual(cqCalls, 2, '第一页有数据、第二页空则停止，最多 4 页');
+  assert.strictEqual(cqCalls, 3, '第 1/2 页有数据、第 3 页空后停止');
   // 第二次命中 10 分钟缓存，不再请求
   const cq2 = await send({ type: 'sim:arb-prices', source: 'csqaq', currencyName: 'UAH', priceUnit: 1 });
   assert.strictEqual(cq2.ok, true);
+  assert.strictEqual(cq2.loading, false);
   assert.strictEqual(seen.filter(x => x.url.includes('csqaq')).length, cqCalls, 'CSQAQ 结果应命中缓存');
 
   // 3b. 并发强制刷新（多标签页同时进入倒余额）：复用同一次分页抓取，不并发打 CSQAQ
@@ -129,7 +159,9 @@ const send = (msg) => new Promise((resolve) => onMessageCb(msg, {}, resolve));
     send({ type: 'sim:arb-prices', source: 'csqaq', currencyName: 'UAH', priceUnit: 1, force: true }),
   ]);
   assert.strictEqual(c1.ok, true); assert.strictEqual(c2.ok, true);
-  assert.strictEqual(seen.filter(x => x.url.includes('csqaq')).length - beforeConc, 2, '并发刷新只发起一串分页请求');
+  const cDone = await waitCsDone();
+  assert.strictEqual(cDone.loading, false);
+  assert.strictEqual(seen.filter(x => x.url.includes('csqaq')).length - beforeConc, 3, '并发刷新只发起一串分页请求');
 
   // 4. SteamDT：Bearer 头 + 平台归一
   r = await send({ type: 'sim:arb-config', set: { steamdtKey: 'SDK' } });

@@ -1,5 +1,5 @@
 """倒余额（挂刀）模块端到端测试：真实 Chromium 扩展 + mock Steam / CSQAQ / 汇率。
-覆盖：未配置可用提示、错误 Token 报错不清配置、正确 Token 拉取并显示（UAH 汇率+÷1.15+比例排序）、
+覆盖：未配置可用提示与一次填写提示、错误 Token 报错不清配置、正确 Token 拉取并显示（UAH 汇率+求购价到手+CSQAQ 口径比例）、
 Token 不回显/不进 URL、本地+sync 持久化、留空不覆盖、备份/恢复、清除、旧 localStorage 迁移、英文无残留中文。
 运行：Linux 需 xvfb-run -a python3 /tmp/run_test.py extension/tests/test_balance_flip_e2e.py
 """
@@ -74,10 +74,16 @@ def handler(route):
             return route.fulfill(status=401, content_type="application/json", body=json.dumps({"code": 401, "msg": "invalid token"}))
         if body.get("page_index") == 1:
             rows = [
-                {"market_hash_name": "ItemA", "name": "ItemA", "img": "", "buff_sell_price": "100", "buff_sell_num": "30",
+                {"market_hash_name": "ItemA", "name": "ItemA", "img": "https://example.invalid/itemA.png", "buff_sell_price": "100", "buff_sell_num": "30",
                  "yyyp_sell_price": "105", "yyyp_sell_num": "8", "steam_sell_price": "130", "steam_buy_price": "120"},
                 {"market_hash_name": "ItemB", "name": "ItemB", "img": "", "buff_sell_price": "200", "buff_sell_num": "60",
                  "yyyp_sell_price": "205", "yyyp_sell_num": "7", "steam_sell_price": "230", "steam_buy_price": "210"},
+            ]
+            return route.fulfill(status=200, content_type="application/json", body=json.dumps({"code": 200, "data": rows}))
+        if body.get("page_index") == 2:
+            rows = [
+                {"market_hash_name": "Left Wheel Case", "name": "左轮武器箱", "img": "https://example.invalid/case.png", "buff_sell_price": "13.82", "buff_sell_num": "3442",
+                 "yyyp_sell_price": "0", "yyyp_sell_num": "0", "steam_sell_price": "19.5", "steam_buy_price": "18.42"},
             ]
             return route.fulfill(status=200, content_type="application/json", body=json.dumps({"code": 200, "data": rows}))
         return route.fulfill(status=200, content_type="application/json", body=json.dumps({"code": 200, "data": []}))
@@ -125,7 +131,9 @@ def main():
         check(host.locator("css=#sidetabs button[data-tab='arb']").count() == 1, "账号抽屉存在倒余额页签")
         host.locator("css=#sidetabs button[data-tab='arb']").click()
         page.wait_for_function("() => { const b=document.querySelector('#__sbs_host__').shadowRoot.querySelector('#sidebody'); return b && /暂无数据|No data/.test(b.innerText); }", timeout=8000)
-        check("CSQAQ Token" in host.locator("css=#sidebody").inner_text(), "未配置时给出 CSQAQ Token 引导")
+        empty_txt = host.locator("css=#sidebody").inner_text()
+        check("CSQAQ Token" in empty_txt, "未配置时给出 CSQAQ Token 引导")
+        check("只需填写一次并点击" in empty_txt and "长期使用" in empty_txt, "未配置前显示一次填写即可长期使用的提示")
         check(host.locator("css=#arb_csqaq").get_attribute("placeholder") == "粘贴 CSQAQ ApiToken", "未配置 placeholder 正确")
         cq_href = host.locator("css=#sidebody a", has_text="获取 ApiToken").get_attribute("href")
         dt_href = host.locator("css=#sidebody a", has_text="获取 Key").get_attribute("href")
@@ -146,50 +154,61 @@ def main():
         n_before = len(cq_calls)
         host.locator("css=#arb_csqaq").fill(CQ_TOKEN)
         host.locator("css=#arb_csqaq_save").click()
+        # 首屏先出第 1 页 4 行，随后后台轮询自动补齐第 2 页武器箱（不手动刷新）
         page.wait_for_function("() => document.querySelector('#__sbs_host__').shadowRoot.querySelectorAll('.arbrow').length === 4", timeout=12000)
+        page.wait_for_function("() => document.querySelector('#__sbs_host__').shadowRoot.querySelectorAll('.arbrow').length === 5", timeout=12000)
         body = host.locator("css=#sidebody").inner_text()
-        check("₴580.00" in body and "₴655.65" in body, "UAH 汇率换算与到手价显示正确: " + body[:400])
-        check("113.0%" in body and "107.7%" in body, "比例=到手/买入价×100 正确显示 113.0% / 107.7%")
+        check("左轮武器箱" in body and "0.862" in body and "3442" in body, "后台全量分页自动补出第 2 页武器箱: " + body[:300])
+        check("₴580.00" in body and "₴696.00" in body and "₴605.52" in body, "UAH 汇率换算、Steam求购价与×0.87到手余额显示正确: " + body[:500])
+        check("0.958" in body and "1.095" in body, "CSQAQ 截图口径比例 = 平台售价 ÷(求购价×0.87) 正确显示 0.958 / 1.095")
+        check("Steam求购价" in body and "到手Steam余额" in body and "成交量" in body, "表头包含 Steam求购价 / 到手Steam余额 / 成交量")
         first_row = host.locator("css=.arbrow").first.inner_text()
-        check("ItemA" in first_row and "BUFF163" in first_row, "按比例从高到低排序，首行 ItemA/BUFF163: " + first_row)
+        check("左轮武器箱" in first_row and "BUFF163" in first_row, "按比例从低到高排序，首行武器箱: " + first_row)
+        first_img = host.locator("css=.arbrow").first.locator("css=img.arbico-img")
+        check(first_img.count() == 1 and "case.png" in (first_img.get_attribute("src") or ""), "倒余额列表显示物品缩略图")
         check("ItemA" not in host.locator("css=#arb_csqaq").input_value(), "Token 不回显输入框")
         check(CQ_TOKEN not in host.locator("css=#sidebody").inner_html(), "面板 DOM 不含 Token 明文")
         check(host.locator("css=#arb_csqaq").get_attribute("placeholder") == "已配置（留空保持不变）", "已配置 placeholder 正确")
+        page.wait_for_timeout(1500)  # 等后台抓取第 3 页（空页）并标记 done
         new_calls = cq_calls[n_before:]
         check(new_calls and all(c["token"] == CQ_TOKEN for c in new_calls), "ApiToken 只放在请求头")
         check(all(CQ_TOKEN not in c["url"] for c in cq_calls), "Token 不进入 URL")
-        check(new_calls[0]["page"] == 1 and any(c["page"] == 2 for c in new_calls), "CSQAQ 分页抓取并在空页停止")
+        check([c["page"] for c in new_calls[:3]] == [1, 2, 3], "CSQAQ 分页抓取第 1/2/3 页并在空页停止")
+        check(all(c["body"].get("sort_by") == 1 for c in new_calls), "CSQAQ 请求按 Steam 求购价（sort_by=1）排序")
         st = storage_get(sw, "local", ["sim_secret_cfg_v1"])
         sy = storage_get(sw, "sync", ["sim_secret_cfg_v1"])
         check(st["sim_secret_cfg_v1"]["fields"]["csqaqToken"]["v"] == CQ_TOKEN, "本地密钥仓库结构正确")
         check(sy.get("sim_secret_cfg_v1", {}).get("fields", {}).get("csqaqToken", {}).get("v") == CQ_TOKEN, "sync 镜像写入成功")
         check(st["sim_secret_cfg_v1"]["fields"]["csqaqToken"]["at"] > 0, "密钥字段带时间戳")
 
-        # 新增筛选：自定义成交量 / 比例下限 / 平台价上限 / 物品搜索 / 排序 / 重置
+        # 新增筛选：自定义成交量 / 比例上限（成本/余额）/ 平台价上限 / 物品搜索 / 排序 / 重置
         host.locator("css=#arb_minvol").fill("40")
-        page.wait_for_function("() => document.querySelector('#__sbs_host__').shadowRoot.querySelectorAll('.arbrow').length === 1", timeout=3000)
-        check("ItemB" in host.locator("css=.arbrow").first.inner_text(), "自定义成交量 ≥40 只保留 ItemB")
-        host.locator("css=#arb_minvol").fill("")
-        host.locator("css=#arb_minratio").fill("110")
-        page.wait_for_function("() => document.querySelector('#__sbs_host__').shadowRoot.querySelectorAll('.arbrow').length === 1", timeout=3000)
-        check("113.0%" in host.locator("css=.arbrow").first.inner_text(), "比例 ≥110% 只保留最高比例行")
-        host.locator("css=#arb_minratio").fill("")
-        host.locator("css=#arb_maxprice").fill("700")
         page.wait_for_function("() => document.querySelector('#__sbs_host__').shadowRoot.querySelectorAll('.arbrow').length === 2", timeout=3000)
-        check("ItemA" in host.locator("css=.arbrow").first.inner_text(), "平台价 ≤700 只保留 ItemA 两平台")
+        check("左轮武器箱" in host.locator("css=.arbrow").first.inner_text() and "ItemB" in host.locator("css=#arbrows").inner_text(), "自定义成交量 ≥40 保留武器箱与 ItemB")
+        host.locator("css=#arb_minvol").fill("")
+        host.locator("css=#arb_maxratio").fill("0.9")
+        page.wait_for_function("() => document.querySelector('#__sbs_host__').shadowRoot.querySelectorAll('.arbrow').length === 1", timeout=3000)
+        check("0.862" in host.locator("css=.arbrow").first.inner_text(), "比例 ≤0.9 只保留武器箱（0.862）")
+        host.locator("css=#arb_maxratio").fill("")
+        host.locator("css=#arb_maxprice").fill("700")
+        page.wait_for_function("() => document.querySelector('#__sbs_host__').shadowRoot.querySelectorAll('.arbrow').length === 3", timeout=3000)
+        check(host.locator("css=#arbrows").inner_text().count("ItemA") == 2 and "左轮武器箱" in host.locator("css=#arbrows").inner_text(), "平台价 ≤700 保留 ItemA 两平台与武器箱")
         host.locator("css=#arb_maxprice").fill("")
         host.locator("css=#arb_q").fill("ItemB")
         page.wait_for_function("() => document.querySelector('#__sbs_host__').shadowRoot.querySelectorAll('.arbrow').length === 2", timeout=3000)
         check(all("ItemB" in host.locator("css=.arbrow").nth(i).inner_text() for i in range(2)), "物品搜索过滤到 ItemB")
+        host.locator("css=#arb_q").fill("武器箱")
+        page.wait_for_function("() => document.querySelector('#__sbs_host__').shadowRoot.querySelectorAll('.arbrow').length === 1", timeout=3000)
+        check("左轮武器箱" in host.locator("css=.arbrow").first.inner_text(), "搜索武器箱能直接找到 CSQAQ 全量数据里的武器箱")
         host.locator("css=#arb_q").fill("")
         host.locator("css=#arb_sort").select_option("volume")
-        page.wait_for_function("() => { const r=document.querySelector('#__sbs_host__').shadowRoot.querySelector('.arbrow'); return r && /ItemB/.test(r.innerText); }", timeout=3000)
-        check("ItemB" in host.locator("css=.arbrow").first.inner_text(), "按成交量降序排序首行 ItemB")
+        page.wait_for_function("() => { const r=document.querySelector('#__sbs_host__').shadowRoot.querySelector('.arbrow'); return r && /左轮武器箱/.test(r.innerText); }", timeout=3000)
+        check("左轮武器箱" in host.locator("css=.arbrow").first.inner_text(), "按成交量降序排序首行武器箱（3442）")
         host.locator("css=#arb_reset").click()
-        page.wait_for_function("() => document.querySelector('#__sbs_host__').shadowRoot.querySelectorAll('.arbrow').length === 4", timeout=3000)
+        page.wait_for_function("() => document.querySelector('#__sbs_host__').shadowRoot.querySelectorAll('.arbrow').length === 5", timeout=3000)
         check(host.locator("css=#arb_q").input_value() == "" and host.locator("css=#arb_minvol").input_value() == "", "重置清空筛选条件")
         first_row = host.locator("css=.arbrow").first.inner_text()
-        check("ItemA" in first_row and "BUFF163" in first_row, "重置后恢复比例降序首行 ItemA/BUFF163")
+        check("左轮武器箱" in first_row and "BUFF163" in first_row, "重置后恢复比例升序首行武器箱/BUFF163")
 
         # 留空保存不清空
         host.locator("css=#arb_csqaq_save").click(); page.wait_for_timeout(200)

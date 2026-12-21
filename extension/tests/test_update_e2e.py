@@ -85,8 +85,8 @@ def main():
         results.append((msg, True))
 
     # 静态检查
-    check(CUR_VERSION == "1.5.3", "manifest 版本为 1.5.3: " + CUR_VERSION)
-    check(MANIFEST.get("version_name") == "1.5.3 Beta", "manifest version_name 为 1.5.3 Beta")
+    check(CUR_VERSION == "1.5.4", "manifest 版本为 1.5.4: " + CUR_VERSION)
+    check(MANIFEST.get("version_name") == "1.5.4 Beta", "manifest version_name 为 1.5.4 Beta")
     panel_src = (ROOT / "panel.js").read_text(encoding="utf-8")
     bg_src = (ROOT / "background.js").read_text(encoding="utf-8")
     check("sim:check-update" in panel_src and "sim:download-update" in panel_src,
@@ -131,8 +131,8 @@ def main():
 
     scenarios = [
         # name, handler, lang, expects(list str in text), absent(list), expect_link, extra(fn(seen,text))
-        ("当前预发行版 1.5.3-beta 高于已发布 v1.3", make_handler(raw=meta_cur), "zh",
-         ["当前预发行版", "v1.5.3-beta", "可能不稳定", "v1.3"], ["已是最新"], False),
+        ("当前预发行版 1.5.4-beta 高于已发布 v1.3", make_handler(raw=meta_cur), "zh",
+         ["当前预发行版", "v1.5.4-beta", "可能不稳定", "v1.3"], ["已是最新"], False),
         ("发现更高正式版 1.6", make_handler(raw=meta_new), "zh",
          ["发现新版本", "v1.6", "查看更新"], ["预发行"], True),
         ("发现更高预发行版 v1.6-beta", make_handler(raw=meta_new_pre), "zh",
@@ -146,7 +146,7 @@ def main():
         ("英文预发行提示无残留中文", make_handler(raw=meta_new_pre), "en",
          ["Pre-release", "v1.6-beta", "may be unstable", "stable v1.3", "View →"], ["正式版"], True),
         ("英文当前预发行版无残留中文", make_handler(raw=meta_cur), "en",
-         ["Current pre-release", "v1.5.3-beta", "may be unstable", "stable v1.3"], ["正式版"], False),
+         ["Current pre-release", "v1.5.4-beta", "may be unstable", "stable v1.3"], ["正式版"], False),
     ]
 
     exe = edge_executable()
@@ -175,8 +175,8 @@ def main():
                 check(host.count() == 1, f"[{name}] 面板注入成功")
                 # v1.4 正式版：顶栏显示 v1.4
                 ver_txt = host.locator("css=#ver").inner_text()
-                check(ver_txt.strip() == "v1.5.3 Beta",
-                      f"[{name}] 顶栏版本标识应为 v1.5.3 Beta，实际: {ver_txt!r}")
+                check(ver_txt.strip() == "v1.5.4 Beta",
+                      f"[{name}] 顶栏版本标识应为 v1.5.4 Beta，实际: {ver_txt!r}")
                 host.locator("css=#fab").click()
                 page.wait_for_timeout(200)
                 host.locator("css=#upd").click()
