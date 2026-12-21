@@ -21,7 +21,9 @@
 'use strict';
 
 importScripts('price-search-batch.js');
+importScripts('balance-flip.js');
 var PS = self.SIMPriceSearch;
+var BF = self.SIMBalanceFlip;
 
 var ALARM = 'sim-price-tick';
 var NEXT_ALARM = 'sim-price-next';
@@ -501,6 +503,209 @@ function pruneTpCache() {
     keys.slice(0, keys.length - 8).forEach(function (k) { delete tpMemCache[k]; });
   }
 }
+
+// ===== 倒余额（挂刀）参考模块：密钥仓库 / CSQAQ / SteamDT =====================
+// 独立模块实现见 balance-flip.js；接入与需求文档见 docs/BALANCE_FLIP_MODULE.md。
+// 安全约定：Token 只存在 chrome.storage.local + sync 镜像；面板只能写入/查询布尔状态，
+// 仅用户显式点击“导出备份”才返回明文；任何日志/错误消息都不得拼接 Token。
+function bfSyncGet(keys) {
+  return new Promise(function (resolve) {
+    try {
+      if (!chrome.storage || !chrome.storage.sync) return resolve({});
+      chrome.storage.sync.get(keys, function (d) { resolve(d || {}); });
+    } catch (e) { resolve({}); }
+  });
+}
+function bfSyncSet(obj) {
+  return new Promise(function (resolve) {
+    try {
+      if (!chrome.storage || !chrome.storage.sync) return resolve(false);
+      chrome.storage.sync.set(obj, function () {
+        var err = null;
+        try { err = chrome.runtime.lastError; } catch (e) {}
+        resolve(!err);
+      });
+    } catch (e) { resolve(false); }
+  });
+}
+var bfStore = BF.createSecretStore({
+  localGet: localGet,
+  localSet: localSet,
+  syncGet: bfSyncGet,
+  syncSet: bfSyncSet,
+  now: function () { return Date.now(); }
+});
+
+function bfRestoreAll() {
+  // 先迁移旧扁平 key，再从 sync 合并回填；顺序保证旧 Key 不因 sync 合并丢失
+  return bfStore.migrateLegacyFlat().then(function () {
+    return bfStore.restoreFromSync();
+  }).catch(logErr);
+}
+
+var bfFxCache = { at: 0, rates: null };
+function bfGetCnyFxRates() {
+  if (bfFxCache.rates && Date.now() - bfFxCache.at < 6 * 3600 * 1000) return Promise.resolve(bfFxCache.rates);
+  return fetchJsonWithTimeout('https://open.er-api.com/v6/latest/CNY', 6500).then(function (d) {
+    var rates = d && d.rates && typeof d.rates === 'object' ? d.rates : null;
+    if (!rates) throw new Error('FX rates unavailable');
+    bfFxCache = { at: Date.now(), rates: rates };
+    return rates;
+  });
+}
+function bfFxToWallet(currencyName) {
+  var cur = String(currencyName || 'CNY').toUpperCase();
+  if (cur === 'CNY') return Promise.resolve(1);
+  return bfGetCnyFxRates().then(function (rates) {
+    var fx = Number(rates[cur]);
+    if (!isFinite(fx) || fx <= 0) throw new Error('fx_missing');
+    return fx;
+  });
+}
+
+// --- CSQAQ 挂刀行情：按页抓取，单 IP 限 1 次/秒，缓存 10 分钟 ---
+var bfCsCache = { at: 0, rows: [], error: '', partial: false };
+var BF_CSQ_MAX_PAGES = 4;
+function bfFetchCsqaq(token, force) {
+  var now = Date.now();
+  if (!force && bfCsCache.rows && bfCsCache.rows.length && now - bfCsCache.at < 10 * 60 * 1000) {
+    return Promise.resolve(bfCsCache);
+  }
+  var all = [], error = '', partial = false, page = 1;
+  function onePage() {
+    if (page > BF_CSQ_MAX_PAGES) { partial = true; return Promise.resolve(); }
+    var wait = page === 1 ? 0 : 1100;
+    return new Promise(function (r) { setTimeout(r, wait); }).then(function () {
+      var ctl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+      var timer = setTimeout(function () { if (ctl) { try { ctl.abort(); } catch (e) {} } }, 9000);
+      var opts = {
+        method: 'POST', credentials: 'omit', cache: 'no-store',
+        headers: { 'Accept': 'application/json', 'Content-Type': 'application/json', 'ApiToken': token }
+      };
+      if (ctl) opts.signal = ctl.signal;
+      opts.body = JSON.stringify(BF.buildCsqaqBody(page));
+      return fetch(BF.CSQAQ_ENDPOINT, opts).then(function (res) {
+        clearTimeout(timer);
+        if (res.status === 400 || res.status === 401 || res.status === 403) { var e = new Error('auth'); e.status = res.status; throw e; }
+        if (res.status === 429) throw new Error('rate_limited');
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        return res.json();
+      }, function (e) { clearTimeout(timer); throw e; }).then(function (body) {
+        if (!body || body.code !== 200 || !Array.isArray(body.data)) {
+          var code = body && (body.code === 401 || body.code === 400) ? 'auth' : 'csqaq_failed';
+          throw new Error(code);
+        }
+        if (!body.data.length) return false;
+        all = all.concat(body.data);
+        page++;
+        return true;
+      }).then(function (more) {
+        if (more === false) return;
+        return onePage();
+      });
+    });
+  }
+  return onePage().catch(function (e) {
+    error = String((e && e.message) || e);
+  }).then(function () {
+    var out = { at: Date.now(), rows: all, error: error, partial: partial };
+    if (!error) bfCsCache = out;
+    return out;
+  });
+}
+
+function bfHandleArbPrices(msg) {
+  var source = String(msg.source || '');
+  var cur = String(msg.currencyName || 'CNY').toUpperCase();
+  var unit = msg.priceUnit === 1 ? 1 : 100;
+  if (source === 'csqaq') {
+    return bfStore.readLocal().then(function (sec) {
+      var token = BF.getToken(sec, 'csqaqToken');
+      if (!token) return { ok: false, error: 'missing_key', rows: [], providers: [] };
+      return bfFxToWallet(cur).catch(function () { return null; }).then(function (fx) {
+        if (!(fx > 0)) return { ok: false, error: 'fx_missing', rows: [], providers: [] };
+        return bfFetchCsqaq(token, !!msg.force).then(function (data) {
+          if (data.error === 'auth' && !data.rows.length) {
+            return { ok: false, error: 'auth', rows: [], providers: [], fx: fx, currency: cur };
+          }
+          var rows = BF.parseCsqaqRows(data.rows, { fx: fx, priceUnit: unit });
+          if (data.error && !rows.length) {
+            return { ok: false, error: data.error, rows: [], providers: [], fx: fx, currency: cur };
+          }
+          return {
+            ok: true,
+            rows: rows,
+            providers: [{ id: 'buff', name: 'BUFF163' }, { id: 'uu', name: '悠悠有品(UU)' }],
+            fx: fx, fx_currency: 'CNY', currency: cur,
+            partial: !!data.partial, warning: data.error || '', ts: Date.now()
+          };
+        });
+      });
+    });
+  }
+  if (source === 'steamdt') {
+    var names = Array.isArray(msg.names) ? msg.names : [];
+    if (!names.length) return Promise.resolve({ ok: true, prices: {}, providers: [], names: [] });
+    return bfStore.readLocal().then(function (sec) {
+      var key = BF.getToken(sec, 'steamdtKey');
+      if (!key) return { ok: false, error: 'missing_key', prices: {}, providers: [] };
+      return bfFxToWallet(cur).catch(function () { return null; }).then(function (fx) {
+        if (!(fx > 0)) return { ok: false, error: 'fx_missing', prices: {}, providers: [] };
+        var uniq = [];
+        var seen = {};
+        names.forEach(function (n) { var s = String(n == null ? '' : n); if (s && !seen[s]) { seen[s] = 1; uniq.push(s); } });
+        var chunks = [];
+        for (var i = 0; i < uniq.length; i += 100) chunks.push(uniq.slice(i, i + 100));
+        var out = {}, provMap = {}, err = '';
+        var p = Promise.resolve();
+        chunks.forEach(function (chunk) {
+          p = p.then(function () {
+            if (err) return;
+            var ctl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+            var timer = setTimeout(function () { if (ctl) { try { ctl.abort(); } catch (e) {} } }, 9000);
+            var opts = {
+              method: 'POST', credentials: 'omit', cache: 'no-store',
+              headers: { 'Accept': 'application/json', 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + key }
+            };
+            if (ctl) opts.signal = ctl.signal;
+            opts.body = JSON.stringify(BF.buildSteamDtBody(chunk));
+            return fetch('https://open.steamdt.com/open/cs2/v1/price/batch', opts).then(function (res) {
+              clearTimeout(timer);
+              if (res.status === 401 || res.status === 403) throw new Error('auth');
+              if (!res.ok) throw new Error('HTTP ' + res.status);
+              return res.json();
+            }, function (e) { clearTimeout(timer); throw e; }).then(function (body) {
+              if (!body || body.success === false) throw new Error('steamdt_failed');
+              var parsed = BF.parseSteamDtBatch(body, { fx: fx, priceUnit: unit });
+              Object.keys(parsed.prices).forEach(function (nm) {
+                if (!out[nm]) out[nm] = {};
+                Object.keys(parsed.prices[nm]).forEach(function (pid) {
+                  var old = out[nm][pid], nw = parsed.prices[nm][pid];
+                  if (!old || nw.p < old.p) out[nm][pid] = nw;
+                });
+              });
+              Object.keys(parsed.providers).forEach(function (pid) { provMap[pid] = parsed.providers[pid]; });
+            }).catch(function (e) {
+              var m = String((e && e.message) || e);
+              err = m === 'auth' ? 'auth' : ('steamdt_failed:' + m);
+            });
+          });
+        });
+        return p.then(function () {
+          if (err && !Object.keys(out).length) return { ok: false, error: err, prices: {}, providers: [] };
+          return {
+            ok: true, error: '',
+            prices: out,
+            providers: Object.keys(provMap).map(function (pid) { return { id: pid, name: provMap[pid] }; }),
+            fx: fx, fx_currency: 'CNY', currency: cur, ts: Date.now()
+          };
+        });
+      });
+    });
+  }
+  return Promise.resolve({ ok: false, error: 'unknown_source', rows: [], prices: {}, providers: [] });
+}
+
 function fetchJsonWithTimeout(url, ms) {
   return new Promise(function (resolve, reject) {
     var ctl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
@@ -1072,8 +1277,16 @@ function ensureAlarm() {
 }
 
 if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.onInstalled) {
-  chrome.runtime.onInstalled.addListener(function () { ensureAlarm(); tick(); });
-  chrome.runtime.onStartup.addListener(function () { ensureAlarm(); tick(); });
+  chrome.runtime.onInstalled.addListener(function () { ensureAlarm(); tick(); bfRestoreAll(); });
+  chrome.runtime.onStartup.addListener(function () { ensureAlarm(); tick(); bfRestoreAll(); });
+  if (chrome.storage && chrome.storage.onChanged) {
+    chrome.storage.onChanged.addListener(function (changes, area) {
+      // 倒余额密钥：sync 变化按时间戳合并回本地，不直接覆盖本地更新的清除
+      if (area === 'sync' && changes && changes[BF.SECRET_KEY]) {
+        bfStore.applySyncValue(changes[BF.SECRET_KEY].newValue).catch(logErr);
+      }
+    });
+  }
   chrome.alarms.onAlarm.addListener(function (a) {
     if (!a || (a.name !== ALARM && a.name !== NEXT_ALARM)) return;
     if (a.name === NEXT_ALARM) { try { chrome.alarms.clear(NEXT_ALARM); } catch (e) {} }
@@ -1149,6 +1362,49 @@ if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.onInstalle
           });
         });
       }).then(function (res) { sendResponse(res || { ok: false }); }, function () { sendResponse({ ok: false }); });
+      return true;
+    }
+
+    if (msg.type === 'sim:arb-config') {
+      // set：只接受非空字段（空串不会清空已有配置）；clear：显式清空某字段；get：只返回布尔状态
+      var actP = null;
+      if (msg.set && typeof msg.set === 'object') {
+        var sets = msg.set;
+        actP = Promise.resolve();
+        var applied = {};
+        ['csqaqToken', 'steamdtKey'].forEach(function (k) {
+          if (typeof sets[k] === 'string' && sets[k].trim()) {
+            actP = actP.then(function () {
+              return bfStore.setField(k, sets[k]).then(function (r) { applied[k] = true; }, function () { applied[k] = false; });
+            });
+          }
+        });
+        actP = actP.then(function () { return bfStore.status(); }).then(function (st) {
+          st.applied = applied;
+          return st;
+        });
+      } else if (typeof msg.clear === 'string' && BF.SECRET_FIELDS.indexOf(msg.clear) >= 0) {
+        actP = bfStore.clearField(msg.clear).then(function () { return bfStore.status(); });
+      } else if (msg.action === 'export') {
+        actP = bfStore.exportBackup().then(function (b) { return { ok: true, backup: b }; });
+      } else if (msg.action === 'import') {
+        var parsed = BF.parseBackup(msg.backup);
+        actP = parsed.ok
+          ? bfStore.importFields(parsed.fields).then(function () { return bfStore.status(); })
+          : Promise.resolve({ ok: false, error: parsed.error });
+      } else {
+        actP = bfStore.status();
+      }
+      actP.then(function (r) { sendResponse(r); }, function (e) {
+        sendResponse({ ok: false, error: String((e && e.message) || e) });
+      });
+      return true;
+    }
+
+    if (msg.type === 'sim:arb-prices') {
+      bfHandleArbPrices(msg).then(function (res) { sendResponse(res); }, function (e) {
+        sendResponse({ ok: false, error: String((e && e.message) || e), rows: [], prices: {}, providers: [] });
+      });
       return true;
     }
 

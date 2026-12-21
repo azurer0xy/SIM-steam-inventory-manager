@@ -661,6 +661,35 @@
       .spx { width:24px; height:24px; border:1px solid var(--line); background:#223247; color:#9fbfd6;
         border-radius:2px; cursor:pointer; font-size:16px; line-height:1; }
       .spx:hover { color:#fff; border-color:#a4362f; background:#3a2525; }
+      /* 倒余额（挂刀）参考模块 */
+      .arbcfg { border:1px solid #223247; background:#13202d; border-radius:3px; padding:8px 10px; margin-bottom:8px; font-size:11px; }
+      .arbline { display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-top:4px; color:#9fbfd6; }
+      .arbline b { color:#dbe9f5; }
+      .arbline a { color:var(--blue); text-decoration:none; }
+      .arbline a:hover { text-decoration:underline; }
+      .arbstate { padding:1px 5px; border-radius:2px; border:1px solid #2a475e; background:#101a25; }
+      .arbstate.ok { color:var(--lime); border-color:#3d5211; }
+      .arbstate.bad { color:#e0a96d; border-color:#5a4320; }
+      .arbcfg .row { display:flex; gap:5px; margin-top:5px; align-items:center; flex-wrap:wrap; }
+      .arbcfg input[type=password], .arbcfg input[type=text], .arbcfg textarea {
+        flex:1 1 160px; min-width:110px; background:#0e1620; color:#dbe6ee; border:1px solid #223247;
+        border-radius:2px; padding:4px 6px; font:inherit; font-size:11px; }
+      .arbcfg textarea { width:100%; flex:1 1 100%; height:90px; resize:vertical; word-break:break-all; }
+      .arbmsg { color:#9fbfd6; font-size:10.5px; margin-left:4px; }
+      .arbmsg.bad { color:#e08a82; }
+      .arbnote { color:#7f9db3; font-size:10px; line-height:1.5; margin-top:6px; }
+      .arbbar { display:flex; gap:6px; align-items:center; flex-wrap:wrap; margin:6px 0; font-size:11px; }
+      .arbbar select { background:#0e1620; color:#dbe6ee; border:1px solid #223247; border-radius:2px; padding:3px 5px; font:inherit; font-size:11px; }
+      .arbhead, .arbrow { display:grid; grid-template-columns:minmax(0,1fr) 74px 74px 74px 54px; gap:5px; align-items:center; }
+      .arbhead { font-size:10px; color:#8fb8d4; padding:3px 5px; border-bottom:1px solid #223247; }
+      .arbrow { padding:5px; border-bottom:1px solid #1a2836; font-size:11px; }
+      .arbrow:hover { background:#172b3a; }
+      .arbrow .an { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:#dbe9f5; }
+      .arbrow .an small { color:#8fb8d4; margin-left:4px; }
+      .arbrow .num { text-align:right; font-variant-numeric:tabular-nums; color:#9fbfd6; }
+      .arbrow .rat { text-align:right; font-weight:600; color:var(--lime); font-variant-numeric:tabular-nums; }
+      .arbrow .rat.low { color:#9fbfd6; }
+      @media (max-width:520px) { .arbhead, .arbrow { grid-template-columns:minmax(0,1fr) 58px 58px 54px 46px; gap:3px; font-size:10px; } .arbrow .hide-sm { display:none; } }
       .spsec { font-size:10.5px; letter-spacing:.5px; color:#8fb8d4; margin:10px 0 5px; text-transform:uppercase; }
       .fee-grid { display:grid; grid-template-columns:repeat(4,1fr); gap:6px; margin-top:6px; }
       .fee-tile { background:#101a25; border:1px solid #223247; padding:7px 6px; position:relative; overflow:hidden; }
@@ -924,6 +953,7 @@
       <div class="tabs" id="sidetabs">
         <button type="button" data-tab="account" class="on">账号</button>
         <button type="button" data-tab="history">交易记录</button>
+        <button type="button" data-tab="arb">倒余额</button>
           <button type="button" data-tab="fav">收藏</button>
       </div>
       <div class="sbody" id="sidebody"></div>
@@ -1004,6 +1034,7 @@
     ['分类筛选（仅影响展示）', 'Category (display only)'], ['全部物品', 'All items'],
     ['仅武器箱', 'Cases only'], ['排除武器箱', 'Exclude cases'],
     ['隐藏不可售', 'Hide unsellable'], ['隐藏无底价', 'Hide no-price'],
+    ['倒余额', 'Balance flip'],
     ['定价模式', 'Pricing mode'], ['跟随市场最低价', 'Follow lowest price'],
     ['固定到手价', 'Fixed received price'], ['预览定价', 'Preview prices'],
     ['固定到手价（最小单位）', 'Fixed price (units)'], ['最低到手（最小单位）', 'Min received (units)'],
@@ -3496,6 +3527,419 @@
   });
 
   // ===== v1.5 Beta：头像旁账号抽屉（账号 / 交易记录 / 收藏） =====
+
+  // ===== 倒余额（挂刀）参考模块：面板侧 ================================
+  // 需求与接入说明见 docs/BALANCE_FLIP_MODULE.md。
+  // 密钥只由后台保存；面板只拿得到 configured/synced 布尔状态；仅“备份”按钮会取回明文。
+  const ARB_STATE = {
+    cfg: null,        // { configured:{csqaq,steamdt}, synced:{...} }
+    rows: [], ts: 0, loading: false, started: false,
+    warnings: [], msg: '', msgBad: false,
+    filter: 'all', minVol: 0,
+    ioOpen: false, ioMode: '', ioText: '',
+  };
+  const BF_LABELS = { buff: 'BUFF163', uu: '悠悠有品(UU)', c5: 'C5Game', skinport: 'Skinport', marketcsgo: 'Market.CSGO', waxpeer: 'Waxpeer' };
+  let arbMetaPromise = null;
+  let arbLoadSeq = 0;
+
+  function arbStatusText(key) {
+    const c = ARB_STATE.cfg || { configured: {}, synced: {} };
+    if (!(c.configured && c.configured[key])) return T('未配置', 'Not configured');
+    return (c.synced && c.synced[key]) ? T('已配置 · 本地 + 云同步', 'Configured · local + sync')
+      : T('已配置 · 仅本地', 'Configured · local only');
+  }
+  function arbErrText(code) {
+    const c = String(code == null ? '' : code);
+    if (c === 'missing_key') return T('未配置 Token', 'Token not configured');
+    if (c === 'auth') return T('Token 无效，或当前 IP 未在 CSQAQ 绑定白名单', 'Invalid token, or current IP is not whitelisted in CSQAQ');
+    if (c === 'rate_limited') return T('请求过快（CSQAQ 限 1 次/秒），稍后再试', 'Rate limited (CSQAQ: 1 req/s), retry later');
+    if (c === 'fx_missing') return T('汇率服务不可用', 'Exchange-rate service unavailable');
+    if (c === 'storage_write_failed') return T('保存失败：浏览器存储不可写', 'Save failed: browser storage is not writable');
+    if (c === 'invalid_json') return T('备份内容不是合法 JSON', 'Backup is not valid JSON');
+    if (c === 'no_valid_fields') return T('备份里没有可导入的字段', 'Backup contains no importable fields');
+    if (c.indexOf('steamdt_failed') === 0) return T('SteamDT 查询失败', 'SteamDT query failed');
+    if (c.indexOf('HTTP ') === 0) return T('网络或服务异常（', 'Network/service error (') + c + ')';
+    if (/abort/i.test(c)) return T('请求超时', 'Request timed out');
+    return c || T('未知错误', 'Unknown error');
+  }
+
+  // 读取后台配置状态；首次顺便把旧版 localStorage 的 SteamDT Key 迁移进后台安全存储
+  function ensureArbMeta(force) {
+    if (!force && ARB_STATE.cfg) return Promise.resolve(ARB_STATE.cfg);
+    if (!force && arbMetaPromise) return arbMetaPromise;
+    arbMetaPromise = bgSend('sim:arb-config', {}, 5000).then((r) => {
+      let cfg = (r && r.ok) ? r : { ok: false, configured: {}, synced: {} };
+      let legacy = '';
+      try { legacy = localStorage.getItem('sim_steamdt_key') || ''; } catch (e) {}
+      if (legacy && !(cfg.configured && cfg.configured.steamdt)) {
+        return bgSend('sim:arb-config', { set: { steamdtKey: legacy } }, 6000).then((r2) => {
+          if (r2 && r2.ok && r2.configured && r2.configured.steamdt) {
+            try { localStorage.removeItem('sim_steamdt_key'); } catch (e) {}
+            return r2;
+          }
+          return cfg;
+        });
+      }
+      return cfg;
+    }).catch(() => ({ ok: false, configured: {}, synced: {} })).then((cfg) => {
+      ARB_STATE.cfg = cfg;
+      arbMetaPromise = null;
+      return cfg;
+    });
+    return arbMetaPromise;
+  }
+
+  function arbRowsFiltered() {
+    const f = ARB_STATE.filter;
+    const mv = Number(ARB_STATE.minVol) || 0;
+    return (ARB_STATE.rows || []).filter((r) => {
+      if (!r || !r.name || !(Number(r.ratio) > 0)) return false;
+      if (f !== 'all' && r.src !== f) return false;
+      if (mv > 0 && !(Number(r.volume) >= mv)) return false;
+      return true;
+    }).sort((a, b) => Number(b.ratio) - Number(a.ratio));
+  }
+
+  function renderArbRowsHtml() {
+    if (ARB_STATE.loading && !ARB_STATE.rows.length) {
+      return `<div class="arbnote">${esc(T('正在查询倒余额行情…', 'Loading balance-flip quotes…'))}</div>`;
+    }
+    const list = arbRowsFiltered();
+    if (!list.length) {
+      return `<div class="arbnote">${esc(ARB_STATE.rows.length
+        ? T('当前筛选条件下没有结果。', 'No results under current filters.')
+        : T('暂无数据。配置 CSQAQ Token 可获取第三方平台挂刀行情；未配置时只显示公共平台与库存物品的参考比例。',
+            'No data yet. Configure a CSQAQ token for cross-market quotes; without it only public providers and inventory items are shown.'))}</div>`;
+    }
+    const cur = (window.SteamSeller && window.SteamSeller.meta || {}).currency_code ?? 1;
+    const top = list.slice(0, 120);
+    let html = `<div class="arbhead"><span>${esc(T('物品 / 平台', 'Item / platform'))}</span><span class="num">${esc(T('平台价', 'Buy'))}</span><span class="num">${esc(T('挂底到手', 'Net'))}</span><span class="num">${esc(T('丢求购到手', 'Bid net'))}</span><span class="num">${esc(T('比例', 'Ratio'))}</span></div>`;
+    top.forEach((r) => {
+      const rp = Number(r.ratio) || 0;
+      html += `<div class="arbrow">
+        <div class="an" title="${esc(r.displayName || r.name)} · ${esc(r.name)}"><span>${esc(r.displayName || r.name)}</span><small>${esc(r.srcName || r.src || '')}</small></div>
+        <div class="num">${esc(fmt(r.extPrice, cur))}</div>
+        <div class="num">${esc(fmt(r.received || 0, cur))}</div>
+        <div class="num hide-sm">${r.receivedBuy ? esc(fmt(r.receivedBuy, cur)) : '—'}</div>
+        <div class="rat ${rp >= 100 ? '' : 'low'}" title="${esc(T('比例 = Steam 到手 ÷ 平台买入价 × 100', 'Ratio = Steam net received ÷ external buy price × 100'))}">${rp.toFixed(1)}%</div>
+      </div>`;
+    });
+    if (list.length > top.length) {
+      html += `<div class="arbnote">${esc(T(`仅显示前 ${top.length} 条，共 ${list.length} 条`, `Showing top ${top.length} of ${list.length}`))}</div>`;
+    }
+    return html;
+  }
+
+  function drawArbRows() {
+    const box = $('arbrows');
+    if (box) box.innerHTML = renderArbRowsHtml();
+    const msg = $('arbmsg');
+    if (msg) {
+      const war = (ARB_STATE.warnings || []).map(arbErrText).filter(Boolean);
+      const text = [ARB_STATE.msg].concat(war).filter(Boolean).join(' · ');
+      msg.textContent = text;
+      msg.className = 'arbmsg' + ((ARB_STATE.msgBad || war.length) ? ' bad' : '');
+    }
+  }
+
+  function renderArbSide() {
+    if (!sideOpen || !$('sidebody')) return;
+    const body = $('sidebody');
+    const cfg = ARB_STATE.cfg || { configured: {}, synced: {} };
+    const cqOn = !!(cfg.configured && cfg.configured.csqaq);
+    const dtOn = !!(cfg.configured && cfg.configured.steamdt);
+    const cqPh = cqOn ? T('已配置（留空保持不变）', 'Configured (leave blank to keep)') : T('粘贴 CSQAQ ApiToken', 'Paste CSQAQ ApiToken');
+    const dtPh = dtOn ? T('已配置（留空保持不变）', 'Configured (leave blank to keep)') : T('粘贴 SteamDT Key（可选）', 'Paste SteamDT Key (optional)');
+    body.innerHTML = `
+      <div class="arbcfg">
+        <div class="arbline"><b>CSQAQ</b><span class="arbstate ${cqOn ? 'ok' : 'bad'}">${esc(arbStatusText('csqaq'))}</span>
+          <a href="https://csqaq.com/home" target="_blank" rel="noopener noreferrer">${esc(T('获取 ApiToken / 绑定 IP ↗', 'Get ApiToken / bind IP ↗'))}</a></div>
+        <div class="row">
+          <input type="password" id="arb_csqaq" autocomplete="off" spellcheck="false" placeholder="${esc(cqPh)}">
+          <button type="button" class="smini" id="arb_csqaq_save">${esc(L('保存'))}</button>
+          ${cqOn ? `<button type="button" class="smini" id="arb_csqaq_clear">${esc(L('清除'))}</button>` : ''}
+        </div>
+        <div class="arbline" style="margin-top:8px"><b>SteamDT</b><span class="arbstate ${dtOn ? 'ok' : 'bad'}">${esc(arbStatusText('steamdt'))}</span>
+          <a href="https://www.steamdt.com/" target="_blank" rel="noopener noreferrer">${esc(T('获取 Key（可选）↗', 'Get Key (optional) ↗'))}</a></div>
+        <div class="row">
+          <input type="password" id="arb_steamdt" autocomplete="off" spellcheck="false" placeholder="${esc(dtPh)}">
+          <button type="button" class="smini" id="arb_steamdt_save">${esc(L('保存'))}</button>
+          ${dtOn ? `<button type="button" class="smini" id="arb_steamdt_clear">${esc(L('清除'))}</button>` : ''}
+        </div>
+        <div class="row" style="margin-top:8px">
+          <button type="button" class="smini" id="arb_backup">${esc(T('备份 Token', 'Back up tokens'))}</button>
+          <button type="button" class="smini" id="arb_restore">${esc(T('恢复备份', 'Restore backup'))}</button>
+          <span class="arbmsg" id="arbmsg"></span>
+        </div>
+        <div class="row ${ARB_STATE.ioOpen ? '' : 'hidden'}" id="arb_io">
+          <textarea id="arb_iotext" spellcheck="false" placeholder="${esc(T('备份 JSON 会显示在这里；粘贴备份 JSON 后点“导入”', 'Backup JSON appears here; paste one and click Import'))}"></textarea>
+          <button type="button" class="smini" id="arb_iocopy">${esc(T('复制', 'Copy'))}</button>
+          <button type="button" class="smini" id="arb_ioapply">${esc(T('导入', 'Import'))}</button>
+          <button type="button" class="smini" id="arb_ioclose">${esc(L('收起'))}</button>
+        </div>
+        <div class="arbnote">${esc(T('Token 只保存在本机扩展存储并同步一份到 Chrome 同步空间，不会回显到页面；填一次后重启、更新扩展都不需要重填。备份 JSON 是明文，请自行妥善保存。',
+          'Tokens are kept in extension storage and mirrored to Chrome sync, never echoed back to the page; fill once and restarts/updates keep them. Backup JSON is plaintext — store it safely.'))}</div>
+      </div>
+      <div class="arbbar">
+        <select id="arb_filter">
+          <option value="all">${esc(T('全部平台', 'All platforms'))}</option>
+          <option value="buff">BUFF163</option>
+          <option value="uu">${esc(T('悠悠有品(UU)', 'YouPin (UU)'))}</option>
+          <option value="c5">C5Game</option>
+          <option value="skinport">Skinport</option>
+          <option value="marketcsgo">Market.CSGO</option>
+          <option value="waxpeer">Waxpeer</option>
+        </select>
+        <select id="arb_minvol">
+          <option value="0">${esc(T('成交量不限', 'Any volume'))}</option>
+          <option value="10">${esc(T('成交量 ≥ 10', 'Volume ≥ 10'))}</option>
+          <option value="50">${esc(T('成交量 ≥ 50', 'Volume ≥ 50'))}</option>
+          <option value="100">${esc(T('成交量 ≥ 100', 'Volume ≥ 100'))}</option>
+        </select>
+        <button type="button" class="smini" id="arb_refresh">${esc(L('刷新'))}</button>
+        <span class="arbmsg">${ARB_STATE.ts ? esc(fmtTime(ARB_STATE.ts)) : ''}</span>
+      </div>
+      <div id="arbrows">${renderArbRowsHtml()}</div>
+      <div class="arbnote">${esc(T('比例 = Steam 卖家到手（CS2 扣 5%+10%，约 ÷1.15）÷ 外部平台买入价 × 100；≥100% 表示理论上不亏（未计交易冷却、汇率波动、提现成本）。数据只作参考，不构成交易建议。',
+        'Ratio = Steam seller net (CS2 fee 5%+10%, ≈ ÷1.15) ÷ external buy price × 100; ≥100% is break-even before trade holds, FX moves and payout costs. Reference only.'))}</div>
+    `;
+    const sel = $('arb_filter'); if (sel) sel.value = ARB_STATE.filter;
+    const mv = $('arb_minvol'); if (mv) mv.value = String(ARB_STATE.minVol || 0);
+    if (ARB_STATE.ioOpen) {
+      const ta = $('arb_iotext');
+      if (ta) ta.value = ARB_STATE.ioText || '';
+    }
+    const bindSave = (id, field) => {
+      const btn = $(id);
+      if (!btn) return;
+      btn.addEventListener('click', () => {
+        const input = $(field === 'csqaqToken' ? 'arb_csqaq' : 'arb_steamdt');
+        const val = String((input && input.value) || '').trim();
+        const already = !!(ARB_STATE.cfg && ARB_STATE.cfg.configured && ARB_STATE.cfg.configured[field === 'csqaqToken' ? 'csqaq' : 'steamdt']);
+        if (!val) {
+          ARB_STATE.msg = already ? T('留空保持不变，未修改。', 'Left blank; unchanged.') : T('请输入 Token。', 'Please enter a token.');
+          ARB_STATE.msgBad = !already;
+          drawArbRows();
+          return;
+        }
+        btn.disabled = true;
+        bgSend('sim:arb-config', { set: { [field]: val } }, 7000).then((r) => {
+          btn.disabled = false;
+          if (!r || !r.ok) {
+            ARB_STATE.msg = arbErrText((r && r.error) || 'storage_write_failed'); ARB_STATE.msgBad = true; drawArbRows(); return;
+          }
+          ARB_STATE.cfg = r; ARB_STATE.msg = T('已保存。', 'Saved.'); ARB_STATE.msgBad = false;
+          ARB_STATE.rows = []; ARB_STATE.ts = 0;
+          renderArbSide();
+          loadArbData(true);
+        });
+      });
+    };
+    bindSave('arb_csqaq_save', 'csqaqToken');
+    bindSave('arb_steamdt_save', 'steamdtKey');
+    const bindClear = (btnId, field) => {
+      const btn = $(btnId);
+      if (!btn) return;
+      btn.addEventListener('click', () => {
+        btn.disabled = true;
+        bgSend('sim:arb-config', { clear: field }, 6000).then((r) => {
+          btn.disabled = false;
+          ARB_STATE.cfg = (r && r.ok) ? r : ARB_STATE.cfg;
+          ARB_STATE.rows = []; ARB_STATE.ts = 0;
+          ARB_STATE.msg = T('已清除。', 'Cleared.'); ARB_STATE.msgBad = false;
+          renderArbSide();
+          loadArbData(true);
+        });
+      });
+    };
+    bindClear('arb_csqaq_clear', 'csqaqToken');
+    bindClear('arb_steamdt_clear', 'steamdtKey');
+
+    const bbtn = $('arb_backup');
+    if (bbtn) bbtn.addEventListener('click', () => {
+      bgSend('sim:arb-config', { action: 'export' }, 6000).then((r) => {
+        if (!r || !r.ok || !r.backup) { ARB_STATE.msg = arbErrText((r && r.error) || 'unknown'); ARB_STATE.msgBad = true; drawArbRows(); return; }
+        ARB_STATE.ioOpen = true; ARB_STATE.ioMode = 'export';
+        ARB_STATE.ioText = JSON.stringify(r.backup, null, 2);
+        ARB_STATE.msg = T('备份已生成，复制保存后请妥善保管（明文）。', 'Backup generated; copy and store it safely (plaintext).');
+        ARB_STATE.msgBad = false;
+        renderArbSide();
+      });
+    });
+    const rbtn = $('arb_restore');
+    if (rbtn) rbtn.addEventListener('click', () => {
+      ARB_STATE.ioOpen = true; ARB_STATE.ioMode = 'import';
+      ARB_STATE.msg = T('粘贴备份 JSON 后点“导入”。', 'Paste backup JSON, then click Import.');
+      ARB_STATE.msgBad = false;
+      renderArbSide();
+    });
+    const closbtn = $('arb_ioclose');
+    if (closbtn) closbtn.addEventListener('click', () => {
+      ARB_STATE.ioOpen = false; ARB_STATE.ioText = ''; renderArbSide();
+    });
+    const cbtn = $('arb_iocopy');
+    if (cbtn) cbtn.addEventListener('click', () => {
+      const ta = $('arb_iotext');
+      if (!ta || !ta.value) return;
+      let ok = false;
+      try { ta.focus(); ta.select(); ok = document.execCommand('copy'); } catch (e) {}
+      if (!ok && navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(ta.value).then(() => {
+          ARB_STATE.msg = T('已复制。', 'Copied.'); ARB_STATE.msgBad = false; drawArbRows();
+        }, () => {});
+      } else {
+        ARB_STATE.msg = ok ? T('已复制。', 'Copied.') : T('复制失败，请手动全选复制。', 'Copy failed; select and copy manually.');
+        ARB_STATE.msgBad = !ok; drawArbRows();
+      }
+    });
+    const abtn = $('arb_ioapply');
+    if (abtn) abtn.addEventListener('click', () => {
+      const ta = $('arb_iotext');
+      const text = String((ta && ta.value) || '').trim();
+      if (!text) { ARB_STATE.msg = T('备份内容为空。', 'Backup text is empty.'); ARB_STATE.msgBad = true; drawArbRows(); return; }
+      abtn.disabled = true;
+      bgSend('sim:arb-config', { action: 'import', backup: text }, 7000).then((r) => {
+        abtn.disabled = false;
+        if (!r || !r.ok) { ARB_STATE.msg = arbErrText((r && r.error) || 'invalid_json'); ARB_STATE.msgBad = true; drawArbRows(); return; }
+        ARB_STATE.cfg = r; ARB_STATE.ioOpen = false; ARB_STATE.ioText = '';
+        ARB_STATE.rows = []; ARB_STATE.ts = 0;
+        ARB_STATE.msg = T('备份已导入。', 'Backup imported.'); ARB_STATE.msgBad = false;
+        renderArbSide();
+        loadArbData(true);
+      });
+    });
+    const fsel = $('arb_filter');
+    if (fsel) fsel.addEventListener('change', () => { ARB_STATE.filter = fsel.value || 'all'; drawArbRows(); });
+    const msel = $('arb_minvol');
+    if (msel) msel.addEventListener('change', () => { ARB_STATE.minVol = Number(msel.value) || 0; drawArbRows(); });
+    const ref = $('arb_refresh');
+    if (ref) ref.addEventListener('click', () => loadArbData(true));
+
+    drawArbRows();
+    if (!ARB_STATE.cfg && !arbMetaPromise) {
+      // 兜底：即使不是从标签点击进入，也确保从后台读到配置状态
+      ensureArbMeta().then(() => { if (sideOpen && sideTab === 'arb') renderArbSide(); });
+    } else if (ARB_STATE.cfg && !ARB_STATE.started && !ARB_STATE.loading) {
+      ARB_STATE.started = true;
+      loadArbData(false);
+    }
+  }
+
+  // 拉取三类行情：CSQAQ（需 Token，全市场）→ SteamDT（需 Key，库存物品）→ 公共平台（免 Key，库存物品）
+  async function loadArbData(force) {
+    if (!apiReady()) return;
+    const seq = ++arbLoadSeq;
+    const meta = window.SteamSeller.meta || {};
+    const curName = String(meta.currency_name || 'CNY').toUpperCase();
+    const unit = Number(meta.price_unit) || 100;
+    const cfg = ARB_STATE.cfg || await ensureArbMeta();
+    ARB_STATE.loading = true; ARB_STATE.started = true;
+    ARB_STATE.msg = ''; ARB_STATE.msgBad = false; ARB_STATE.warnings = [];
+    if (!force) ARB_STATE.rows = [];
+    drawArbRows();
+
+    const warnings = [];
+    let rows = [];
+
+    // 1) CSQAQ 全市场挂刀行情：与库存/公共平台查询并行发起，结果稍后合并
+    const cqPromise = (cfg.configured && cfg.configured.csqaq)
+      ? bgSend('sim:arb-prices', { source: 'csqaq', currencyName: curName, priceUnit: unit, force: !!force }, 24000).catch(() => null)
+      : Promise.resolve(null);
+
+    // 2) 库存物品：Steam 到手价（引擎 quote：买家挂牌价 → 卖家到手），供 SteamDT 与公共平台共用
+    const allSellable = items.filter((it) => it && it.sellable !== false && it.lowest && it.name);
+    const receivedByNameCs2 = {};
+    try {
+      allSellable.forEach((it) => {
+        if (String(it.appid) !== '730') return;
+        const q = window.SteamSeller.quote(it.lowest, it.market_fee);
+        if (q && q.ok && q.received > 0) receivedByNameCs2[it.name] = q.received;
+      });
+    } catch (e) {}
+    const cs2Names = Object.keys(receivedByNameCs2);
+
+    // 3) SteamDT（可选）：按库存 CS2 名称批量查 BUFF/UU/C5
+    if (cfg.configured && cfg.configured.steamdt && cs2Names.length) {
+      const dt = await bgSend('sim:arb-prices', { source: 'steamdt', names: cs2Names, currencyName: curName, priceUnit: unit, force: !!force }, 18000);
+      if (seq !== arbLoadSeq) return;
+      if (dt && dt.ok && dt.prices) {
+        Object.keys(dt.prices).forEach((nm) => {
+          const rec = receivedByNameCs2[nm];
+          if (!(rec > 0)) return;
+          const per = dt.prices[nm] || {};
+          Object.keys(per).forEach((pid) => {
+            const e = per[pid];
+            if (!e || !(Number(e.p) > 0)) return;
+            rows.push({
+              name: nm, displayName: nm, appid: '730', img: '',
+              src: pid, srcName: (BF_LABELS[pid] || pid), extPrice: Number(e.p),
+              nativePrice: Number(e.native) || 0, nativeCurrency: 'CNY',
+              received: rec, receivedBuy: 0, volume: Number(e.v) || 0,
+              ratio: rec / Number(e.p) * 100, ratioBuy: 0, mode: 'inventory', ts: Date.now(),
+            });
+          });
+        });
+        if (dt.error) warnings.push(dt.error);
+      } else if (dt) warnings.push(dt.error || 'steamdt_failed');
+    }
+
+    // 4) 公共免 Key 平台（Skinport / Market.CSGO / Waxpeer）：按库存 appid 分组查询
+    try {
+      const groups = new Map();
+      allSellable.forEach((it) => {
+        const app = String(it.appid == null ? '' : it.appid);
+        if (!groups.has(app)) groups.set(app, new Set());
+        groups.get(app).add(it.name);
+      });
+      const parts = Array.from(groups.entries());
+      const resps = await Promise.all(parts.map(([app, set]) => bgSend('sim:tp-prices', {
+        appid: app, currencyName: curName, priceUnit: unit, names: Array.from(set),
+      }, 9500).catch(() => null)));
+      if (seq !== arbLoadSeq) return;
+      allSellable.forEach((it) => {
+        const app = String(it.appid == null ? '' : it.appid);
+        const idx = parts.findIndex(([a]) => a === app);
+        const resp = idx >= 0 ? resps[idx] : null;
+        const e = resp && resp.ok && resp.prices ? resp.prices[app + '|' + it.name] : null;
+        if (!e || !(Number(e.p) > 0)) return;
+        let rec = 0;
+        try { const q = window.SteamSeller.quote(it.lowest, it.market_fee); if (q && q.ok) rec = q.received; } catch (err) {}
+        if (!(rec > 0)) return;
+        const srcList = String(e.src || '').split('+').filter(Boolean);
+        const label = srcList.map((x) => (BF_LABELS[x] || x)).join('+') || (e.src || '');
+        rows.push({
+          name: it.name, displayName: it.name, appid: app, img: it.image || '',
+          src: srcList[0] || e.src || 'tp', srcName: label, extPrice: Number(e.p),
+          nativePrice: 0, nativeCurrency: '', received: rec, receivedBuy: 0,
+          volume: Number(e.v) || 0, ratio: rec / Number(e.p) * 100, ratioBuy: 0,
+          mode: 'inventory', ts: Date.now(),
+        });
+      });
+    } catch (e) {}
+
+    // 5) 等 CSQAQ 返回并放在最前（同名同平台优先保留 CSQAQ 结果），再去重排序
+    const cq = await cqPromise;
+    if (seq !== arbLoadSeq) return;
+    if (cq && cq.ok && Array.isArray(cq.rows)) {
+      rows = cq.rows.concat(rows);
+      if (cq.warning) warnings.push(cq.warning);
+    } else if (cq) {
+      warnings.push(cq.error || 'csqaq_failed');
+    }
+    const seen = new Map();
+    rows.forEach((r) => { if (r && r.name && r.src && !seen.has(r.name + '|' + r.src)) seen.set(r.name + '|' + r.src, r); });
+    rows = Array.from(seen.values()).sort((a, b) => Number(b.ratio) - Number(a.ratio));
+    if (seq !== arbLoadSeq) return;
+    ARB_STATE.rows = rows;
+    ARB_STATE.ts = Date.now();
+    ARB_STATE.warnings = warnings;
+    ARB_STATE.loading = false;
+    if (sideOpen && sideTab === 'arb') {
+      drawArbRows();
+      const tsEl = $('arbbar') || null;
+    }
+  }
+
   function fmtTime(ts) {
     if (!ts) return '—';
     try { return new Date(ts).toLocaleString(); } catch (e) { return '—'; }
@@ -3517,11 +3961,12 @@
   }
   function renderSide() {
     if (!sideOpen || !$('sidebody')) return;
-    const titles = { account: T('账号中心', 'Account center'), history: T('交易记录', 'Sales history'), fav: T('我的收藏', 'Favorites') };
+    const titles = { account: T('账号中心', 'Account center'), history: T('交易记录', 'Sales history'), arb: T('倒余额参考', 'Balance flip reference'), fav: T('我的收藏', 'Favorites') };
     $('sideTitle').textContent = titles[sideTab] || titles.account;
     $('sidetabs').querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.tab === sideTab));
     if (sideTab === 'account') renderAccountSide();
     else if (sideTab === 'history') renderHistorySide();
+    else if (sideTab === 'arb') renderArbSide();
     else renderFavSide();
   }
   function renderAccountSide() {
@@ -3652,10 +4097,12 @@
     sideTab = b.dataset.tab;
     renderSide();
     if (sideTab === 'account') refreshAccountSnap();
+    if (sideTab === 'arb') ensureArbMeta().then(() => { if (sideTab === 'arb') renderArbSide(); });
   });
   $('srefresh').addEventListener('click', () => {
     if (sideTab === 'account') refreshAccountSnap();
     else if (sideTab === 'history') syncRemoteHistory();
+    else if (sideTab === 'arb') { ensureArbMeta(true).then(() => loadArbData(true)); }
     else renderSide();
   });
   document.addEventListener('keydown', (e) => {

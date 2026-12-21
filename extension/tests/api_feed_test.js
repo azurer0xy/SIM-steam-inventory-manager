@@ -9,6 +9,7 @@ const path = require('path');
 const BG = path.resolve(__dirname, '..', 'background.js');
 global.self = global;
 global.importScripts = () => {};
+require('../balance-flip.js'); // background 的 importScripts 在测试里是空实现，这里手动加载独立模块
 
 function clone(v) { return JSON.parse(JSON.stringify(v)); }
 function makeChrome(localStore, sessionStore, opts) {

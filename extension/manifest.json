@@ -19,6 +19,8 @@
     "https://market.csgo.com/*",
     "https://api.waxpeer.com/*",
     "https://open.er-api.com/*",
+    "https://api.csqaq.com/*",
+    "https://open.steamdt.com/*",
     "https://raw.githubusercontent.com/*",
     "https://api.github.com/*",
     "https://github.com/*",

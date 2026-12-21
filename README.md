@@ -13,7 +13,7 @@
 
 **English** · [简体中文](#简体中文)
 
-> **v1.5 — Steam asset control desk** — sell secondary panel with initial price / Steam fee / publisher fee / net breakdown, market-detail modal (24h / 7d / 30d change, 30d range & volume, highest buy order, active listings, daily volume, SVG chart), account drawer (account stats, local sales ledger + fixed Steam history sync), favorites, floating/fullscreen modes, geometric UI accents, background update download and removal of the obsolete main pause button / balance-flip & external API integration.
+> **v1.5 — Steam asset control desk** — sell secondary panel with initial price / Steam fee / publisher fee / net breakdown, market-detail modal (24h / 7d / 30d change, 30d range & volume, highest buy order, active listings, daily volume, SVG chart), account drawer (account stats, local sales ledger + fixed Steam history sync), favorites, floating/fullscreen modes, geometric UI accents, background update download, removal of the obsolete main pause button, and a standalone balance-flip reference module (public providers work keyless; optional CSQAQ / SteamDT token stored once locally + synced, see docs/BALANCE_FLIP_MODULE.md).
 
 ---
 
@@ -65,11 +65,13 @@ A quick look at the three main surfaces. Click an image to open the full-size ve
 node extension/tests/engine_stress_test.js   # 74 engine stress / boundary cases
 node extension/tests/simulation_test.js      # 11 real-scenario simulations
 node extension/tests/api_feed_test.js        # 11 third-party price API integration / fault-tolerance cases
+node extension/tests/balance_flip_test.js    # 10 balance-flip secret store / parser / merge cases
+node extension/tests/balance_flip_bg_test.js # 8 balance-flip background message integration cases
 python3 extension/tests/test_update_e2e.py   # update checker: metadata / fallbacks / stable & pre-release
 # Full E2E suite (23 files): load the unpacked extension in Chromium with mocked Steam
 ```
 
-See [`extension/README.md`](extension/README.md) for full features and parameters, [`OPTIMIZATION_REPORT.md`](OPTIMIZATION_REPORT.md) for engineering notes, and [`docs/PRIVACY.md`](docs/PRIVACY.md) for privacy.
+See [`extension/README.md`](extension/README.md) for full features and parameters, [`docs/BALANCE_FLIP_MODULE.md`](docs/BALANCE_FLIP_MODULE.md) for the standalone balance-flip module spec/integration guide, [`OPTIMIZATION_REPORT.md`](OPTIMIZATION_REPORT.md) for engineering notes, and [`docs/PRIVACY.md`](docs/PRIVACY.md) for privacy.
 
 ## Safety & privacy
 
@@ -90,7 +92,7 @@ See [`extension/README.md`](extension/README.md) for full features and parameter
 
 [English](#sim--steam-inventory-manager) · **简体中文**
 
-> **v1.5 —— Steam 资产中控台**：出售二级面板（初始价 / Steam 手续费 / 发行商费 / 到手价明细）、物品市场详情（24h/7日/30日涨跌、30日区间与成交量、最高求购价、挂单数、日成交量、SVG 走势）、头像旁账号抽屉（账号数据、本地成交台账 + 修复后的 Steam 历史同步）、收藏、浮窗/全屏模式与几何图形 UI；检查更新改走后台并支持确认后下载更新包；移除已无意义的主界面暂停按钮与倒余额/外部平台 API 接入。
+> **v1.5 —— Steam 资产中控台**：出售二级面板（初始价 / Steam 手续费 / 发行商费 / 到手价明细）、物品市场详情（24h/7日/30日涨跌、30日区间与成交量、最高求购价、挂单数、日成交量、SVG 走势）、头像旁账号抽屉（账号数据、本地成交台账 + 修复后的 Steam 历史同步）、收藏、浮窗/全屏模式与几何图形 UI；检查更新改走后台并支持确认后下载更新包；移除已无意义的主界面暂停按钮；倒余额参考以独立模块重新接入账号抽屉（公共平台免 Key，可选 CSQAQ / SteamDT Token 一次填写、本地 + 同步保存，详见 docs/BALANCE_FLIP_MODULE.md）。
 
 ---
 
@@ -115,7 +117,7 @@ See [`extension/README.md`](extension/README.md) for full features and parameter
 - **流程不阻塞** —— 底价未到 100% 时也可勾选、确认并上架已有底价的物品；确认出售会自动中止未完成抓价
 - **价格不丢不旧** —— 底价实时写入 `sessionStorage`（5 分钟 TTL），未抓完自动短冷却续抓
 - **灵活定价** —— 在最低价基础上压价、确认窗逐行改价与 ± 微调，或设置最低到手价；出售二级面板统一展示初始最低价、上架挂牌价、Steam 手续费、发行商费与卖家到手价
-- **v1.5 资产中控台** —— 卡片「详情」查看 Steam 市场行情（24h/7日/30日涨跌、30日区间与成交量、最高求购价、挂单/成交量、SVG 走势）；头像旁抽屉查看账号、成交台账与修复后的 Steam 历史同步；检查更新改由后台请求并支持确认后下载更新包；支持收藏、浮窗/全屏切换与更丰富的几何图形 UI；移除主界面过时的暂停按钮及倒余额/外部平台 API 接入
+- **v1.5 资产中控台** —— 卡片「详情」查看 Steam 市场行情（24h/7日/30日涨跌、30日区间与成交量、最高求购价、挂单/成交量、SVG 走势）；头像旁抽屉查看账号、成交台账与修复后的 Steam 历史同步；检查更新改由后台请求并支持确认后下载更新包；支持收藏、浮窗/全屏切换与更丰富的几何图形 UI；移除主界面过时的暂停按钮；倒余额参考作为独立抽屉模块接入（详见 docs/BALANCE_FLIP_MODULE.md）
 - **排序与上架** —— 待售物品支持默认入库 / 价格从高到低 / 从低到高排序；单种或多选上架均在确认窗核对后逐件串行提交，可随时停止
 - **完整双语** —— 面板内切换 English / 中文，弹窗、提示、日志与更新通知均已本地化
 - **检查更新** —— 优先读取仓库 `version.json`（失败回退 Releases / Tags），正式版与预发行版分别明确提示
