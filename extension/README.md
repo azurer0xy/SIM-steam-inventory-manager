@@ -2,14 +2,11 @@
 
 **Microsoft Edge 加载项 / Add-ons：** [简体中文](https://microsoftedge.microsoft.com/addons/detail/lhpdegggfikmhhimiecllojedddpldbf?hl=zh-CN) · [English](https://microsoftedge.microsoft.com/addons/detail/lhpdegggfikmhhimiecllojedddpldbf?hl=en-US)
 
-当前源码版本 **v1.5.4 Beta**（Steam 资产中控台：倒余额 CSQAQ 口径对齐与全量分页 / 筛选增强 / 直达入口与密钥保存修复 / 费用明细 / 市场详情 / 账号抽屉 / 收藏 / 全屏模式）。
+当前源码版本 **v1.5.1 正式版**（Steam 资产中控台：倒余额 CSQAQ 口径对齐与全量分页 / 筛选增强 / 直达入口与密钥保存修复 / 费用明细 / 市场详情 / 账号抽屉 / 收藏 / 全屏模式）。
 
 > **SIM — Steam 库存管理器 / Steam Inventory Manager**：在 Steam 社区市场页面内抓取库存底价并批量出售，完整中英双语，无后端、无 API Key。
 
-**v1.5.4 Beta（倒余额 CSQAQ 口径对齐 / 全量分页修复）**：界面按 CSQAQ 展示物品缩略图、平台售价、Steam求购价、到手Steam余额、成交量、比例；到手余额 = round(Steam求购价 × 0.87, 3)，比例 = 平台售价 ÷ 到手Steam余额（越低越划算），支持「比例 ≤」筛选；CSQAQ 后台按 1.1 秒/页全量分页（首屏先出、后台轮询、最多 120 页、10 分钟缓存），修复武器箱等物品遗漏；Token/Key 未填写前显示一次填写即可长期使用的提示。
-**v1.5.3 Beta（倒余额筛选增强）**：倒余额筛选栏支持物品搜索、自定义最小成交量、比例下限、平台价上限、排序（比例 / 成交量 / 平台价 / 到手）与重置，行内显示成交量。
-**v1.5.2 Beta（倒余额修复）**：CSQAQ 链接直达官方 ApiToken / 绑定 IP 指南（另附登录入口），SteamDT 链接直达 API 管理页；修复保存 Key 报“浏览器存储不可写”——`storage.sync` 镜像设置 700ms 超时且不影响本地保存，密钥读改写串行化，失败时显式返回错误，本地保存后立即可用。
-**v1.5.1 Beta（倒余额模块完整版）**：账号抽屉「倒余额」页签完整接入——CSQAQ 全市场挂刀行情（分页最多 4 页、单 IP 限速 1 次/秒、10 分钟缓存，并发刷新复用同一次抓取）、可选 SteamDT 库存 CS2 报价、公共免 Key 平台（Skinport / Market.CSGO / Waxpeer）三路合并去重，支持平台与最低成交量筛选、CNY 汇率换算钱包币种（含 UAH）；Token 存于版本化 `sim_secret_cfg_v1`（本地 + Chrome 同步镜像、逐字段时间戳、显式清除不被旧值/旧配置复活、留空不覆盖、备份/恢复明文仅在显式操作时导出）；补齐英文界面（保存/清除/收起/平台名）与语言切换即时重绘。
+**v1.5.1（正式版 · 倒余额 CSQAQ 口径对齐 / 全量分页修复）**：界面按 CSQAQ 展示物品缩略图、平台售价、Steam求购价、到手Steam余额、成交量、比例；到手余额 = round(Steam求购价 × 0.87, 3)，比例 = 平台售价 ÷ 到手Steam余额（越低越划算），支持物品搜索、自定义最小成交量、比例 ≤ / 平台价 ≤ 筛选、排序与重置；CSQAQ 后台按 1.1 秒/页全量分页（首屏先出、后台轮询、最多 120 页、10 分钟缓存），修复武器箱等物品遗漏；Token/Key 未填写前显示一次填写即可长期使用的提示；CSQAQ 链接直达官方 ApiToken / 绑定 IP 指南，SteamDT 链接直达 API 管理页，Token 本地保存更稳健；账号抽屉「倒余额」页签完整集成（CSQAQ 全市场行情 + 可选 SteamDT + 公共免 Key 平台三路报价合并，支持平台与成交量筛选、CNY 汇率换算钱包币种含 UAH）。
 **v1.5 正式版（Steam 资产中控台）**：出售二级面板（初始价 → 挂牌价 → Steam 费/发行商费 → 到手价，附费率条与示例）；卡片「详情」展示 24h / 7日 / 30日涨跌、30日价格区间与成交量、最高求购价、求购数量、在售挂单数、最低在售档、日成交量、中位价与 SVG 几何走势图；头像旁新增账号抽屉（账号/钱包/台账统计、本地成交台账 + 修复后的 Steam 远程历史同步，正确区分买入/卖出并汇总远程卖出入账）；新增收藏（卡片/详情/抽屉筛选，本地持久化）；支持浮窗/页面内全屏模式并联动网格密度与抽屉宽度；主界面移除过时暂停按钮并清理冗余控件；UI 增加网格/菱形/六边形/三角形与费用占比条等几何图形。检查更新改由 background 统一请求 GitHub（绕过页面 CSP/跨域限制），点击检查更新可直接弹窗确认并下载新版本 zip 到本机下载目录；账号抽屉新增独立「倒余额」参考模块：公共平台（Skinport / Market.CSGO / Waxpeer）免 Key 可用，CSQAQ / SteamDT 只需填写一次 Token（本地 + Chrome 同步双写，可备份恢复，详见 docs/BALANCE_FLIP_MODULE.md）。
 **v1.4 正式版**：多标签抓价租约与可见标签抢占、后台静默刷新多分类库存、首次抓价提速（并发 6 / orderbook 150→70ms / 首请求立即发出）、页面与后台共享原始价格时间戳；新增多平台公共批量底价（Skinport / Market.CSGO / Waxpeer，多平台取最低价，5 分钟缓存并落 `storage.session` 抵抗 SW 休眠；平台失败 60 秒冷却并跳过，极端离群低价不采用、零挂单过滤），库存加载完成即预取批量表，大库存最多等 1.5s 后开始精准抓价，没有任何平台收录的物品（如小众交易卡牌）逐件走 Steam orderbook → priceoverview 精准抓价；小库存直接逐件抓价。注：Steam 乌克兰区（UAH）市场目前仅支持整数格里夫纳（无 kopiykas），因此 UAH 物品底价显示为 x.00 属 Steam 官方定价规则，插件未做取整。
 **v1.3 修订（覆盖原 v1.3，版本号不变）**：修复真实 Steam `/market/orderbook` 的 `{data:{success,data}}` 包装响应解析，解决底价抓取卡 0 进度；搜索扫描改为显式 opt-in（Steam 搜索接口当前返回 404），默认走并发 orderbook 直查；接入 MV3 后台 Service Worker 静默缓存底价（仅 orderbook、`chrome.storage.local`、`alarms`、与页面抓价互斥、按最新分类替换清单，页面抓价自动合并缓存命中零请求）；登录探测禁用陈旧缓存，请求增加 15s 超时保护。

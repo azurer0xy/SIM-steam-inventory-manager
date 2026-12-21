@@ -1,13 +1,13 @@
 {
-  "version": "1.5.4",
-  "tag": "v1.5.4-beta",
-  "name": "v1.5.4 Beta — 倒余额 CSQAQ 口径对齐 · 全量分页修复遗漏",
-  "prerelease": true,
-  "url": "https://github.com/azurer0xy/SIM-steam-inventory-manager/releases/tag/v1.5.4-beta",
+  "version": "1.5.1",
+  "tag": "v1.5.1",
+  "name": "v1.5.1 — 倒余额 CSQAQ 口径对齐 · 全量分页修复遗漏（正式版）",
+  "prerelease": false,
+  "url": "https://github.com/azurer0xy/SIM-steam-inventory-manager/releases/tag/v1.5.1",
   "stable": {
-    "version": "1.5",
-    "tag": "v1.5",
-    "url": "https://github.com/azurer0xy/SIM-steam-inventory-manager/releases/tag/v1.5"
+    "version": "1.5.1",
+    "tag": "v1.5.1",
+    "url": "https://github.com/azurer0xy/SIM-steam-inventory-manager/releases/tag/v1.5.1"
   },
-  "updated_at": "2026-12-21T20:35:00+08:00"
+  "updated_at": "2026-12-21T20:30:00+08:00"
 }
