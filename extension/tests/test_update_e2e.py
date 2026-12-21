@@ -86,7 +86,7 @@ def main():
 
     # 静态检查
     check(CUR_VERSION == "1.5", "manifest 版本为 1.5: " + CUR_VERSION)
-    check(MANIFEST.get("version_name") == "1.5 Beta", "manifest version_name 为 1.5 Beta")
+    check(MANIFEST.get("version_name") == "1.5", "manifest version_name 为 1.5")
     panel_src = (ROOT / "panel.js").read_text(encoding="utf-8")
     bg_src = (ROOT / "background.js").read_text(encoding="utf-8")
     check("sim:check-update" in panel_src and "sim:download-update" in panel_src,
@@ -108,10 +108,10 @@ def main():
                    "url": "https://github.com/azurer0xy/SIM-steam-inventory-manager/releases/tag/v1.3"},
     }
     meta_new = {
-        "version": "1.5", "tag": "v1.5", "prerelease": False,
-        "url": "https://github.com/azurer0xy/SIM-steam-inventory-manager/releases/tag/v1.5",
-        "stable": {"tag": "v1.5",
-                   "url": "https://github.com/azurer0xy/SIM-steam-inventory-manager/releases/tag/v1.5"},
+        "version": "1.6", "tag": "v1.6", "prerelease": False,
+        "url": "https://github.com/azurer0xy/SIM-steam-inventory-manager/releases/tag/v1.6",
+        "stable": {"tag": "v1.6",
+                   "url": "https://github.com/azurer0xy/SIM-steam-inventory-manager/releases/tag/v1.6"},
     }
     meta_new_pre = {
         "tag": "v1.6-beta", "prerelease": True,
@@ -131,10 +131,10 @@ def main():
 
     scenarios = [
         # name, handler, lang, expects(list str in text), absent(list), expect_link, extra(fn(seen,text))
-        ("当前预发行版 1.5-beta 高于已发布 v1.3", make_handler(raw=meta_cur), "zh",
-         ["当前预发行版", "v1.5-beta", "v1.3"], [], False),
-        ("发现更高正式版 1.5", make_handler(raw=meta_new), "zh",
-         ["发现新版本", "v1.5", "查看更新"], ["预发行"], True),
+        ("当前正式版 1.5 高于已发布 v1.3", make_handler(raw=meta_cur), "zh",
+         ["当前 v1.5 高于已发布版本", "v1.3"], ["预发行", "已是最新"], False),
+        ("发现更高正式版 1.6", make_handler(raw=meta_new), "zh",
+         ["发现新版本", "v1.6", "查看更新"], ["预发行"], True),
         ("发现更高预发行版 v1.6-beta", make_handler(raw=meta_new_pre), "zh",
          ["发现预发行版", "v1.6-beta", "可能不稳定", "v1.3", "查看 →"], [], True),
         ("version.json失败→Releases兜底", make_handler(raw_status=404, releases=releases_payload), "zh",
@@ -145,8 +145,8 @@ def main():
          ["检查失败", "手动查看"], [], True),
         ("英文预发行提示无残留中文", make_handler(raw=meta_new_pre), "en",
          ["Pre-release", "v1.6-beta", "may be unstable", "stable v1.3", "View →"], ["正式版"], True),
-        ("英文当前预发行版无残留中文", make_handler(raw=meta_cur), "en",
-         ["Current pre-release", "v1.5-beta", "v1.3"], ["正式版"], False),
+        ("英文当前正式版无残留中文", make_handler(raw=meta_cur), "en",
+         ["Current v1.5 is ahead of published", "v1.3"], ["正式版"], False),
     ]
 
     exe = edge_executable()
@@ -175,8 +175,8 @@ def main():
                 check(host.count() == 1, f"[{name}] 面板注入成功")
                 # v1.4 正式版：顶栏显示 v1.4
                 ver_txt = host.locator("css=#ver").inner_text()
-                check(ver_txt.strip() == "v1.5 Beta",
-                      f"[{name}] 顶栏版本标识应为 v1.5 Beta，实际: {ver_txt!r}")
+                check(ver_txt.strip() == "v1.5",
+                      f"[{name}] 顶栏版本标识应为 v1.5，实际: {ver_txt!r}")
                 host.locator("css=#fab").click()
                 page.wait_for_timeout(200)
                 host.locator("css=#upd").click()

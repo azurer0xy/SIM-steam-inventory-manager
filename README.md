@@ -2,16 +2,18 @@
 
 > Price and bulk-sell your Steam inventory from a compact panel inside `steamcommunity.com`.
 > Steam requests reuse your browser login — **no backend, no proxy, no API key, no desktop app**.
+>
+> **中文简介：** 在 Steam 社区市场页面内抓取库存底价、批量出售库存的浏览器扩展；真实库存分类、后台静默抓价、费用明细与市场行情详情、本地成交台账与收藏，完整中英双语，无后端、无 API Key。
 
 **Install from Microsoft Edge Add-ons:** [English](https://microsoftedge.microsoft.com/addons/detail/lhpdegggfikmhhimiecllojedddpldbf?hl=en-US) · [简体中文](https://microsoftedge.microsoft.com/addons/detail/lhpdegggfikmhhimiecllojedddpldbf?hl=zh-CN)
 
-![version](https://img.shields.io/badge/version-1.5_beta-yellow)
+![version](https://img.shields.io/badge/version-1.5-brightgreen)
 ![platform](https://img.shields.io/badge/platform-Chrome%20%7C%20Edge%20%7C%20Firefox-7289da)
 ![manifest](https://img.shields.io/badge/manifest-V3-orange)
 
 **English** · [简体中文](#简体中文)
 
-> **v1.5 Beta — Steam asset control desk** — sell secondary panel with initial price / Steam fee / publisher fee / net breakdown, market-detail modal (24h/7d change, highest buy order, active listings, daily volume, SVG chart), account drawer (account stats, local sales ledger + Steam history sync, balance-flip reference), favorites, floating/fullscreen modes, geometric UI accents, and removal of the obsolete main pause button.
+> **v1.5 — Steam asset control desk** — sell secondary panel with initial price / Steam fee / publisher fee / net breakdown, market-detail modal (24h / 7d / 30d change, 30d range & volume, highest buy order, active listings, daily volume, SVG chart), account drawer (account stats, local sales ledger + fixed Steam history sync), favorites, floating/fullscreen modes, geometric UI accents, background update download and removal of the obsolete main pause button / balance-flip & external API integration.
 
 ---
 
@@ -64,7 +66,7 @@ node extension/tests/engine_stress_test.js   # 74 engine stress / boundary cases
 node extension/tests/simulation_test.js      # 11 real-scenario simulations
 node extension/tests/api_feed_test.js        # 11 third-party price API integration / fault-tolerance cases
 python3 extension/tests/test_update_e2e.py   # update checker: metadata / fallbacks / stable & pre-release
-# Full E2E suite (22 files): load the unpacked extension in Chromium with mocked Steam
+# Full E2E suite (23 files): load the unpacked extension in Chromium with mocked Steam
 ```
 
 See [`extension/README.md`](extension/README.md) for full features and parameters, [`OPTIMIZATION_REPORT.md`](OPTIMIZATION_REPORT.md) for engineering notes, and [`docs/PRIVACY.md`](docs/PRIVACY.md) for privacy.
@@ -88,7 +90,7 @@ See [`extension/README.md`](extension/README.md) for full features and parameter
 
 [English](#sim--steam-inventory-manager) · **简体中文**
 
-> **v1.5 Beta —— Steam 资产中控台**：出售二级面板（初始价 / Steam 手续费 / 发行商费 / 到手价明细）、物品市场详情（24h/7日/30日涨跌、30日区间与成交量、最高求购价、挂单数、日成交量、SVG 走势）、头像旁账号抽屉（账号数据、本地成交台账 + 修复后的 Steam 历史同步）、收藏、浮窗/全屏模式与几何图形 UI；检查更新改走后台并支持确认后下载更新包；移除已无意义的主界面暂停按钮与倒余额/外部平台 API 接入。
+> **v1.5 —— Steam 资产中控台**：出售二级面板（初始价 / Steam 手续费 / 发行商费 / 到手价明细）、物品市场详情（24h/7日/30日涨跌、30日区间与成交量、最高求购价、挂单数、日成交量、SVG 走势）、头像旁账号抽屉（账号数据、本地成交台账 + 修复后的 Steam 历史同步）、收藏、浮窗/全屏模式与几何图形 UI；检查更新改走后台并支持确认后下载更新包；移除已无意义的主界面暂停按钮与倒余额/外部平台 API 接入。
 
 ---
 

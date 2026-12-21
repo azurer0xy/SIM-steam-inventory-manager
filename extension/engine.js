@@ -798,7 +798,7 @@
   const api = {
     meta: {
       version: '1.5',
-      channel: 'beta',
+      channel: '',
       currency_code: currencyCode,
       currency_name: currencyName,
       price_unit: priceUnit,
