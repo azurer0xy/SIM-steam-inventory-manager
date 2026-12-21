@@ -21,6 +21,7 @@ Steam 卖家到手 = Steam 买家挂牌价 ÷ 1.15      （CS2 / Dota2 / TF2：5
 ```
 
 - 比例 **≥ 100%** 表示理论上不亏；越高越划算（例：125% 相当于 8 折拿到余额）。
+- 主比例口径为 **Steam 最低在售（挂底价）**；CSQAQ 请求用 `sort_by=0`（挂底价排序）保持一致，另展示丢求购到手列。
 - 库存物品的 Steam 到手价**必须调用引擎** `window.SteamSeller.quote(item.lowest, item.market_fee)`，不能在后端/前端另写一套费率。
 - CSQAQ 返回的第三方价格与 Steam 价都是 **CNY**，通过 `https://open.er-api.com/v6/latest/CNY`（免 Key）换算到钱包币种（如 UAH），再乘 `meta.price_unit` 转成钱包最小单位。
 - 实际有每笔手续费取整/最低 0.01 的误差，仅供参考，不构成交易建议。
@@ -33,7 +34,7 @@ Steam 卖家到手 = Steam 买家挂牌价 ÷ 1.15      （CS2 / Dota2 / TF2：5
 
 1. 账号抽屉新增「倒余额」Tab（与 账号 / 交易记录 / 收藏 并列），中英双语。
 2. 展示内容：物品名、平台、外部平台买入价、Steam 挂底价到手、Steam 丢求购到手（CSQAQ 行）、比例，按比例从高到低排序。
-3. 支持平台筛选（全部 / BUFF / UU / C5 / Skinport / Market.CSGO / Waxpeer）与最低成交量筛选（不限 / 10 / 50 / 100），手动刷新。
+3. 筛选栏支持物品搜索、平台筛选（全部 / BUFF / UU / C5 / Skinport / Market.CSGO / Waxpeer）、自定义最小成交量、比例下限、平台价上限、排序（比例 / 成交量 / 平台价 / 到手）与重置，手动刷新。
 4. 数据源分三层，能取到则合并、按 `name|src` 去重（同名同平台优先 CSQAQ/SteamDT，再公共平台）：
    - **CSQAQ**（主，需用户自备 ApiToken）：`POST https://api.csqaq.com/api/v1/info/exchange_detail`，全市场挂刀行情，返回 BUFF/UU 买卖价与 Steam 买卖价。单 IP 限 1 次/秒；Token 需在 CSQAQ 网站绑定当前出口 IP。分页抓取最多 4 页，结果内存缓存 10 分钟。
    - **SteamDT**（备选，可有可无）：`POST https://open.steamdt.com/open/cs2/v1/price/batch`，请求头 `Authorization: Bearer <key>`，按库存 CS2 物品名批量查 BUFF/UU/C5。

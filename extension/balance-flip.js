@@ -372,7 +372,7 @@
       page_index: Math.max(1, Math.floor(Number(pageIndex) || 1)),
       res: 0,                  // 0: 买饰品 → Steam 卖出得到余额
       platforms: 'BUFF-YYYP',
-      sort_by: 1,              // Steam 丢求购排序（数据仍同时含 sell/buy 价）
+      sort_by: 0,              // 主比例使用 Steam 挂底价，因此按挂底价排序；数据仍同时含 buy 价
       min_price: 1,
       max_price: 5000,
       turnover: 10

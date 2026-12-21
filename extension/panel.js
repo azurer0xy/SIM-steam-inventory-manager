@@ -679,7 +679,11 @@
       .arbmsg.bad { color:#e08a82; }
       .arbnote { color:#7f9db3; font-size:10px; line-height:1.5; margin-top:6px; }
       .arbbar { display:flex; gap:6px; align-items:center; flex-wrap:wrap; margin:6px 0; font-size:11px; }
-      .arbbar select { background:#0e1620; color:#dbe6ee; border:1px solid #223247; border-radius:2px; padding:3px 5px; font:inherit; font-size:11px; }
+      .arbbar select, .arbbar input { background:#0e1620; color:#dbe6ee; border:1px solid #223247; border-radius:2px; padding:3px 5px; font:inherit; font-size:11px; }
+      .arbbar .arbf { flex:1 1 130px; min-width:110px; }
+      .arbbar .arbnum { display:flex; align-items:center; gap:3px; color:#9fbfd6; white-space:nowrap; }
+      .arbbar .arbnum input { width:58px; text-align:right; }
+      .arbbar input::-webkit-outer-spin-button, .arbbar input::-webkit-inner-spin-button { -webkit-appearance:none; margin:0; }
       .arbhead, .arbrow { display:grid; grid-template-columns:minmax(0,1fr) 74px 74px 74px 54px; gap:5px; align-items:center; }
       .arbhead { font-size:10px; color:#8fb8d4; padding:3px 5px; border-bottom:1px solid #223247; }
       .arbrow { padding:5px; border-bottom:1px solid #1a2836; font-size:11px; }
@@ -3537,7 +3541,7 @@
     cfg: null,        // { configured:{csqaq,steamdt}, synced:{...} }
     rows: [], ts: 0, loading: false, started: false,
     warnings: [], msg: '', msgBad: false,
-    filter: 'all', minVol: 0,
+    filter: 'all', minVol: 0, minRatio: 0, maxPrice: 0, query: '', sort: 'ratio',
     ioOpen: false, ioMode: '', ioText: '',
   };
   const BF_LABELS = { buff: 'BUFF163', uu: '悠悠有品(UU)', c5: 'C5Game', skinport: 'Skinport', marketcsgo: 'Market.CSGO', waxpeer: 'Waxpeer' };
@@ -3596,12 +3600,30 @@
   function arbRowsFiltered() {
     const f = ARB_STATE.filter;
     const mv = Number(ARB_STATE.minVol) || 0;
+    const mr = Number(ARB_STATE.minRatio) || 0;
+    const mp = Number(ARB_STATE.maxPrice) || 0;
+    const priceUnit = Number((window.SteamSeller && window.SteamSeller.meta || {}).price_unit) || 100;
+    const mpRaw = mp * priceUnit;
+    const q = String(ARB_STATE.query || '').trim().toLowerCase();
+    const sort = ARB_STATE.sort || 'ratio';
     return (ARB_STATE.rows || []).filter((r) => {
       if (!r || !r.name || !(Number(r.ratio) > 0)) return false;
       if (f !== 'all' && r.src !== f) return false;
       if (mv > 0 && !(Number(r.volume) >= mv)) return false;
+      if (mr > 0 && !(Number(r.ratio) >= mr)) return false;
+      if (mp > 0 && !(Number(r.extPrice) > 0 && Number(r.extPrice) <= mpRaw)) return false;
+      if (q) {
+        const hay = `${r.name || ''} ${r.displayName || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
       return true;
-    }).sort((a, b) => Number(b.ratio) - Number(a.ratio));
+    }).sort((a, b) => {
+      const dRatio = Number(b.ratio) - Number(a.ratio);
+      if (sort === 'volume') return ((Number(b.volume) || 0) - (Number(a.volume) || 0)) || dRatio;
+      if (sort === 'priceAsc') return ((Number(a.extPrice) || Infinity) - (Number(b.extPrice) || Infinity)) || dRatio;
+      if (sort === 'net') return ((Number(b.received) || 0) - (Number(a.received) || 0)) || dRatio;
+      return dRatio;
+    });
   }
 
   function renderArbRowsHtml() {
@@ -3621,7 +3643,7 @@
     top.forEach((r) => {
       const rp = Number(r.ratio) || 0;
       html += `<div class="arbrow">
-        <div class="an" title="${esc(r.displayName || r.name)} · ${esc(r.name)}"><span>${esc(r.displayName || r.name)}</span><small>${esc(arbPlatformLabel(r.src) || r.srcName || '')}</small></div>
+        <div class="an" title="${esc(r.displayName || r.name)} · ${esc(r.name)}"><span>${esc(r.displayName || r.name)}</span><small>${esc(arbPlatformLabel(r.src) || r.srcName || '')} · ${esc(T('量', 'vol'))} ${esc(String(Number(r.volume) || 0))}</small></div>
         <div class="num">${esc(fmt(r.extPrice, cur))}</div>
         <div class="num">${esc(fmt(r.received || 0, cur))}</div>
         <div class="num hide-sm">${r.receivedBuy ? esc(fmt(r.receivedBuy, cur)) : '—'}</div>
@@ -3686,6 +3708,7 @@
           'Tokens are kept in extension storage and mirrored to Chrome sync, never echoed back to the page; fill once and restarts/updates keep them. Backup JSON is plaintext — store it safely.'))}</div>
       </div>
       <div class="arbbar">
+        <input type="search" id="arb_q" class="arbf" autocomplete="off" spellcheck="false" placeholder="${esc(T('搜索物品…', 'Search item…'))}">
         <select id="arb_filter">
           <option value="all">${esc(T('全部平台', 'All platforms'))}</option>
           <option value="buff">BUFF163</option>
@@ -3695,21 +3718,29 @@
           <option value="marketcsgo">Market.CSGO</option>
           <option value="waxpeer">Waxpeer</option>
         </select>
-        <select id="arb_minvol">
-          <option value="0">${esc(T('成交量不限', 'Any volume'))}</option>
-          <option value="10">${esc(T('成交量 ≥ 10', 'Volume ≥ 10'))}</option>
-          <option value="50">${esc(T('成交量 ≥ 50', 'Volume ≥ 50'))}</option>
-          <option value="100">${esc(T('成交量 ≥ 100', 'Volume ≥ 100'))}</option>
+        <select id="arb_sort" title="${esc(T('排序', 'Sort'))}">
+          <option value="ratio">${esc(T('比例 ↓', 'Ratio ↓'))}</option>
+          <option value="volume">${esc(T('成交量 ↓', 'Volume ↓'))}</option>
+          <option value="priceAsc">${esc(T('平台价 ↑', 'Buy price ↑'))}</option>
+          <option value="net">${esc(T('到手 ↓', 'Net ↓'))}</option>
         </select>
+        <label class="arbnum"><span>${esc(T('成交量 ≥', 'Volume ≥'))}</span><input type="number" id="arb_minvol" min="0" step="1" inputmode="numeric" placeholder="${esc(T('不限', 'Any'))}"></label>
+        <label class="arbnum"><span>${esc(T('比例 ≥ %', 'Ratio ≥ %'))}</span><input type="number" id="arb_minratio" min="0" step="0.1" inputmode="decimal" placeholder="${esc(T('不限', 'Any'))}"></label>
+        <label class="arbnum"><span>${esc(T('平台价 ≤', 'Buy ≤'))}</span><input type="number" id="arb_maxprice" min="0" step="0.01" inputmode="decimal" placeholder="${esc(T('不限', 'Any'))}"></label>
         <button type="button" class="smini" id="arb_refresh">${esc(L('刷新'))}</button>
+        <button type="button" class="smini" id="arb_reset">${esc(T('重置', 'Reset'))}</button>
         <span class="arbmsg" id="arbts">${ARB_STATE.ts ? esc(fmtTime(ARB_STATE.ts)) : ''}</span>
       </div>
       <div id="arbrows">${renderArbRowsHtml()}</div>
-      <div class="arbnote">${esc(T('比例 = Steam 卖家到手（CS2 扣 5%+10%，约 ÷1.15）÷ 外部平台买入价 × 100；≥100% 表示理论上不亏（未计交易冷却、汇率波动、提现成本）。数据只作参考，不构成交易建议。',
-        'Ratio = Steam seller net (CS2 fee 5%+10%, ≈ ÷1.15) ÷ external buy price × 100; ≥100% is break-even before trade holds, FX moves and payout costs. Reference only.'))}</div>
+      <div class="arbnote">${esc(T('比例 = Steam 挂底价 ÷ 1.15（卖家扣 5%+10% 手续费后到手）÷ 外部平台买入价 × 100；丢求购列按最高求购价同样扣费计算；≥100% 表示理论上不亏（未计交易冷却、汇率波动、提现成本）。数据只作参考，不构成交易建议。',
+        'Ratio = Steam lowest listing ÷ 1.15 (seller net after 5%+10% fees) ÷ external buy price × 100; the bid-net column applies the same fees to the highest buy order; ≥100% is break-even before trade holds, FX moves and payout costs. Reference only.'))}</div>
     `;
     const sel = $('arb_filter'); if (sel) sel.value = ARB_STATE.filter;
-    const mv = $('arb_minvol'); if (mv) mv.value = String(ARB_STATE.minVol || 0);
+    const ss = $('arb_sort'); if (ss) ss.value = ARB_STATE.sort || 'ratio';
+    const q = $('arb_q'); if (q) q.value = ARB_STATE.query || '';
+    const mv = $('arb_minvol'); if (mv) mv.value = ARB_STATE.minVol ? String(ARB_STATE.minVol) : '';
+    const mr = $('arb_minratio'); if (mr) mr.value = ARB_STATE.minRatio ? String(ARB_STATE.minRatio) : '';
+    const mp = $('arb_maxprice'); if (mp) mp.value = ARB_STATE.maxPrice ? String(ARB_STATE.maxPrice) : '';
     if (ARB_STATE.ioOpen) {
       const ta = $('arb_iotext');
       if (ta) ta.value = ARB_STATE.ioText || '';
@@ -3819,8 +3850,28 @@
     });
     const fsel = $('arb_filter');
     if (fsel) fsel.addEventListener('change', () => { ARB_STATE.filter = fsel.value || 'all'; drawArbRows(); });
-    const msel = $('arb_minvol');
-    if (msel) msel.addEventListener('change', () => { ARB_STATE.minVol = Number(msel.value) || 0; drawArbRows(); });
+    const qin = $('arb_q');
+    if (qin) qin.addEventListener('input', () => { ARB_STATE.query = qin.value || ''; drawArbRows(); });
+    const sortSel = $('arb_sort');
+    if (sortSel) sortSel.addEventListener('change', () => { ARB_STATE.sort = sortSel.value || 'ratio'; drawArbRows(); });
+    const bindNum = (id, key) => {
+      const el = $(id);
+      if (!el) return;
+      el.addEventListener('input', () => {
+        const n = Number(el.value);
+        ARB_STATE[key] = (isFinite(n) && n > 0) ? n : 0;
+        drawArbRows();
+      });
+    };
+    bindNum('arb_minvol', 'minVol');
+    bindNum('arb_minratio', 'minRatio');
+    bindNum('arb_maxprice', 'maxPrice');
+    const reset = $('arb_reset');
+    if (reset) reset.addEventListener('click', () => {
+      ARB_STATE.filter = 'all'; ARB_STATE.sort = 'ratio';
+      ARB_STATE.minVol = 0; ARB_STATE.minRatio = 0; ARB_STATE.maxPrice = 0; ARB_STATE.query = '';
+      renderArbSide();
+    });
     const ref = $('arb_refresh');
     if (ref) ref.addEventListener('click', () => loadArbData(true));
 

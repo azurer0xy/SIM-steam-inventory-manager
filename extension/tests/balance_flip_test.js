@@ -121,6 +121,7 @@ function syncPair() {
     const b = BF.buildCsqaqBody(2);
     assert.strictEqual(b.page_index, 2);
     assert.strictEqual(b.platforms, 'BUFF-YYYP');
+    assert.strictEqual(b.sort_by, 0, '按主比例口径（Steam 挂底价）排序');
     assert.strictEqual(BF.buildSteamDtBody(new Array(200).fill('x')).marketHashNames.length, 100);
   });
 
