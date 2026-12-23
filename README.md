@@ -7,12 +7,14 @@
 
 **Install from Microsoft Edge Add-ons:** [English](https://microsoftedge.microsoft.com/addons/detail/lhpdegggfikmhhimiecllojedddpldbf?hl=en-US) · [简体中文](https://microsoftedge.microsoft.com/addons/detail/lhpdegggfikmhhimiecllojedddpldbf?hl=zh-CN)
 
-![version](https://img.shields.io/badge/version-1.5.1-orange)
+![version](https://img.shields.io/badge/version-1.5.2--beta-orange)
 ![platform](https://img.shields.io/badge/platform-Chrome%20%7C%20Edge%20%7C%20Firefox-7289da)
 ![manifest](https://img.shields.io/badge/manifest-V3-orange)
 
 **English** · [简体中文](#简体中文)
 
+> **v1.5.2 Beta — Cleaner, quieter UI** — slimmer 500 px main panel, fewer decorative elements and helper texts, compact status card / quick actions / filter drawer / list header, condensed cards (thumbnail, name, price, buy orders only with a compact `↗` details button), logs collapsed by default, trimmed sell and pricing panels, 8 key market metrics, more compact account/balance-flip layouts, shorter timestamps, and narrow-screen wrapping.
+>
 > **v1.5.1 (stable) — Balance flip aligned with CSQAQ** — CSQAQ-style columns (item thumbnail / 平台售价 / Steam求购价 / 到手Steam余额 / 成交量 / 比例), net balance = round(Steam highest buy order × 0.87, 3), ratio = buy price ÷ net balance (lower is better), item search, custom minimum volume, ratio / price filters, sorting and reset, low-resolution item thumbnails, progressive full CSQAQ pagination (up to 120 pages, 1.1 s/page, 10-minute cache) fixing missing weapon cases, one-time token hint, direct CSQAQ / SteamDT token links and hardened token saves; also includes the sell fee breakdown, market-detail modal, account drawer, favorites, floating/fullscreen modes and background update download.
 
 
@@ -39,6 +41,7 @@ A quick look at the three main surfaces. Click an image to open the full-size ve
 - **Non-blocking workflow** — select and list already-priced items before a fetch reaches 100%; the fetch stops cleanly when you confirm a sale.
 - **Prices stay fresh** — fetched lows are written to `sessionStorage` immediately (5-minute TTL) and missing items auto-resume with short backoff.
 - **Flexible pricing** — undercut the current lowest listing, edit prices per row in the confirm dialog, or set a minimum received; the secondary **Pricing** panel previews initial low → listing price → Steam/publisher fees → seller net with a unified engine calculation.
+- **v1.5.2 Beta — UI reduction** — compact layout and lower text density across the main panel, filter drawer, sell/pricing panels, market-detail modal, account drawer and balance-flip list; logs fold away by default and narrow screens wrap cleanly.
 - **v1.5.1（正式版）** — balance-flip UI and ratio aligned with the CSQAQ reference: columns item thumbnail / 平台售价 / Steam求购价 / 到手Steam余额 / 成交量 / 比例; net = round(Steam bid × 0.87, 3), ratio = buy price ÷ net (lower is better); item search, custom minimum volume, ratio ≤ / price filters, sorting and reset; low-resolution thumbnails; progressive full CSQAQ pagination (up to 120 pages, 1.1 s/page, 10-minute cache) fixing missing weapon cases; one-time token hint; direct CSQAQ / SteamDT token links and hardened token saves; the balance-flip module is available in the account drawer.
 
 - **v1.5 asset desk** — card **Details** opens market-style quotes (24h / 7d / 30d change, 30d range & volume, highest buy order, listings, daily volume, SVG history); avatar-side **Account drawer** shows wallet/account stats, local sales ledger and fixed Steam history sync (correct buy/sell parsing and remote sold proceeds); favorites persist locally; **Floating / Fullscreen** modes adapt grid density; geometric accents and charts enrich the UI. **Check updates** now fetches GitHub metadata via the background service worker and downloads the new zip after confirmation. The old main-UI pause button is removed; the balance-flip reference module is reintroduced as a standalone drawer module (see docs/BALANCE_FLIP_MODULE.md).
@@ -96,6 +99,8 @@ See [`extension/README.md`](extension/README.md) for full features and parameter
 
 [English](#sim--steam-inventory-manager) · **简体中文**
 
+> **v1.5.2 Beta —— UI 精简优化**：主面板收窄至 500px，去掉装饰性几何元素与冗余说明；状态卡、快捷工具条、筛选抽屉、列表头、出售与定价面板、市场详情（仅保留 8 项核心指标）、账号抽屉与倒余额列表统一下调文字密度；卡片只保留缩略图、名称、价格与求购量，详情收为 `↗` 图标，日志默认折叠，时间戳缩短为 `MM-DD HH:mm`，并补充窄屏自动换行。
+>
 > **v1.5.1 正式版 —— 倒余额 CSQAQ 口径对齐 / 全量分页修复**：界面按 CSQAQ 倒余额页展示「物品缩略图 / 平台售价 / Steam求购价 / 到手Steam余额 / 成交量 / 比例」，到手余额按 `round(Steam求购价 × 0.87, 3)` 计算，比例 = 平台售价 ÷ 到手Steam余额（越低越划算）；支持物品搜索、自定义成交量、比例 ≤、平台价 ≤、排序与重置；CSQAQ 后台按 1.1 秒/页全量分页（首屏先出、最多 120 页、10 分钟缓存），修复武器箱等排名靠后物品被截断遗漏；Token/Key 未填写前提示“一次填写并保存即可长期使用”；并包含密钥保存修复、直达官方 Token 指南 / API 管理页、出售费用明细、市场详情、账号抽屉、收藏与浮窗/全屏模式。
 
 
@@ -122,6 +127,7 @@ See [`extension/README.md`](extension/README.md) for full features and parameter
 - **流程不阻塞** —— 底价未到 100% 时也可勾选、确认并上架已有底价的物品；确认出售会自动中止未完成抓价
 - **价格不丢不旧** —— 底价实时写入 `sessionStorage`（5 分钟 TTL），未抓完自动短冷却续抓
 - **灵活定价** —— 在最低价基础上压价、确认窗逐行改价与 ± 微调，或设置最低到手价；出售二级面板统一展示初始最低价、上架挂牌价、Steam 手续费、发行商费与卖家到手价
+- **v1.5.2 Beta（UI 精简优化）** —— 主面板更轻、更安静：减少装饰元素和重复说明，压缩状态卡/工具条/筛选抽屉/列表头，卡片仅留图片、名称、价格与求购量，详情改为 `↗` 图标，日志默认折叠；出售、定价、市场详情、账号与倒余额列表同步收紧排版，窄屏自动换行。
 - **v1.5.1 正式版** —— 倒余额对齐 CSQAQ：平台售价、Steam求购价、到手Steam余额、成交量、比例（成本/余额，越低越划算），到手余额 = round(Steam求购价 × 0.87, 3)；物品搜索、自定义最小成交量、比例 ≤ / 平台价 ≤ 筛选、排序与重置；低分辨率物品缩略图；CSQAQ 后台全量分页抓取（最多 120 页、1.1 秒/页、10 分钟缓存）修复武器箱等物品遗漏；API 未填写前提示一次填写即可长期使用；CSQAQ / SteamDT 直达官方配置入口与更稳健的 Token 保存；账号抽屉完整接入倒余额模块。
 
 - **v1.5 资产中控台** —— 卡片「详情」查看 Steam 市场行情（24h/7日/30日涨跌、30日区间与成交量、最高求购价、挂单/成交量、SVG 走势）；头像旁抽屉查看账号、成交台账与修复后的 Steam 历史同步；检查更新改由后台请求并支持确认后下载更新包；支持收藏、浮窗/全屏切换与更丰富的几何图形 UI；移除主界面过时的暂停按钮；倒余额参考作为独立抽屉模块接入（详见 docs/BALANCE_FLIP_MODULE.md）
