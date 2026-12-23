@@ -777,7 +777,6 @@
       .srow .nm { min-width:0; flex:1; color:#dbe9f5; font-size:11.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
       .srow .mt { text-align:right; font-size:10.5px; color:var(--muted); white-space:nowrap; }
       .srow .mt b { color:var(--lime); }
-        padding:7px 7px; border:1px solid #223247; background:#101a25; margin-bottom:5px; font-size:10.5px; }
       .shead-actions { display:flex; align-items:center; gap:5px; }
       .smini { padding:4px 7px; font-size:10.5px; background:#223247; color:#9fbfd6; border:1px solid var(--line);
         border-radius:2px; cursor:pointer; font-family:inherit; }
@@ -787,6 +786,280 @@
       .empty { padding:18px 8px; text-align:center; color:var(--dim); font-size:11.5px; }
       .geo-hex { display:inline-block; width:8px; height:8px; background:var(--blue2); clip-path:polygon(25% 0,75% 0,100% 50%,75% 100%,25% 100%,0 50%); margin-right:4px; }
       .side.fullscreen-side { width:min(520px,100vw); }
+
+      /* ===== Clean UI：降低文字密度，收敛边框与装饰，突出价格和主操作 ===== */
+      .panel { width:500px; background:#151e29; border-color:#273545;
+        box-shadow:0 0 0 1px #0b1118, 0 14px 44px rgba(0,0,0,.82); }
+      .panel::before, .hd::after, .hd2::after, .pricingbtn::before, .card::after,
+      .status .acct .sub .geo-dot { display:none !important; }
+      .hd { padding:8px 10px; background:#111821; border-bottom:1px solid #243141;
+        box-shadow:none; }
+      .hd .ttl { gap:6px; }
+      .hd .mark { width:22px; height:22px; flex-basis:22px; border-radius:2px;
+        background:#2d5875; border-color:#417a9b; font-size:11px; box-shadow:none; }
+      .hd b { font-size:14px; letter-spacing:.35px; }
+      .hd .bsub { display:none; }
+      .hd small { color:#7fa4bf; font-size:10px; margin-left:1px; }
+      .hd .hdacts { gap:3px; }
+      .hd .x, .hd .iconbtn, .hd .lang { width:25px; height:25px; background:transparent;
+        border-color:transparent; color:#829eb3; box-shadow:none; }
+      .hd .iconbtn:hover:not(:disabled), .hd .lang:hover { background:#20303f; border-color:#2d4153; }
+      .hd .x { color:#7f8e9b; }
+      .hd .x:hover { background:#3a2525; border-color:#7c3530; }
+      .body { padding:10px 12px 12px; }
+
+      .status { min-height:40px; padding:5px 8px; margin-bottom:6px; gap:7px;
+        background:#18232f; border-color:#263646; border-left-width:2px; }
+      .status.ok { border-left-color:#7fa30a; }
+      .status:hover { background:#1b2937; border-color:#35516a; }
+      .status .acct { gap:8px; }
+      .status .acct .ava, .status .acct .ava-fb { width:30px; height:30px; flex-basis:30px;
+        border-radius:50%; border-color:#36566d; }
+      .status .acct .nm { font-size:12.5px; font-weight:600; }
+      .status .acct .sub { margin-top:1px; font-size:10.5px; gap:5px; color:#8194a4; }
+      .status .fee { width:20px; height:20px; flex-basis:20px; background:transparent;
+        border-color:#2b3b4b; color:#7d97aa; }
+      .acctbtn { width:28px; height:28px; flex-basis:28px; background:transparent;
+        border-color:#2b3b4b; color:#89abc1; box-shadow:none; }
+      .acctbtn:hover { background:#223649; }
+
+      .quick { gap:5px; margin-bottom:6px; }
+      .quick #game { height:30px; padding:4px 8px; font-size:12px;
+        background:#18232f; border-color:#273747; box-shadow:none; }
+      .quick button.act { min-height:30px; padding:0 9px; font-size:11.5px;
+        background:#1d2b3a; border-color:#2b3c4d; color:#c3d3e0; box-shadow:none; text-shadow:none; }
+      .quick button.act:hover:not(:disabled) { background:#263a4e; border-color:#395873; filter:none; }
+      .quick .filterbtn { background:#1d2b3a; border-color:#2b3c4d; color:#c3d3e0; }
+      .quick .filterbtn:hover:not(:disabled) { background:#263a4e; }
+      .quick .filterbtn .ico { color:#85b7d8; font-size:12px; }
+      .quick .filterbtn .lbl { font-size:11.5px; }
+      .quick .pricingbtn { background:#1d2b3a !important; border-color:#2b3c4d !important;
+        color:#c3d3e0 !important; }
+      .quick .pricingbtn:hover:not(:disabled) { background:#263a4e !important; border-color:#395873 !important; }
+      .pricingbtn .pchip { background:transparent; margin-left:2px; padding:0; color:var(--lime); font-size:11px; }
+
+      .drawer { margin:0 0 6px; padding:9px 10px 8px; background:#17212d; border-color:#273747;
+        border-top:1px solid #2d465c; }
+      .drawer .dttl { margin-bottom:6px; padding-bottom:4px; border-bottom-color:#223140;
+        font-size:11.5px; font-weight:600; color:#9fc3da; }
+      .drawer .dttl .logtoggle { color:#7e98ab; font-size:10.5px; }
+      .drawer > label[for="catfilter"] { display:none; }
+      .drawer select { padding:5px 8px; font-size:11.5px; background:#131d28; border-color:#293b4d; }
+      .drawer .chinline { margin-top:6px; gap:12px; }
+      .drawer .applyrow { margin-top:7px; }
+      .drawer .applyrow button { padding:6px 8px; font-size:11.5px; }
+
+      /* 列表头：单行紧凑，去掉整条蓝边盒子 */
+      .listhead { display:flex; align-items:center; flex-wrap:wrap; gap:5px 6px; margin:6px 0 0; padding:6px 1px 5px;
+        background:none; border:0; border-left:0; border-radius:0; color:#dbe9f5; }
+      .listhead .hd2-ico { display:none; }
+      .listhead .hd2-ttl { font-size:12px; font-weight:600; letter-spacing:.2px; flex:0 0 auto; }
+      .listhead .cnt { display:flex; align-items:center; gap:0; margin-left:2px; min-width:0;
+        font-size:10.5px; color:#8194a3; white-space:nowrap; }
+      .listhead .stat-pill { font-size:10.5px; gap:2px; }
+      .listhead .stat-pill b { font-size:10.5px; color:#c7d5e0; }
+      .listhead .stat-pill.sel b { color:var(--lime); }
+      .listhead .stat-pill + .stat-pill::before { content:"·"; color:#465463; margin:0 4px 0 2px; }
+      .listhead #hidetip { margin-left:auto; max-width:112px; overflow:hidden; text-overflow:ellipsis;
+        white-space:nowrap; font-size:9.5px; color:#8e815d; }
+      .listhead .selops { margin-left:0; gap:3px; }
+      .listhead .selops button { width:21px; height:21px; background:transparent;
+        border-color:#2a3a4a; color:#8ba4b8; font-size:10px; }
+      .listhead .selops button:hover { background:#223447; }
+      .listhead .sortsel { margin-left:0; min-width:0; width:92px; height:22px; padding:0 4px;
+        background:#18232f; border-color:#273747; color:#9eb0bf; font-size:10px; }
+      @media (max-width:420px) { .listhead #hidetip { display:none; } }
+
+      .grid { gap:7px; margin-top:4px; max-height:52vh; padding:1px 3px 3px 0; }
+      .card { background:#17212d; border-color:#263545; border-radius:3px; box-shadow:none; }
+      .card:hover { border-color:#3d617c; }
+      .card.sel { border-color:#66c0f4; background:#192a3a;
+        box-shadow:inset 0 0 0 1px rgba(102,192,244,.65); }
+      .card .wearbar { display:none; }
+      .card .img { position:relative; height:84px; border-bottom:1px solid #22303f;
+        background:radial-gradient(circle at 50% 44%,#293e52 0%,#141d28 78%); }
+      .card .img .wear { position:absolute; left:6px; bottom:5px; margin:0; padding:1px 4px;
+        font-size:9px; line-height:1.25; background:rgba(13,20,27,.78); color:#aec8a8;
+        border:1px solid rgba(112,146,108,.35); }
+      .card .chkwrap { top:6px; left:6px; width:17px; height:17px; background:rgba(10,16,23,.82);
+        border-color:#3c5870; }
+      .card .chkwrap input { width:11px; height:11px; }
+      .card .stack { top:6px; right:6px; min-width:20px; padding:0 4px; font-size:10px;
+        background:rgba(10,16,23,.86); border-color:#3c5870; box-shadow:none; }
+      .card .meta { padding:6px 8px 7px; background:#17212d; }
+      .card .nm { height:16px; font-size:11px; line-height:16px; color:#b9c9d7;
+        white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+      .card .priceline { display:flex; align-items:center; justify-content:space-between;
+        gap:5px; margin-top:5px; min-height:19px; }
+      .card .pr { margin-top:0; font-size:15px; line-height:1.2; font-weight:600; }
+      .card .pr small { font-size:9.5px; color:#7e8d9a; }
+      .card .qtyrow { margin-top:0; gap:1px; flex:0 0 auto; }
+      .card .qty { width:28px; padding:0 2px; height:18px; text-align:center; font-size:10px;
+        background:transparent; border-color:#2b3d4e; box-shadow:none; }
+      .card .qtymax { font-size:9px; color:#71808d; }
+      .card .mini-metrics { gap:7px; margin-top:3px; font-size:9px; color:#728494; }
+      .card .mini-metrics span { padding:0; border:0; background:none; }
+      .card .cardacts { display:flex; align-items:center; gap:4px; margin-top:6px; }
+      .card .cardacts .sellone { flex:1; min-width:0; margin:0; padding:4px 5px; font-size:10.5px;
+        background:#243c50; border-color:#365873; color:#d8e8f4; white-space:nowrap;
+        overflow:hidden; text-overflow:ellipsis; text-shadow:none; }
+      .card .cardacts .sellone:hover:not(:disabled) { background:#2c4a62; }
+      .card .cardacts .detailbtn, .card .cardacts .favbtn { width:25px; height:25px;
+        flex:0 0 25px; padding:0; display:flex; align-items:center; justify-content:center;
+        font-size:12px; line-height:1; background:transparent; border-color:#2b3d4e; color:#8ba5b9; }
+      .card .cardacts .detailbtn:hover, .card .cardacts .favbtn:hover { background:#223447; color:#fff; }
+      .card .cardacts .favbtn.on { color:#f2c94c; border-color:#7b621c; background:#292314; }
+
+      .sum { margin-top:6px; padding:8px 9px; background:#17212d; border-color:#273747;
+        border-left:2px solid #b9933e; font-size:11px; line-height:1.55; }
+      .progress { margin-top:5px; height:12px; }
+      .logwrap { margin-top:5px; }
+      .log { display:none; margin-top:5px; padding:6px 8px; font-size:10.5px; line-height:1.5; }
+      .log.open { display:block; }
+      .logwrap .logtoggle { padding:1px 0; font-size:10px; color:#7e98ab; }
+      .logwrap .logtoggle:hover { color:#a9c4d8; text-decoration:none; }
+      .sellzone { margin:6px -12px -12px; padding:8px 12px 10px; background:#111821; box-shadow:none; }
+      .sellzone::before { display:none; }
+      .sellzone #sellsel { padding:8px 10px; font-size:12px; }
+
+      /* 出售与压价弹窗：压缩说明文字与重复区块 */
+      .spbox { width:min(500px,96%); }
+      .spbody { padding:10px 12px 12px; }
+      .sphead, .dhead { padding:8px 12px; font-size:13px; }
+      .spsec { margin:9px 0 4px; font-size:9.5px; color:#7893a7; letter-spacing:.35px; }
+      #sp_target { margin:0 0 6px; color:#8ea5b7; }
+      .pricebar { margin:0 0 5px; padding:5px 7px; background:#16212c; border-color:#273747; }
+      .pricebar .pbhint { display:none; }
+      .pricebar .pstep { width:22px; height:22px; flex-basis:22px; }
+      .pricebar #underamt { width:52px; padding:2px 3px; height:22px; }
+      .presetrow { margin-top:4px; gap:4px; }
+      .presetrow button { padding:3px 7px; font-size:10px; background:#1c2b3a; border-color:#2a3b4c; }
+      .spbody .row { gap:5px; margin-top:6px; }
+      .spbody .row button.act { padding:6px 8px; font-size:11.5px; }
+      .fee-grid { gap:4px; margin-top:4px; }
+      .fee-tile { padding:5px 6px; background:#141e29; border-color:#233241; }
+      .fee-tile::after { display:none; }
+      .fee-tile .k { font-size:9px; color:#7f91a0; }
+      .fee-tile .v { margin-top:1px; font-size:12px; }
+      .fee-bar { height:6px; margin:6px 0 2px; }
+      .fee-note { font-size:9.5px; line-height:1.45; color:#718291; }
+      .fee-itemname { margin-bottom:4px; font-size:10.5px; color:#c2d3e0; white-space:nowrap;
+        overflow:hidden; text-overflow:ellipsis; }
+      .fee-itemname span { color:#c9a94a; font-size:9.5px; }
+      .acct-grid.three { grid-template-columns:repeat(3,1fr); }
+      .spbody #feeSample > .fee-note:first-child { margin-bottom:4px; font-size:10.5px; }
+      .spbody .toolrow { margin-top:3px; }
+      .spbody .toolrow select { padding:5px 7px; font-size:11.5px; }
+      .spbody label { margin:6px 0 3px; font-size:10px; }
+      .spbody input { padding:5px 6px; font-size:11.5px; }
+
+      /* 市场详情：保留 8 个核心字段，减少说明文字 */
+      .dbody { padding:10px 12px 12px; }
+      .dtop { gap:10px; }
+      .dtop .dimg { width:64px; height:64px; flex-basis:64px; }
+      .dtop .dname { font-size:13px; }
+      .dtop .dprice { font-size:17px; }
+      .dgrid { grid-template-columns:repeat(4,1fr); gap:4px; margin-top:7px; }
+      .dcell { padding:6px 7px; background:#141e29; border-color:#233241; }
+      .dcell .k { font-size:9px; }
+      .dcell .v { font-size:11.5px; }
+      .dacts { margin-top:8px; gap:5px; }
+      .dacts button.act, .dacts a.act { padding:6px 7px; font-size:11px; }
+      .dnote { margin-top:5px; font-size:9.5px; color:#667887; }
+
+      /* 账号抽屉与倒余额：更少文字、更清晰的卡片层级 */
+      .side { width:min(460px,100vw); background:#141d28; }
+      .side::before { width:2px; background:#417a9b; }
+      .side .shead { padding:9px 11px; background:#111821; }
+      .side .shead b { font-size:14px; }
+      .shead .smini { padding:3px 6px; font-size:10px; }
+      .side .tabs { background:#151f2a; border-bottom-color:#263647; }
+      .side .tabs button { padding:8px 4px; font-size:11px; color:#829bb0; }
+      .side .tabs button.on { background:#1b2b3b; }
+      .side .sbody { padding:10px 12px 14px; }
+      .smini { background:#1c2b3a; border-color:#2a3b4c; color:#a7bdce; padding:4px 7px; }
+      .smini:hover { background:#25394c; border-color:#3c5d77; }
+      .acct-card { position:relative; padding:8px 9px; gap:8px; background:#17212d;
+        border-color:#263646; border-radius:2px; }
+      .acct-card img, .acct-card .ava-fb { width:36px; height:36px; flex:0 0 36px; border-color:#36566d; }
+      .acct-meta { min-width:0; flex:1; }
+      .acct-card .nm { font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+      .acct-card .sub { display:flex; align-items:center; gap:4px; margin-top:2px; font-size:10px; color:#8092a2; }
+      .acct-bal { text-align:right; flex:0 0 auto; }
+      .acct-bal span { display:block; font-size:9px; color:#7d8f9f; }
+      .acct-bal b { display:block; margin-top:1px; font-size:13px; color:var(--lime); font-variant-numeric:tabular-nums; }
+      .acct-grid { grid-template-columns:repeat(2,1fr); gap:5px; margin-top:6px; }
+      .acct-tile { padding:6px 8px; background:#141e29; border-color:#233241; }
+      .acct-tile::before { width:2px; background:#33566f; }
+      .acct-tile .k { font-size:9.5px; color:#7f91a0; }
+      .acct-tile .v { margin-top:1px; font-size:13px; }
+      .side-actions { display:flex; gap:5px; margin-top:7px; }
+      .side-actions button.act { flex:1; padding:6px 8px; font-size:11px; }
+      .sfilter { gap:5px; margin:6px 0; font-size:10px; color:#8899a8; }
+      .spsec { font-size:9.5px; color:#7893a7; margin:8px 0 4px; }
+      .srow { padding:5px 6px; gap:6px; background:#17212d; border-color:#233241; margin-bottom:4px; }
+      .srow .ic { width:26px; height:26px; flex-basis:26px; background:#131d28; border-color:#2a3b4c; }
+      .srow .nm { font-size:11px; }
+      .srow .mt { font-size:9.5px; color:#7f91a0; line-height:1.45; }
+
+      .arbcfg { margin-bottom:6px; padding:7px 8px; background:#17212d; border-color:#263646; border-radius:3px; }
+      .arbtip { margin-bottom:5px; padding:4px 6px; background:#162633; border-color:#29485d;
+        font-size:9.5px; line-height:1.4; color:#9fbdd2; }
+      .arbfield { padding:4px 0; }
+      .arbfield + .arbfield { border-top:1px solid #202e3d; margin-top:3px; padding-top:6px; }
+      .arbline { gap:5px; margin-top:0; font-size:10px; color:#8fa8ba; }
+      .arbline b { font-size:10.5px; color:#dbe9f5; }
+      .arbstate { padding:0 4px; font-size:8.5px; line-height:1.5; }
+      .arblinks { margin-left:auto; display:flex; gap:6px; }
+      .arblinks a { font-size:9.5px; }
+      .arbcfg .row { margin-top:4px; gap:4px; }
+      .arbinputrow { display:flex; gap:4px; margin-top:4px; align-items:center; }
+      .arbinputrow input { flex:1; min-width:0; padding:4px 6px; height:25px;
+        background:#111a24; border-color:#263748; font-size:10px; }
+      .arbinputrow .smini { flex:0 0 auto; padding:3px 7px; font-size:10px; }
+      .arbfoot { display:flex; align-items:center; gap:4px; margin-top:6px; padding-top:5px;
+        border-top:1px solid #202e3d; }
+      .arbfoot .smini { padding:3px 6px; font-size:9.5px; }
+      .arbmsg { font-size:9.5px; margin-left:2px; }
+      .arbnote { font-size:9px; line-height:1.4; margin-top:4px; color:#6f8495; }
+      .arbbar { display:flex; flex-direction:column; gap:5px; margin:6px 0 4px; }
+      .arbbar-l1, .arbbar-l2 { display:flex; align-items:center; flex-wrap:wrap; gap:4px; min-width:0; }
+      .arbbar input[type=search] { flex:1; min-width:0; padding:4px 6px; height:26px;
+        background:#111a24; border-color:#263748; font-size:10.5px; }
+      .arbbar select { padding:3px 4px; height:26px; background:#111a24; border-color:#263748;
+        font-size:10px; color:#c7d5e0; }
+      #arb_filter { max-width:96px; }
+      #arb_sort { flex:0 0 78px; height:24px; }
+      .arbbar-l2 .arbnum { display:flex; align-items:center; gap:2px; font-size:9px;
+        color:#8296a7; white-space:nowrap; min-width:0; }
+      .arbbar-l2 .arbnum input { width:42px; height:22px; padding:2px 3px; text-align:center;
+        background:#111a24; border-color:#263748; font-size:9.5px; }
+      .arbicobtn { width:24px; height:24px; padding:0; display:flex; align-items:center;
+        justify-content:center; font-size:13px; color:#9db5c7; }
+      .arbmsg#arbts { margin-left:auto; font-size:9px; color:#6c8090; white-space:nowrap; }
+      .arbcaption { margin:5px 0 3px; font-size:9px; line-height:1.35; color:#6f8495; }
+      .arbhead, .arbrow { grid-template-columns:minmax(0,1fr) 66px 70px 44px; gap:5px; }
+      .arbhead { padding:3px 4px; font-size:9px; color:#7e98ac; }
+      .arbhead .num { text-align:right; }
+      .arbrow { padding:5px 4px; border-bottom-color:#1d2a37; align-items:center; }
+      .arbrow .an { gap:6px; }
+      .arbrow .arbico { width:28px; height:28px; flex:0 0 28px; background:#111a24; border-color:#243443; }
+      .arbrow .anm { font-size:10.5px; color:#d4e2ee; }
+      .arbrow .antxt small { margin-top:1px; font-size:8.5px; color:#718696; }
+      .arbrow .acell { display:flex; flex-direction:column; align-items:flex-end; line-height:1.2; min-width:0; }
+      .arbrow .acell .av { font-size:10.5px; color:#dbe9f5; font-weight:500;
+        font-variant-numeric:tabular-nums; white-space:nowrap; }
+      .arbrow .acell small { margin-top:1px; font-size:8px; color:#6f8190; white-space:nowrap; }
+      .arbrow .rat { font-size:11px; color:#c7d5e0; font-variant-numeric:tabular-nums; }
+      .arbrow .rat.good { color:var(--lime); }
+      .arbempty { padding:18px 8px; text-align:center; color:#728493; font-size:10.5px; line-height:1.6; }
+      .arbempty b { color:#b8ccdc; font-weight:500; }
+      @media (max-width:520px) {
+        .listhead .sortsel { width:82px; }
+        .arbhead, .arbrow { grid-template-columns:minmax(0,1fr) 62px 66px 42px; gap:4px; }
+        .arbhead { font-size:8.5px; }
+        .arbrow .anm { font-size:10px; }
+      }
     </style>
     <button class="fab" id="fab" title="SIM · Steam Inventory Manager" aria-label="打开 SIM 批量出售面板"><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAIAAAACACAYAAADDPmHLAAAw0UlEQVR4nO1dB5gURdN+J2y8HMg5SFKSAhJUgoCKghEV/UREgmJWsiKioBLMooIIihFRDICZKEFAogqC5Ax3x+XNM/0/1bOzt7u3u7cXufO3vu9kt3dCd7/d1VXVVdUCSkuMCd1XQ1rTU1Dom1484gRLFd1owxhaMA+auvJRk3kQqyqIZSqMYAXX/kcABAiCCJcoIU8wIs9owWlJxn4m429VxK65dYR0v34Suq9i0poeUCAIpepHoTT3DmRMXCxw4DmNPMxaMQ/6OzLRzZ6efWnuiUMpjsw0yZGVDvu5s/A48uGx50P1uLVXF6p64bYElkTTVr9rWPE7g7GibgrzexRtiXwbgygZIFtjIJtjYEmpDktSdZiTqyvxdZtmWFITNpmTsF6y4tu3awt79LsGMib5Y1AhA2Dg50xafKv20u6rmNyiEW5zZmFw5v6jPc/t22U4+8dvSN+9FY5zZ+G256uKy8FEUQREUaBhHp4iwM2/FAOckJcWcT+j/xdzAJQEeBpkLOhqbfSBqSoYUxlTPZCMFkG2xIiWlBqo1qojarTthpQW7dxJFzRcZU3Ewr8OYdGanoInGJNyHQD+Lxp5iA2xpeGRszs3tTu04huc/n0t7BmnPBAlQTZZRFGWIQiSAJFmu95iVinBZ8V9Rwnfo7efFYkK9ZkKpihM9XjgcdhUpqrMWq2WXKtDDzS++mbUbN9tR2wqXnurkfB+SQdB1ANgMmPiFIHqLbBhe9nlbhumnd666fK9X87Hqa3rVKZ4GI1WUTbwZzKmehtbfGACwS8Ltl8U+Cz655d25ke8Msx7BE1AoC+qx808tjxVkGWhVsceYstbR6B2p25rZQuemtdc+BVgwuTJEKZMEdQyGwAFI2ugNOzvz5/L2HN8/J4v5goHf/pCEcAEgzVWhCBy9hXYiP/ALzX4hb4IEGg5ZSrc+XkqE8CaXH271Oq2B1m11vVfeLeZMAmAGi03KHIA6ELGHetZA1Ms5h9ds67XljcmMnvGKdUUnyTxqnHgI9T+v5mPsN1QLPCDwKOBAMCZfU6xpNYSL338ZaFBzx4rnXkY+kk34Ug0AmIkiQzdJzOZHjB4F2sjyVix8723e/36zL0ejy0HpoRkiQss/4FfQTM/xGXe/jclJkue/BysmTjIs33Oq71kA34Zsoe1JuwIwxJxAJLuScIcuot1ceTg661vPFX9wPefeMzJ1WQunEQjzFWimS8IgU2l+gt6UYFQ7iso1L6KXPOL8w5v5Xn7BBGOc2c8Ta+7W+70xEtnTHG4cX4bYaOOZdQDQBP4BHXITtbanYsVG2Y8Uu342mWKKamaxJSQz6k04OugiqImOBGQqqryP/2z4v2MgmWVd6AoiCCuyj+L9Fnkn2mWqaoXzGDB9ryBH6xHetstybCfO6PU73mjdNlTc9NMyeg1v5Xwp45pkQNg8mQmkgQ5bCer67Rh7eZXn2x04MdFijkptVKCzwc+BIiSJoR6FAVutwcetxtwuQFJhGwxw2wywWiQYTAYEBtjhdFo4J+J3G43XC438vJtcLmccLk9cDicUBwOQFEAgxGSga6XIUsSTTSoijaIWCUCXy8SJAMc504pTa8dLHUZ8/IhkxVXzGsrHNex9b8+cH1gTNi9mJsZZY+ChX99+k6jAz98qlhSqkukixZZoYoCn89wEaIgwK0oHDTFZgcMMuLi41C/bm20aNYYLS5ojAZ1a6NunVqoW6sGUpITkRAfzweCPruJdM7gcruRnZOL9HOZOHHyDI6dPI2jR0/g738OYM++gzh5+gzycnIBtwei1Qyj0QiDJEH13u99mPYPzg/4/F/FBUtyDWn/sg88MTXrN2o/7NGF3VexvrvT+NpGrDHA/uQjXXW4dzebdnjF+om/PjPUY4xLkEMLehUPPgEmiSI8HgV2uwPM5YI1IQ5NGtXHFV07okPbi9Dx4tZo0rA+zGYTypIcDicOHD6Czdt24fftf2Lthi04cPAw7DQgjEZYLGbIkgglEmeoAPAD1UUBzpxMT8/nP5Mb9e7x/HsXCU8GLwVCMPjDDrHOGTtPr18x5lbmseVww875Fvj02UoguPPtsMTFoF3rlrj2qp7o26sb2rRsDpPJWOhOWg40AUkbPMGCYDjiAPI/rYeI7QeT0+nCrt1/46eV67Dsx5XYvusvOHPyIFutMJlNPq7i99QQLwr7JVStonhM4I/UXsXjZkZrvNrn9eVC7Q61u75VT9jkbyPQeaAwGRB2L/5LNje8cM2W157pfOD7jxWu6lEnRqpQOYLPBTkAeTYbmNuDRo0a4Pp+vXHbDdfwmS75AcNnHg0WL9DRgh0t6YOC2D3VSpIKNGhFUbB56y58/tUyfLX8Zxw5eIQvRzExVt5MVVUqHHydBFGGMytdadr/bqnr2BkbTQK617oEyhS6QRAY7yV9RIzYx+45unbH/FUTBikGa5zEzbmRKlRO4HMQRQF5+flgiopL2rfGsLsG4tbrr0FyUkLADC8vwIszIPw5xLnMLCz6ajneXfg5tm/bRaMYMbFWTZPw7YcEPKmoN5UYfJ+gLApw5eUofV75VmrYq8M9c5oK7+uY044Dl6Mf2seMGWnYtn7q/S1P/76aGWLixPNh5KHOtDsccDud6NihHR6/fwhuGXA1ZFnyzTYNcFoWUCmIkUbptY3oXInklMVff4eXZ7+H33/fDsmkyQket1Kh4POJLopw5eeodTr1Fro/u3BPUnVc/EYzwcWX1+6rQDVmLgm3ZOze1oqDb6148ImlErA5mVmoXas65r7+PDZ8/xluv+laDj7Ndr2DNZkAlYYEQdNKqG5UR6or1XnQLf2x8ecvMOfN6ahTuybyMjI1QZYvHxUDPv+vqsJgjRdPbl7Bzv61pZXbgJupmLAXV5NXCQB7BoYeXrGEMVXxM5GVP/iCd9bn5ubD43Hj/pGDOfDD7xrIO5FmPN3K9e/KhHoYojpSXanO2kCQMeLu27Hhxy9w3333wOPxID83P0B+KU/wffUSBaiKhx388TNmy8BQKiPseY8+eIi1OLbt2K5V4wYZPA4bE0j6qgDwadbQumjLycVl3Tpi2pOP4oqunfhvBLxIoKNqE6OtOUXxAb5m/SY8+dwsrP/1N1ji4/iACaktlCH4GpFFU2GyxSL0eXWZu94lDdq82Uj4m4uyLgXXn9u702DLOK3o+/nlDT7NblKlHA4HJo4ehZVff8DB10220r8AfCJqg740UNu6d7sUq5Z+igljH+a2DKfT6ZNvfFTm4GvlokEW7GknlfS/thoIcyrlA8BxDped/WMzn5EVAr4kIScrBzWrp+CrhbMx7anHuFmWVDl/C92/iQTv/gJxNjIpPz95DL75ZA5qV6+GvKwcSHwQFNqVKiPwC34TBAlndq6HIxOX0XfxgeMsxZ6Z0zF99xZIJotYoPqVPfjabBCRk5WNvldegdXffogBV/f0Wc/8det/K0lebkBtHtCvD1Z9vwi9e3dH/rlMbuUUyhF8Uqkls1VM/3MT7OlZnQh70e1Bu5yj+6uTAyd5pWrXlgP4XLcXkZuZjeH3DMLyz95B44b1+IzQNYD/LyR4NQFqO5mtv/tiAYbdexfyz2XxPvLtUZQh+PwfBpCfpj3jNLKP/VNNYGgrigzNnFkZAnnvChIJf2q5gE8X0UbK+Cfux9xXnuXLAG3LRpaGKx8xr/GHwCOJ3mf79zMMFfymqa7hSPL2gUGW8e4bL2LcuIdhy87R+tDfWSFkRQp9CH9RgE1AEtz2PNV57qygqGgmKy40s2elg1y3ISSUPfiitp9OdvyZU8dj9AND+d46tY9YXlUh1esTQAIbhybMwA31m87yQ3E66gN93+HFKeORnJyEcU+/ALPZ7O07Vkbg6xUUoTrtjOI0CHvZbUNNzv5Fyc91O8IDSzDzHXYn3n55CkYMvlVT76qQoKd6VTTNQUQrO3LsOLb8vgP7Dx7C4SPHkZ2dg3y7HZIgwhpjQWpyMho1rIeWLZrhkvZtkJqSHGDJDG6/9lnjHGMfGYmE+Djc98gEWKwWzgkCuEhpwNeUUu4jYc84A3ceasmqghiK2OG++2Vt5BEE5GXnYtbzEzj43DBSRVg+87J0XTPat/8gvl76PZYu/xl/7N6D7KwcwG7jM4rPeB1QEqI9Cv8uxsagWkoyOnVojxv6X4P+/fqiWmoyv0yTfaQguUCzeI685w7k5OVh7LgpsCbEQyk0MUsKvvYPaQJuex75usTIzIM4CtcqbPwpHfjE7kjgmzD6ATwx6p5CDa7MpHjrSqD8vnUn3pgzn4OfczYdIM8gswkWq5kDTL0R3AUFM1pFxrlMLP1mOZZ+vRx1GtbH3XfeivuGDUa9urULDTIiSdSsn2MeGoH0jEzMePFVWJOToNCgKi34ev1EUSDMmYJYkamQfd4+hcAsIfiyhNysHAwfegeen/RYgX6PqgN+WnoGHh09CZf3vQEL538Iu92JmOQkWGJj+O8kD5CgR5s+dI//n15O4JIp2JqQAGtiAk6fOYvnn52Ozt374fW33vPtIdA9OhWUqZj+zDjcO2IwbJnZBXaCUoLvfQtUt4sGgKFg6LGyM/IQ+H16X4HZM57mUrHmoClUGfDXrNuIy68cgNdefpMLYQQ8cTRiz7qlMlrSBEBtYJCxKyY1BWfSMvDIQ2PQp//t3MuIawMBg4CMRmQiZnj7pWno3acHbFnZETho9OBrO5cF5WJZgk8j1+5wom7dWpj36nPc4qW5X1du8BnTHEqog99693307TcQe/cf5GCRJK7P5tK/R+Ma1C8xKcn45Ydf0KP3DVi7/jdt/fcEDgJycKFr582egdp1a8PlcIS31kYJvs8g4CWxLAU+vqYpCt5+aQp3zOSdWgVUPZXbI0RMnfEaHnhgDARJ4hI4gVUWwIcbCDFJSThx6gyuu/4OLP3+Z9/up07Ud/S9Qb06eOe1F7klL3BClQ58oiLRiQZ8/iBRRH52LsY/NhLX9e3B2WVVMO16vPV8+Y05mDRxCixxsdwaR27f0ZDujeQfRxAtx6NBQAPN7nJh0P+GY+XqdV75ouDdumbQ/5orMXb0g3Bk53i5QEnAL0xBCLGSg5+Xj27dOmLSmFGaha8KzHzFq5Z+8fUyPDHmaVji47U5UsSs1/f8aZ0mcGhX026zwW6zw+Vy+czb0Wg9dK3RZILD5cZtg0di774D2ja5/yAgTqCqeGbCo+h8WWfYcnO1/i0l+ERelFiJwaexTsIKrVUznhkNozfYorKv+xrbl/DP/oMY9fA4yEYD998rCnxdYKPNG7vNgRirBY0bN0CHS9rj4vZtULdObZiMRtiyc2HLzvbp95GInme2WJB++izuHfU43yYm0uui9yX17aypT/KgFqp/ULBbiXIehJym0YJPRI2jhg4bfCu6drq4iqz73t0xxvDI2KeRdvI0TGZzkGNGIOmbNLZzmdzbd+iIIfj847nYtWkV/ti8EhtXLcVvq5djz7a1+H3dD5j37uvoP+BaHqVE9n2KXIo0KbhMkJiA9SvXYNZrb/ucZQLlARXdOnfAvUPuhCMrB2KwH0FU4AfKD2JpwKdKkkNHwyYN8PToUYEBl5WYFEUzviz68ht8v+xHWJMSOQDhiAejuFw8cmjI8LuxfsW3eO/tlzHwxv6oX682LGYz1/eJC1qtFjRv1hT33j0I337xAX5a+in6XNUL9py8IjUivhwkJGDWq29hz95/uMez/6DklnXGMHn8I6jXpCFcdtIKNKNT9DM/ghZQHPC1GgEupxNPjX4A1aul8KWgsJpSuYiaReuzw+nEC7Nm81kUeceOVFsHEuPisPijuVjwzito1aKZFmTq3e0L/qPfdCfWXt0vw09LF+G5ZyfC5XRprDtMH9H1ZCvIScvArFffLjRYNNmAoUb1apg0/lF4HM5CE6444PNn+v8U9JSIRCPPnp+PDh3a4q5bB/CGhbUmVyLS1awlX3+HXdu2wxRjDcv6qcOddgdq1qiOn75bjJsG9OO6utZWTcjTpX7/P/pNd2Kl9xFoT417FAvfewOMVEtFDcsJiBMZ4+Ow+Kul+DuEQKgZiFTcPegWtO/UHvY8m2/SFQ1+4Y9iiWa+9w5SlUaPGsqFk6pg8CHSVdMPP12sxc+FMVBzZ00SzowmfPL+W2jf9iK4PR6uqxeHy+mDhID93+034/lpk+C08b2XsPcQF8g9m45FX3zNv/tzKN3eQoLgmIdHcrtLQROKBz5RYC2isnlobJ7UnvbtW+PG6/poGxpVYKOHs19BwL5/DmDdxi0w8NkfOvSNAHLm5uGZyePQ4/KuXJgjx42SEPd98Orzox++Dzfdcj3sWVlhtQNeT7MJXy/9gb9XcyMr+J36mvr85gH90PaStnDk2yJMvvDg82cF/ljUCNDVEkBxeTD8fwP57C+sklRO0lnpqrXrkXfuHAc0FMPjrD/fhtYXt8MDI4bw+wp57haTtAQUPM0ann1qDOKSksIKnjyQw2TCnn3/YPffe7UyvzA9TfVWORcYMeQOMJc7zAAIBX6QXFHwa7TgU5SuCw0bN8BtN16jPaSSC3466fX8bfM2gHslCSGvo2LaIX3soRE8nKuslje+nisKLmzZHHfcfhNcOblcewjV01TuzMnF+o1beJkaFKept2XQzQNQt0lD7l4eWMdwM7/IvYBQFKiPUoj2Df16IykxgVuoqsLar++7ky795+69gMkYUvijtpBlr2a9urj+2r685ZGzm5asLrfeNACSxeIVSgv3H+9TRcHuv/dp34Ou4QKmqiApKRE39b8Gar5/tFF04BNF0bLAG0gKpvj8QTdfVygPZFWgnNxcHDt+ApKsCa7BRGArDicu7dCO++dRI8tSu9H3Czpe0h51aIfP5fI5Y/kTH5wGIw4ePsq/B8sBnChJIGO4c+ANMMTFFV5SCoEfoj6Rqxs0WigLld2Bdm1aoUO7C73CTdVg/3rnkaOHzW4PC6pI5W4XLmrVgn/3350rS4qLi0HzCxpDpfU73ACTJO5EUgBsIB66k2mHi9ugXdvWcPm3Kyz4IWWAUBTERsinnFQjl5vv9gV7slR+0tqTl0dBqFqIeSjiXEEUUaNGKsqDdDWOqEb16loSqpAiNLlwC3yTzd9PIJh0J1PaLQRxE56XOfA5IclbhzADIPQaQnowBTRe1euyMsg2f37I7fJa4yJdJIowyNqmVnmQPgAMtAEVxu6ipacRuPk5WAAMRdf07gFDfBxXG/2eUuR9kR1C/HVPSjLgcqNp4/pofWFzb1nVGwBWq5VL2OG6VCDO4FF4yrjyIp375NM7wvQht/urDFaLhTuKhiNdG2hzUUs0bdwIbqc70F+gEHGfsIL7C/0Y4qP+IsVhxxVdO3Ddn6TpqiD966TXldLIcbklksVTABcU+ccyVnG1oB9tGThy9Dj3Mg69F6Gli6f60iZT2KpyczPZBIzocVlnIIJ843UIDCgSo7UYMVWBIMvo2L6191lVTPz3UvXUFCQlJmoZxEIQz4xiMmHr9l1awGqZ2zg03nPy1GkeayCHGQB8wLo9qF+vDp98kWwRupGo4yXtyIAQYDTyuyjkvX6GIP3CwhdpXFFBbHwcOrS7SLtRqjqz35/IsNOkcQOedUwMMVO4c4vZjB07/8Tefw6ESPdWOqLZSrRyzXpkpqVxa17YAeBxo0nDBgH3hSLdDN+hfRtYEuK8Qq7fBSxaLSDkINEKXR4P6tSsjqaNtQqF20SprKTvzNG/bVtfSIn+EMrAwz1xZRn5mVmYv/CzAKm9LEi3Bi74cJF+SkxI4oKqxYKL22kcNxLpSDRr2gh1atXU0uTqpUX5dEQDPs0UxeXi6VfJ3Ulfx6oaaTn7GPpe2R2iVbfChe58Q2wM3p3/IQ76/PZLzwV0lW3J0h+wasVqmOPjwlojSeOKT0pEl0s7FClw02SkQWoymdCieVMwt1cQjAi+vxoYAXytQiKxADRv2ph/pxFcFUmLuhGw6086dCt8h+qOGVnpGRjz5FRfWWk4ge6DmJ5xDpOmvMjX/nCCOhe4bXZc1rkjz3McHD5WuGEFyShbNGvKk2SHn59R7QWwEG40IhrWr+P9teoJgHrUz6tvzcO4CVM0HbyI6ymka8nnSzD5+Vl8N1APES/pzKd9kyHDH8Hff+6B0WKJKFuQMHrLTf3552hkEH1sNmpQj9sxeJBq4asKlUQVGEIVl81mnusO5bA5UpHgP/bYRJitFq7esSJmNHW8JS4Oz019CS/MfN2bozD6SCEaLPq7yQI5eOiDWL7sB1hoEy0MF9W8kOxo0qo5buwf/W6rviQTxyBfAvJ7DKRQfoNFxAVoD9Y6grJvU8p1vazKgh9jjcr928f2BQEmixkTJ07BkJGP4tTps1qSCK/Dpp4JhCYJ//MGh2psW3MJ37HrL1x1/e345MPPeLh3pCVUZ/+jht/N8wTogmtRpF9DQqDu4VxwW2jw+fv8isM92rsmykhOSgx4WZUFvxhqHfP2FkX3frDgI3S64hq89No7fFOJ+/7JMn8H2Qv4nyTxMuojUiMfeuJJXNb7emzYsFkL844APt1rz8vDRR3aY/g9//MG1kbHbXVMUlOSuPyi1Tucx3ABReXjRKPJZDQgMSEeVYXKAvzACF/GZQIy4Iwe/RReeXMuenbvho4Xt+VZzGm2Uj9lZGTinwOHsH7jZvy6fhOy09JhjI2BNSYmIvg+dZMBM6ZOQlwsXa/yeILiUGJCAswmIzczS1Jh8IO5QlQDgCoSY9WOWfn/Bn4hv32jEaLZzLdpP3r/E3y04CMIFqsvEtpNx9TY6fQSAwxWC4850M8pikQU/59/Ng2jJ47BNX17ehNoFV/WovpR4EpaRgY9NczML/gScQBw86NX6ifwqwLrLy/wg+P9ic2akky8f/RDqKh/9MwhvgOqolCZacnITz+Hqwb0w9Snx/Dn0dZ7SYjqwCeqN0insPk/kCuEHQA+Icmb6Im2Ryv77l95gx9qIOikr7Yk+atqpPOVAonsAfnpGeh8eRd8suBtbswpjQ8iyQzce9krAwQKu1GpgVVjoye4ihUJfigqbo/pQaPE9nv07oFvFn+A5GRtuSgrThtp5utUODYwqGf5d26adJfICFKWs43UK90ooveRXn4+wS8u8fMPPB7YMrPwv6H/w7dffojq1VJ9EUelIXIeITNy4OwPj1tgbGA40yTFALrcFc4ZtDVUmxG6ehXcQXr5q7PfLRfwBW9aVz3CpzTP0VPk0UZTYlws3pw9Cx++9yaX+MsCfCJyIiGv5uAo4HAkRxMYQpXPt9Ghim5Yyvg4tlCkCVAFyaOzsnO4WrV1+04cOHiU29PJm5bWywb16/DOm7vgI5gosWIZgi+SVY4COp1O/p2keh4G52eeDTcpeJwg36rVjE5OpxsOmw3GuFjcedcgPD3xcTRr2tjH8ssqtoL6hVRAzdE0kleQ/wDg59yxIjuCgEiIj0V5UkHgpYC/9uzFu/M/wtfLfsCRoycAm43vSUCSvVIX404TRGavkaqswJdJMs/KQut2bfDog8Px7fKfsGLVr8gj9YrSwZjNkCQyAulpYQqCM3UTMLcIUrIHcjKtWxv97riF5wikxJFE5ZE7MSs7Gw6n1zm0EPGhGzAuorADkHcqbTC5kZGZiQb1tASH5aES6qllaARPnf4K3pzzPvLS0yFaY7gpWuLHsHl3s7yGLr0ekTxnSwR+dg6at2qJrz6bjyaNG2Lo4EE8fcvyH1dgw2+bsWXrTp4EkvIjKDQIeZAmT4AMAx0k6d076XzpJbi866W4pm8vHmUMH/coOnNIcUjHhJJLut2uEPh4UdcOiitoaxGP5aOadFJK9kwZrS5uc2F0AcTFJH02UGKEu4c/jC3rNvJkCTEpKb44/EhJHMoc/JbN8N1XH6Fxowb8bGEqb96sCf97/KERfJAeP3mKB27kUK5gm50PXnI6JXMs3VezRjW+TIXKO1zWpC9Fx0+ehtPh4HmHCgmBunXYv70RHhmYvtSRyx+uvYwaUnaN0PfKt+7YhetvGYwTR08gJjXVx0YriuQA8D/mIOpGH72eel3J2tb8gib8LxLpW8i0VJRnDKVvAJw4SefcQuJp7pRA8APviDQAgq7mcWoqDh85UebuYPqaf/DQEdw4cAhOnDjFc+VUJPCRwPdn03oqOCL/jCDad+0ajfNqmT4L7kG5k87xDx85Sh47gVM9AscOMQAKX81nvEHG3n8O8u9llQtA7zxaR+8e8SiOHT6KmCLy9Zwv8IPpfJxWGpZ4MJNW1z179wOyMVBWCnWDl4oem+RHpwCi0ciPUSdtQE9WVOp6e7c7X5s9D+tWrK4y4Fc2Ig1Oi2p24u+9/1A+Oe7GH5rtB4WZF74g1FcVRlnmQuB+Ohi5BKbPcKz/+IlTeOn1OZDjYivc11D+F4DvjwXFGZw4dRoy35kMd1W0CSL8QwW8J3fm5+Tg9x1/8LLSgqVzkA8++hxpx45zadk/L155078FfH8sft+2E47sbO/JpZE3gXQKk6+scBE/v8ajYAudiF1Kv0AtVZtmD//ym+UQzaYyDb74/wS+Pxabt27nwSSB2IQK8yr4GCoyIkSBtrdN1q81G7ZwkzCpNSWVA/TQJbL0kd4vm00VtnHD8xpnZf9rwGfe8xbJBLx67QbA7J/2Ltq4gMCykAV6UiKSAXZRihXv3ndJSK8gxd858nIhS3KFOJoT+G6HE61at/pXgO/flzv/3I39Bw7xnMdaWZiZH7TnU6wTQ8jtyZGTix9XrA17TXHo0OFj3iCGilGneL4+lxNjH3/QZ+GTqjD4/vTDTyvhycnxRhJHYvuBv0UXGOIlngrWaMDyn1b5LGIlIX2NyszK0k7dqrBAE00vJnVJ24UTUdVJP19g6Xc/kUNgaK4cBvwwoWEssnewxYztO/7E1h1/+I5aKS7p853r/BVoTOEWTFXVEjNFTKJQNUjfI9mybQe27/gDBh5tpEQNPlExpwCDTImWc/PwyRdLNeyE4nei6q1MjDWmsNmyHImrmbKEWH7cG1ElseSVlLzWyI8/WwJPbm6EY+ijUgND2AKCn+ad8XKMFUuW/YxMOslKjJxtO/SjtOtr1apeYRxAt15KJjNq6xFOIqos6ckrMjOzsOTb7yBarYEeyEWCH0oLCP+6gk0lHoZsxNEDh/HZkuW8rLg6vC70Udp12uuvmGxj2vEusbFWtGzezFsioKqS3ueffv4VThw4ACOp0lGfMFpICyh65utX8T/afDDKmPvBIu4owlOYFKPy+o4aecZUq5bCnRjLWxPQchw5ef6/OnVqBdSjqpGWyU7T/d9Z8GFgnqGI4BfsBTCvY0jRiSJDbCfzYNEYK3Zs24kl3/7oS60eLemBlXSoMh2ooPAwJrH8lwC3G9dd04c7uFStHIeBRIIe9SEddvXH1lBnHoQDnygwj2DkRJHhfAm8heTwOPPNd7llsLipVPRrh9x1G1cty9PlnOrmcrqRXLsmBg28wVdWFUl3/aLZP+OV2RD4qe/6j77/BN/ldz+itANEAt87Cs2xVmz7fTsWLlriO86kWPorY+jT83L07tML9uycUqdkj/Qud24uht19BxrUr1tmLtjng/S6f/Dx59i5ZSsPPOWzvwTgh08QUQT4/hfIJhOem/4GzpxN9x1nEjXRaBZFvPjsRFjj4+ApB6sgD7nOz0eTC1tg3BMP+oVNVz3SwT9zNg1Tps2ERP6GNOlKBH44LSBa8HXDkNmMoweO4NmZb3iXgegbpKdvp+NYZrzwND+hg9bnshoE/Pl0zIskYe6bM3l+Az1xQ1Vm/5OnzcSJAwdh9B11VzLwC9sBdP+28FUoVKJ6FJgT4jFvwadYv2krF+aKCoX2J56BTFHxwIh7MHr8Y7BlZJZJoATP7OXx8KPV3pn9kiZsenP1VEVSvIdbr9+4CfPfW8g9phV/p88SgB9yMyhq8P1czghESsI8dtILXC3UXhwdKyg4Kl3FzGmT8OQz42DPyeXH0emZNoodgiXLsOXlg3JZLpj/Ju6567YqvevHvH1JwvYTE57hOQgEQQoTzBM9+IUGQLHADxIIrfGx2LDuN0x58XXfWbfRku5gSYNg6uTx+PijuahVoxqPmdfP9/U/os13n9+9PE2LJGmhUekZaNO6FX7+/kvcfcfAKg0+kZ4sYvK0Gdi0dj3MsbFhQtCLB36JTgwJt21MR8hZEuIx/aXZWPrDSg5acXRtne3TILjj1huxYfV3eOjxUYiLi+Xn9NLxq7R9WxAdrB3ARKyRQLdlZcGWlY16dWrjhRnPYsOqZejWuWOpdi0rA+kT4NvlP2L69FdgjE8Ic9JZ8cH3uYWH3wWIDnx/D19BknDfoxPR9ucveaLj4p4krh9EUa9ubbw+ayoef2gkvlr6PX5ZuRbbd/6J7OwcuNxamDjNCkqJUi21BrcqXt2nJ66/7mpfMitt3ayaa77/un/46HGMfOAJ7vqtZW1jZQJ+1JFBoZ8TQiDkWoEJJ4+fxL0PjcN3i9/3nnVTvFhC/R6yEzRsUA+PPTiC/1Fw6tFjx3mGLi1S2YyaNavzWU+ROjrpwl5VBp95+4y43r0jH8HpY8dhpvyChdzmSwC+njdGjDYyqBijijo/JjEev/y0GqOeeArvvv6ilu1KLJ71ja/rXC7Q/BEpiRJlKUtMaBXyehostAzpsfxVmZg3vxC1Y/iosVj5wy8wJyeWDfjBWoAgwiNSuDWnEDHlxWQpRFRRCu+aN3chJjwzg4NCDSqJDylpCDwxo1/H0IDiyRkVLVaPLz9c+i9dEofKBv7Yp57D/DnvwZxUljNf+yjKRp74RRRl5MpWympFuUVLC36BbkibQ5Qi7cUZr2PWG+9qenmYY1qLKyjqs1wPuKzqoIda98nOP/P5WTAnJoYQpksIPhGfSSojzAUJeaJgQL5sjtHcssMcPBnxwcG/+28dM8YPmRr75DTMWfCJTzOoCkmozlceJOJi78z7AOPGPg0TJZ8slPS5FOD7SIHBEgvJgHzRYMVpS0oNLZbMd8hAlA8O/p2FyrULmCwm3PfoBEx/fY7vAMT/BkEB6X1BffPiS2/g/lGPw2g1874LF+FTcvB5ZkNYUmrBEINTomTEPktSdUhGkxBtivGQv4e4jHMBUlkEEWazGePHP4vxk1/k6zr9rzjGon8rKd4kWPQ39slnMWHMUzyVPC3QvO/KFHwOCCCaBUtqDUhm7BNVhn3mpFRmsMSKjBLiBqQQKR34+iceCSQIPFP29OmvYfhD4+FRPJrFsAo7ZpSWNAulyD2i7r3vUcx8fibMCQmaz0aZz3wiGlQKkyyxoiW5JpMY9okGGTvi619w1pJcg5+YXSAHlA34BfUhvV6FNTkR8+YtxNU3D8GBQ/pxLP+/5ALmXe+p7fsPHsbVA27D/DkLYE5KgsI0rcbvar/7Cj0p3AtClwsMqscFa0otxDdonsYE7BRn1xUyLCkJW1Iv7ATFYVO1YImyBd+/XopHhTUxESt+XoUeVw/EN9/97LPz/3/gBoo3/z+1mSyc3a+8Dit/XKHp+dT+8gKfJ/sSoTptarW2XWGtlrSZsOemMnMS1lVv29UrcZYP+P7FikJ2gnicPJuGGwYNw4RnpnPzrh7l8m/kBsxPv6cd0/GTnsNNA+/CqTNp2gkiZaXnh/7B76OKmu27w5yCdfSVDwCjhG9SW7R3W1NrSqrHTVJbuYGvf6AERpQTgITDF198DT2vvRWr1/3m0+u1ZQFVnhgrmPXUttVr16Nn3+sxfdosGM0WGE3GEFlRygN8AarbzUxJdaTUiy51GwV8Q6UiY0x4s5Hwd0KjBmtrdbySuW25qhDShl524Oukz3ZrUgI/UaP39Xfg/scm4sTJ095lQTuwsipyBEZp7Tjwmnp34uQp3PfwaPTqdws2rP+NJ7ak/fzCLnTlM/OJ/Sv2HLVOl6tZYuNGawlzwl7ssVo7VcCagvlN+t4miJJB4H5m5Qy+P9GSYI2LgUGS8c7s99D1yhswd8HHXDom4xGP6o3yoKbzTYznM9RmPNWd2jD3vYXo0v0azHljLo/epf18zvILtaec2L5XHRckg9DkusECYU1lhL24pie4BcjgxpcpF3bcXatjL8Fly1ELDk0uX/D130g4pM6LSUnC8VOnMXLUaHS58np8svgbziJ1Oz+x05LuK5QXMb/DITSPJC37ySeLvkTnK67CyBEP49jJU7AkJ3EgQgu75bXma9HYHlu2WqvTVUK1Nl13E9aEOWFPe3Rs4OdMfKOZ4IyriZktb3uAPC2Chk/E6pYafP9LaPbQukg2g61bd+LOu+9Hpx7X4e15C3lqVu3oNtG3PJwvoZF5Qddnu7ZHIfE6vjV3ATpc1hd33jkM27bu5Nu45LcQkLgx8Gl+zw3/W1AFwtUsZAnZlS686wkhrg5mEtaEOWGvSXuMCZMBYffiv2RrowtXb5w5vsv+ZR8opsQUiYVI21Ze4Af/pgNty7MBbjfqNW6IGwdcjdtu6o9LO7QP2PYli5ru8VseOfyYNykkbU/rKeR1ooG4ecs2fPbF1/jq2+9w/MBBOgoEJopC1g+f5k2qYPBp9ksy3DlnlSYDRkiXTZq90SSge61LoEzheqE+AAAM/JxJi28VlPsOsc5ndp5c/9PD15JAKEqSQfCfYeULfuh7dEApXzGz2XhKufZtLkL/fr1x1ZXd0faiVjxgNZj4EfFexwo+ILwp3CMR4//xywLql+ffnyjJxM4/duPHX1bxTOLbd/4BJTcXsFq4ZuM7dTxif5Qz+III1eNkhth49Zq564RaHet2fauesEnHmi4L6A/9h3t3s2mHfl4zcc2E2z3G+CRZs0mzCgdfT7+uE595osiBddHJXC4XjPFxaNq4Ea64rDM6tm/DXcPohHMCoSzJ7nDgwIHD2LR1G0/HtmbtBp6Tx52TwzNzUHIGWdbiHAKWpPM083nsM3lr52Z4esxaJjfp1/f591oJT05mTJwiCD7VI3BCMCYMXAzxbDUIjRLw0455r/bcMW+qx5paUy4wVJwf8IOJWD05gbg9Ctx0QgYNCFmGJSGOx/+3bH4BWjZvigb16nL/QkrdnpqcjMTEeJ78mefwFQSfNxFthztdbu5zSAdSUCbwY8dP4six49jz9z/Ys3cfTp46w/PwgfrCbIFsMsLAzxRmxczMUd7gU9ymDFfOSU/re6fJlzw0cdWhTPStnga2eCBo98l3UyGOOHkyE6dMEdRhO1ldpw1rN858vNH+7z5UzEk1JKa4KwH4QRKuV8elAUGbTiRokR8dJZ8iuYH7opnN/LwBftSbyYjYmBgYDTIMRs0Tyu3ycPDz8vPhcrrgcrt4ynXQYQ9M4bl3Kf0qZeDU1FLycNIMVb6cvJUIfG3dP6U07jdM6jJp7iGLFVfMaysc17H1vyXkkqiziaG72UWOc1i5fuqIakdWLVEsyTUkVfFUGvBD/aYLf7oAScuXnuZdF+JUAjXgQD3Bl25FFyL1zOBauJt2P72iyAyc5xt8WYY7+5RSr/tt0hXTPk0zJaPX/FbCn8GsX6ewMlH3VUxe01PwDN3Fujhz8dWmlx6vsX/ZBx5zcg2Z7Mn6MacRK18h4EfXcQVagXegaIXQJrAu3/gDxIovsJ5ngY8a5c497Wl87Qi5y4Q5Z0QLbvzwEmGjjmWoJ0UUirtPZvKaKYJnyB7WWs3Fkp3vv9L0j/ene2RLjCQaTALjBo3KD36461mRz6rk4PuxfNVlZ4ojT2kz7Bm57fCJ+6V43PR+S+EPHcMwDys6TnogY9JiQVDuWM8amGIx/8iqVb02vfQ4s6WdUk0JiVw/Cp3m9T/wy3vmU3wglblzMxRzSh2xy4Q5QsM+fVc68zD0k27CER27MA/TnoEoyE9vlIbvY8+m/XF0wu7PXhcOfP+pQhsKxpg4kdy+tIHgJxT9N/NR5uBzWUXk+Q7d+bm8w5v0Hyy1HjyWVWvX6IV3mwqTSLHx1/VLPQCINAmSrzZs2F52uWLH1JOb1l+xe9HbOLlltap6PMxgjRVFWebP5IOhCIHpP7YfrSdPwRpPW7qKLVeFaBBqd7lSvPDOR1G3a4+1kgVPzWsu/ErHgk2eDCFY2g9HxbaX+o+sUYfYkPx0PHxq27r2B3/4Aqe2rER+2kmPIIiCbLaKpIsKdAAgF8AChcaCtgY3Wg9OoT/fYXyFy3336s/2L/d/dkF5+HcGXR90tFrh9/oVh13ztetLNPO95w5xYVvxMNK8VEe+ShYLc3IduXaXPmhy7Z2o1bHH9tjqeP2tBsL7dEe0s96fSmQw938RCRkt7sFtziwMzvznUM/03dsNZ3auQ/qfm2DLOAOPPU9VnXbKaU6jWCCdvaDfIoEfpfAV5ZpZtMCHqM7YCfxaxHuLW3/+L01cMr3SOT1mgRw4ram1UK11F9Rs3wOprTu5U5o1XmVMxsK/38MiXcArCfhEpdoxCRYy7j/JWio2DHBkoZstLatT7rEDqfZzpyTHuTTYM07Dbc+Hx54P1U1n24ajSFpF8KVRaCBRg4/oAYv4W8lnvigbIFtjedCGJbUmKF7Dklpbia/fPN1aLXGzORHrJSu+fbu2sEe/JxpBLxKVfsuMMaH7akhrevJK+Foz4gRLFd1oAwHNVTcu8OShpuJBrKoglqkwRjyrtrKTWOjspdI9i4j2rES4RAl5khF5RitOi2b8IzLsdYnYNbeOkO53l9B9FZPW9ADtRZeqH/8PWfyOULzoBbQAAAAASUVORK5CYII=" width="56" height="56" alt="" aria-hidden="true" style="pointer-events:none;display:block"></button>
     <div class="panel" id="panel">
@@ -824,9 +1097,9 @@
         <div class="progress hidden" id="progress"><div class="fill" id="progressfill"></div><div class="lab" id="progresslab"></div></div>
 
         <div class="drawer hidden" id="drawer">
-          <div class="dttl"><span>筛选与定价</span><button class="logtoggle" id="drawerclose">收起 ×</button></div>
+          <div class="dttl"><span data-i18n-src="筛选">筛选</span><button class="logtoggle" id="drawerclose" title="收起 ×" aria-label="收起">×</button></div>
           <label for="catfilter">分类</label>
-          <select id="catfilter">
+          <select id="catfilter" aria-label="分类">
             <option value="all">全部物品</option>
             <option value="case">仅武器箱</option>
             <option value="notcase">排除武器箱</option>
@@ -843,34 +1116,35 @@
           <div class="applyrow">
             <button class="act" id="filterapply" title="应用筛选并收起">应用筛选</button>
           </div>
-          <div class="tip">仅影响显示，自动收起。</div>
         </div>
         <div class="sum" id="sum" style="display:none"></div>
 
         <div id="pickarea" class="hidden">
-          <div class="hd2"><span class="hd2-ico">▦</span> <span data-i18n-src="待售物品">待售物品</span>
+          <div class="hd2 listhead">
+            <span class="hd2-ico">▦</span>
+            <span class="hd2-ttl" data-i18n-src="待售物品">待售物品</span>
+            <span class="cnt">
+              <span class="stat-pill"><b id="kindcnt">0</b> <span data-i18n-src="种">种</span></span>
+              <span class="stat-pill"><b id="itemcnt">0</b> <span data-i18n-src="件">件</span></span>
+              <span class="stat-pill sel"><b class="selc" id="selcnt">0</b> <span data-i18n-src="选">选</span></span>
+            </span>
+            <span class="hide" id="hidetip"></span>
+            <span class="selops">
+              <button id="favonly" type="button" title="仅看收藏 / Favorites only" aria-label="仅看收藏">★</button>
+              <button id="selall" type="button" title="全选" aria-label="全选">✓</button>
+              <button id="selnone" type="button" title="清空" aria-label="清空">✕</button>
+            </span>
             <select id="sortby" class="sortsel" title="排序" aria-label="排序">
               <option value="default">默认排序</option>
               <option value="price_desc">价格从高到低</option>
               <option value="price_asc">价格从低到高</option>
             </select>
           </div>
-          <div class="invbar">
-            <span class="cnt"><span class="stat-pill"><b id="kindcnt">0</b> <span data-i18n-src="种">种</span></span>
-              <span class="stat-pill"><b id="itemcnt">0</b> <span data-i18n-src="件">件</span></span>
-              <span class="stat-pill sel"><b class="selc" id="selcnt">0</b> <span data-i18n-src="选">选</span></span></span>
-            <span class="selops">
-              <span class="hide" id="hidetip"></span>
-              <button id="favonly" type="button" title="仅看收藏 / Favorites only">★</button>
-              <button id="selall" type="button" title="全选">✓</button>
-              <button id="selnone" type="button" title="清空">✕</button>
-            </span>
-          </div>
           <div class="grid" id="grid"></div>
         </div>
 
         <div class="logwrap">
-          <button class="logtoggle" id="logtoggle">展开日志 ▾</button>
+          <button class="logtoggle" id="logtoggle">日志 ▾</button>
           <div class="log" id="log">就绪。</div>
         </div>
 
@@ -911,7 +1185,6 @@
             <input id="underamt" type="number" min="0" step="0.01" value="0" inputmode="decimal" aria-label="压价金额">
             <button type="button" class="pstep" id="underinc" title="多压一个最小单位">+</button>
             <span class="pcur" id="pbcur"></span>
-            <span class="pbhint" data-i18n-src="在最低价基础上批量压价">在最低价基础上批量压价</span>
           </div>
           <div class="presetrow" id="presets">
             <button type="button" data-u="0">0</button><button type="button" data-u="1">+1</button>
@@ -922,11 +1195,11 @@
             <button class="act" id="preview" title="按当前定价模式预览全部卡片价格">预览定价</button>
             <button class="act sell" id="sp_open_confirm" title="打开确认上架弹窗">确认出售选中</button>
           </div>
-          <div class="spsec">费用明细 · 初始价 → 手续费 → 到手价</div>
+          <div class="spsec" data-i18n-src="费用明细">费用明细</div>
           <div id="feePreview"></div>
-          <div class="spsec">本次费用预览（首种示例）</div>
+          <div class="spsec" data-i18n-src="单件示例">单件示例</div>
           <div id="feeSample"><div class="fee-note">选择有底价物品或抓取底价后显示逐项费用。</div></div>
-          <div class="spsec">定价模式</div>
+          <div class="spsec" data-i18n-src="定价模式">定价模式</div>
           <div class="toolrow">
             <select id="mode">
               <option value="undercut">跟随市场最低价（压价）</option>
@@ -939,7 +1212,6 @@
             <div><label for="minr">最低到手（最小单位）</label><input id="minr" type="number" value="0" min="0"></div>
           </div>
           <div class="row hidden" id="minrow"><div><label for="minr2">最低到手（最小单位）</label><input id="minr2" type="number" value="0" min="0"></div><div></div></div>
-          <div class="fee-note" style="margin-top:8px">费用按 Steam 手续费 + 游戏发行商费（含取整规则）自动计算；上架提交的是卖家到手价，Steam 会在此基础上加手续费显示为买家价。</div>
         </div>
       </div>
     </div>
@@ -954,9 +1226,9 @@
 
     <!-- v1.5 Beta：头像旁账号抽屉（账号 / 交易记录 / 收藏） -->
     <div class="side" id="side">
-      <div class="shead"><b><span class="geo-hex"></span><span id="sideTitle">账号中心</span></b>
+      <div class="shead"><b><span class="geo-hex"></span><span id="sideTitle">账号</span></b>
         <div class="shead-actions">
-          <button type="button" class="smini" id="srefresh">刷新</button>
+          <button type="button" class="smini" id="srefresh" title="刷新" aria-label="刷新">↻</button>
           <button type="button" class="spx" id="sx" aria-label="关闭">×</button>
         </div>
       </div>
@@ -1045,7 +1317,8 @@
     ['仅武器箱', 'Cases only'], ['排除武器箱', 'Exclude cases'],
     ['隐藏不可售', 'Hide unsellable'], ['隐藏无底价', 'Hide no-price'],
     ['倒余额', 'Balance flip'],
-    ['定价模式', 'Pricing mode'], ['跟随市场最低价', 'Follow lowest price'],
+    ['定价模式', 'Pricing mode'], ['费用明细', 'Fee breakdown'], ['单件示例', 'Per-item sample'],
+    ['跟随市场最低价', 'Follow lowest price'],
     ['固定到手价', 'Fixed received price'], ['预览定价', 'Preview prices'],
     ['固定到手价（最小单位）', 'Fixed price (units)'], ['最低到手（最小单位）', 'Min received (units)'],
     ['筛选只影响展示，不影响出售集合。确认后自动收起。',
@@ -1055,7 +1328,7 @@
     ['待售物品（同种已堆叠）', 'Items for sale (stacked)'],
     ['待售物品', 'Items'], ['出售选中', 'Sell selected'],
     ['一键出售选中（', 'Sell selected ('], ['停止', 'Stop'], ['件）', ' items)'],
-    ['展开日志 ▾', 'Show log ▾'], ['收起日志 ▴', 'Hide log ▴'], ['就绪。', 'Ready.'],
+    ['日志 ▾', 'Log ▾'], ['展开日志 ▾', 'Show log ▾'], ['收起日志 ▴', 'Hide log ▴'], ['就绪。', 'Ready.'],
     ['读取中', 'Loading'], ['计算中', 'Computing'], ['待处理', 'Pending'],
     ['无市场价', 'No market'], ['未取到价（重试抓底价）', 'Price not fetched (retry)'],
     ['本种无底价', 'No price'], ['本种已取到价', 'Price ready'], ['本种未取到价', 'Price missing'],
@@ -1257,7 +1530,7 @@
     $('lang').textContent = lang === 'zh' ? '中' : 'EN';
     $('lang').title = lang === 'zh' ? 'Switch to English' : 'Switch to Chinese';
     $('lang').setAttribute('aria-label', T('切换语言', 'Switch language'));
-    $('logtoggle').textContent = logExpanded ? L('收起日志 ▴') : L('展开日志 ▾');
+    $('logtoggle').textContent = logExpanded ? T('收起日志 ▴', 'Hide log ▴') : T('日志 ▾', 'Log ▾');
     if (inventoryCatalog) renderGameOptions(inventoryCatalog, catalogFallback);
     if (skipDynamic) {
       if (logEl && !logEl.dataset.initLang) {
@@ -1393,7 +1666,7 @@
     if ($('pbcur')) $('pbcur').textContent = curSymbol(cur);
     const sel = selectedSellableItems();
     const target = sel.length ? T(`已选 ${selectedStacks().length} 种 / ${sel.length} 件`, `${selectedStacks().length} kinds / ${sel.length} items selected`) : T('全部有底价物品', 'All priced items');
-    if ($('sp_target')) $('sp_target').textContent = T('定价对象：', 'Pricing target: ') + target;
+    if ($('sp_target')) $('sp_target').textContent = T('对象：', 'Target: ') + target;
     // 汇总
     const all = sellableItems();
     const plans = all.length ? window.SteamSeller.plan(all, opt) : [];
@@ -1403,7 +1676,6 @@
     const totalNet = ok.reduce((n, p) => n + p.received * amt(p), 0);
     const totalSteam = ok.reduce((n, p) => n + (Number(p.steam_fee) || 0) * amt(p), 0);
     const totalPub = ok.reduce((n, p) => n + (Number(p.publisher_fee) || 0) * amt(p), 0);
-    const feePct = totalListing > 0 ? (totalListing - totalNet) / totalListing * 100 : 0;
     if ($('feePreview')) {
       $('feePreview').innerHTML = `<div class="fee-grid">
         <div class="fee-tile"><div class="k">${esc(L('可售件数'))}</div><div class="v">${ok.reduce((n,p)=>n+amt(p),0)}</div></div>
@@ -1415,8 +1687,7 @@
         <i class="net" style="width:${totalListing ? Math.max(0, totalNet / totalListing * 100) : 0}%"></i>
         <i class="steam" style="width:${totalListing ? Math.max(0, totalSteam / totalListing * 100) : 0}%"></i>
         <i class="pub" style="width:${totalListing ? Math.max(0, totalPub / totalListing * 100) : 0}%"></i>
-      </div>
-      <div class="fee-note">${esc(T(`综合费率约 ${feePct.toFixed(1)}% · 绿色=到手 / 蓝=Steam 费 / 金=发行商费`, `Effective fee ~${feePct.toFixed(1)}% · green=net / blue=Steam / gold=publisher`))}</div>`;
+      </div>`;
     }
     if ($('feeSample')) {
       if (!sample) {
@@ -1428,15 +1699,14 @@
         } else {
           const low = sample.lowest || 0;
           const diff = low - p.listing;
-          $('feeSample').innerHTML = `<div class="fee-note" style="color:#dbe9f5;margin-bottom:5px">${esc(sample.name)}</div>
+          $('feeSample').innerHTML = `<div class="fee-itemname">${esc(sample.name)}${diff > 0 ? ` <span>${esc(L('压价'))} ${esc(fmt(diff, cur))}</span>` : ''}</div>
             <div class="fee-grid">
               <div class="fee-tile"><div class="k">${esc(L('初始最低价'))}</div><div class="v">${esc(fmt(low, cur))}</div></div>
               <div class="fee-tile"><div class="k">${esc(L('上架挂牌价'))}</div><div class="v">${esc(fmt(p.listing, cur))}</div></div>
               <div class="fee-tile cost"><div class="k">${esc(L('手续费合计'))}</div><div class="v">−${esc(fmt(p.total_fee != null ? p.total_fee : p.listing - p.received, cur))}</div></div>
               <div class="fee-tile good"><div class="k">${esc(L('卖家到手价'))}</div><div class="v">${esc(fmt(p.received, cur))}</div></div>
             </div>
-            <div class="fee-bar"><i class="net" style="width:${p.listing ? p.received / p.listing * 100 : 0}%"></i><i class="steam" style="width:${p.listing ? (p.steam_fee || 0) / p.listing * 100 : 0}%"></i><i class="pub" style="width:${p.listing ? (p.publisher_fee || 0) / p.listing * 100 : 0}%"></i></div>
-            <div class="fee-note">${esc(L('初始价'))} ${esc(fmt(low, cur))}${diff > 0 ? ` → ${esc(L('压价'))} ${esc(fmt(diff, cur))}` : ''} → ${esc(L('挂牌'))} ${esc(fmt(p.listing, cur))} = Steam ${esc(L('费'))} ${esc(fmt(p.steam_fee || 0, cur))} + ${esc(L('发行商费'))} ${esc(fmt(p.publisher_fee || 0, cur))} + ${esc(L('到手'))} ${esc(fmt(p.received, cur))}</div>`;
+            <div class="fee-bar" title="${esc(T('到手 / Steam / 发行商', 'Net / Steam / Publisher'))}"><i class="net" style="width:${p.listing ? p.received / p.listing * 100 : 0}%"></i><i class="steam" style="width:${p.listing ? (p.steam_fee || 0) / p.listing * 100 : 0}%"></i><i class="pub" style="width:${p.listing ? (p.publisher_fee || 0) / p.listing * 100 : 0}%"></i></div>`;
         }
       }
     }
@@ -1519,19 +1789,16 @@
         <div class="dcell"><div class="k">${esc(L('求购数量'))}</div><div class="v">${d.buy_qty != null ? esc(String(d.buy_qty)) : '—'}</div></div>
         <div class="dcell"><div class="k">${esc(L('日成交量'))}</div><div class="v">${vol ? esc(String(vol)) : '—'}</div></div>
         <div class="dcell"><div class="k">${esc(L('在售挂单'))}</div><div class="v">${d.listings_total ? esc(String(d.listings_total)) : '—'}</div></div>
-        <div class="dcell"><div class="k">${esc(L('最低在售档'))}</div><div class="v">${d.sell_qty ? esc(String(d.sell_qty)) : '—'}</div></div>
         <div class="dcell"><div class="k">${esc(L('中位价'))}</div><div class="v">${d.median_price ? esc(fmt(d.median_price, cur)) : '—'}</div></div>
         <div class="dcell"><div class="k">${esc(L('30日涨跌'))}</div><div class="v">${hasHist ? chgHtml(d.change_30d || 0, d.change_pct_30d || 0, cur, true) : '—'}</div></div>
-        <div class="dcell"><div class="k">${esc(L('30日区间'))}</div><div class="v" style="font-size:11px">${d.low_30d && d.high_30d ? esc(fmt(d.low_30d, cur) + ' ~ ' + fmt(d.high_30d, cur)) : '—'}</div></div>
         <div class="dcell"><div class="k">${esc(L('30日成交量'))}</div><div class="v">${d.volume_30d ? esc(String(d.volume_30d)) : '—'}</div></div>
-        <div class="dcell"><div class="k">${esc(L('更新时间'))}</div><div class="v" style="font-size:10.5px">${esc(new Date(d.fetched_at || Date.now()).toLocaleTimeString())}</div></div>
       </div>
       <div class="dacts">
         <button type="button" class="act ${fav ? 'stop' : ''}" id="dfav">${fav ? '★ ' + L('已收藏') : '☆ ' + L('收藏')}</button>
         <button type="button" class="act" id="drefresh">↻ ${L('刷新行情')}</button>
         <a class="act" href="${esc(marketUrl)}" target="_blank" rel="noopener">↗ ${L('Steam 市场')}</a>
       </div>
-      <div class="dnote">${esc(T('数据来自 Steam 市场公开接口；挂单总数为页面统计，最低在售档/求购数量来自订单簿；成交量口径以 Steam 返回为准。', 'Data from Steam public market endpoints; total listings from market page, best-level quantities from order book; volume follows Steam definition.'))} ${esc(d.cached ? T('（缓存）', ' (cached)') : '')}</div>`;
+      <div class="dnote">${esc(T('Steam 公开行情 · 仅供参考', 'Steam public market data · for reference only'))}${esc(d.cached ? T(' · 缓存', ' · cached') : '')}</div>`;
     const favBtn = $('dfav');
     if (favBtn) favBtn.addEventListener('click', () => {
       toggleFav({ appid: rep.appid, name: stack.name, icon_thumb: thumb, lowest: low, price_ts: Date.now() });
@@ -1763,24 +2030,25 @@
       const metrics = [];
       if (buy && buy.buy_price) metrics.push(`<span title="${esc(T('最高求购价', 'Highest buy order'))}">${esc(L('求购'))} ${esc(fmt(buy.buy_price, cur))}</span>`);
       if (rep.volume) metrics.push(`<span title="${esc(T('日成交量', 'Daily volume'))}">${esc(L('量'))} ${esc(String(rep.volume))}</span>`);
-      if (!metrics.length) metrics.push(`<span>${esc(T('ID', 'ID'))} ${esc(String(rep.assetid || '—').slice(-6))}</span>`);
+      const metricsHtml = metrics.length ? `<div class="mini-metrics">${metrics.join('')}</div>` : '';
       return `<div class="card${noPrice ? ' no-price' : ''}${isSel ? ' sel' : ''}" data-key="${esc(s.key)}">
         <div class="wearbar"></div>
         <label class="chkwrap" title="${esc(T('勾选后可一键出售选中物品', 'Select to sell all selected items'))}">
           <input type="checkbox" class="chk" data-i="${idx}"${isSel ? ' checked' : ''}${lock}>
         </label>
         ${stackTag}
-        <div class="img">${img}</div>
+        <div class="img">${img}${wear}</div>
         <div class="meta">
-          ${wear}
           <div class="nm" title="${esc(s.name)}">${esc(s.name)}</div>
-          <div class="pr">${price}</div>
-          <div class="mini-metrics">${metrics.join('')}</div>
-          ${qtyRow}
+          <div class="priceline">
+            <div class="pr">${price}</div>
+            ${qtyRow}
+          </div>
+          ${metricsHtml}
           <div class="cardacts">
-            <button class="detailbtn" data-i="${idx}" type="button" title="${esc(T('查看市场详情', 'Market details'))}">${esc(L('详情'))}</button>
-            <button class="favbtn${fav ? ' on' : ''}" data-i="${idx}" type="button" title="${esc(T(fav ? '取消收藏' : '收藏', fav ? 'Remove favorite' : 'Add favorite'))}">${fav ? '★' : '☆'}</button>
             <button class="sellone" data-i="${idx}"${noPrice || busy || selling ? ' disabled' : ''}>${oneLabel}</button>
+            <button class="detailbtn" data-i="${idx}" type="button" title="${esc(T('查看市场详情', 'Market details'))}" aria-label="${esc(T('查看市场详情', 'Market details'))}">↗</button>
+            <button class="favbtn${fav ? ' on' : ''}" data-i="${idx}" type="button" title="${esc(T(fav ? '取消收藏' : '收藏', fav ? 'Remove favorite' : 'Add favorite'))}" aria-label="${esc(T(fav ? '取消收藏' : '收藏', fav ? 'Remove favorite' : 'Add favorite'))}">${fav ? '★' : '☆'}</button>
           </div>
         </div>
       </div>`;
@@ -1862,10 +2130,12 @@
   $('x').addEventListener('click', () => $('panel').classList.remove('open'));
   $('logtoggle').addEventListener('click', () => {
     logExpanded = !logExpanded;
-    logEl.style.maxHeight = logExpanded ? '180px' : '54px';
-    $('logtoggle').textContent = L(logExpanded ? '收起日志 ▴' : '展开日志 ▾');
+    logEl.classList.toggle('open', logExpanded);
+    logEl.style.maxHeight = logExpanded ? '180px' : '';
+    $('logtoggle').textContent = logExpanded ? T('收起日志 ▴', 'Hide log ▴') : T('日志 ▾', 'Log ▾');
   });
-  logEl.style.maxHeight = '54px';
+  logEl.classList.remove('open');
+  logEl.style.maxHeight = '';
   $('lang').addEventListener('click', () => {
     lang = lang === 'zh' ? 'en' : 'zh';
     try { localStorage.setItem('sim_lang', lang); } catch (e) { /* 忽略 */ }
@@ -3672,14 +3942,15 @@
     }
     const list = arbRowsFiltered();
     if (!list.length) {
-      return progress + `<div class="arbnote">${esc(ARB_STATE.rows.length
+      return progress + `<div class="arbempty">${esc(ARB_STATE.rows.length
         ? T('当前筛选条件下没有结果。', 'No results under current filters.')
-        : T('暂无数据。配置 CSQAQ Token 可获取第三方平台挂刀行情；未配置时只显示公共平台与库存物品的参考比例。',
-            'No data yet. Configure a CSQAQ token for cross-market quotes; without it only public providers and inventory items are shown.'))}</div>`;
+        : T('暂无数据。配置 CSQAQ Token 查看第三方平台行情。',
+            'No data yet. Configure a CSQAQ token for cross-market quotes.'))}</div>`;
     }
     const cur = (window.SteamSeller && window.SteamSeller.meta || {}).currency_code ?? 1;
     const top = list.slice(0, 120);
-    let html = progress + `<div class="arbhead"><span>${esc(T('饰品名称', 'Item'))}</span><span class="num">${esc(T('平台售价', 'Buy'))}</span><span class="num hide-sm">${esc(T('Steam求购价', 'Steam bid'))}</span><span class="num">${esc(T('到手Steam余额', 'Steam net'))}</span><span class="num hide-sm">${esc(T('成交量', 'Volume'))}</span><span class="num">${esc(T('比例', 'Ratio'))}</span></div>`;
+    let html = progress + `<div class="arbcaption">${esc(T('到手Steam余额 = Steam求购价 × 0.87 · 比例越低越划算', 'Steam net = Steam bid × 0.87 · lower ratio is better'))}</div>
+      <div class="arbhead"><span>${esc(T('饰品', 'Item'))}</span><span class="num">${esc(T('平台价', 'Buy'))}</span><span class="num">${esc(T('到手余额', 'Net'))}</span><span class="num">${esc(T('比例', 'Ratio'))}</span></div>`;
     top.forEach((r) => {
       const cost = arbCost(r);
       const bid = Number(r.steamBuyPrice) || 0;
@@ -3687,12 +3958,11 @@
       const ico = r.img
         ? `<span class="arbico"><img class="arbico-img" src="${esc(r.img)}" alt="" loading="lazy" referrerpolicy="no-referrer"></span>`
         : `<span class="arbico" aria-hidden="true"></span>`;
+      const plat = arbPlatformLabel(r.src) || r.srcName || '';
       html += `<div class="arbrow">
-        <div class="an" title="${esc(label)} · ${esc(r.name)}">${ico}<span class="antxt"><span class="anm">${esc(label)}</span><small>${esc(arbPlatformLabel(r.src) || r.srcName || '')}</small></span></div>
-        <div class="num">${esc(fmt(r.extPrice, cur))}</div>
-        <div class="num hide-sm">${bid ? esc(fmt(bid, cur)) : '—'}</div>
-        <div class="num">${esc(fmt(r.received || 0, cur))}</div>
-        <div class="num hide-sm">${esc(String(Number(r.volume) || 0))}</div>
+        <div class="an" title="${esc(label)} · ${esc(r.name)}">${ico}<span class="antxt"><span class="anm">${esc(label)}</span><small>${esc(plat)}</small></span></div>
+        <div class="num acell"><span class="av">${esc(fmt(r.extPrice, cur))}</span><small>${esc(T('求购 ', 'Bid '))}${bid ? esc(fmt(bid, cur)) : '—'}</small></div>
+        <div class="num acell"><span class="av">${esc(fmt(r.received || 0, cur))}</span><small>${esc(T('量 ', 'Vol '))}${esc(String(Number(r.volume) || 0))}</small></div>
         <div class="rat ${cost <= 0.8 ? 'good' : ''}" title="${esc(T('比例 = 平台售价 ÷ 到手Steam余额，越低越划算', 'Ratio = buy price ÷ Steam net balance; lower is better'))}">${cost.toFixed(3)}</div>
       </div>`;
     });
@@ -3730,23 +4000,26 @@
     const showKeyTip = !cqOn && !dtOn;
     body.innerHTML = `
       <div class="arbcfg">
-        ${showKeyTip ? `<div class="arbtip">${esc(T('首次使用提示：API Token / Key 只需填写一次并点击“保存”，即可长期使用；重启浏览器或更新扩展都无需重填。', 'First-time tip: enter each API token / key once and click Save — it stays available across browser restarts and extension updates.'))}</div>` : ''}
-        <div class="arbline"><b>CSQAQ</b><span class="arbstate ${cqOn ? 'ok' : 'bad'}">${esc(arbStatusText('csqaq'))}</span>
-          <a href="https://docs.csqaq.com/doc-4588854" target="_blank" rel="noopener noreferrer">${esc(T('获取 ApiToken / 绑定 IP ↗', 'Get ApiToken / bind IP ↗'))}</a>
-          <a href="https://csqaq.com/home" target="_blank" rel="noopener noreferrer">${esc(T('登录 ↗', 'Sign in ↗'))}</a></div>
-        <div class="row">
-          <input type="password" id="arb_csqaq" autocomplete="off" spellcheck="false" placeholder="${esc(cqPh)}">
-          <button type="button" class="smini" id="arb_csqaq_save">${esc(L('保存'))}</button>
-          ${cqOn ? `<button type="button" class="smini" id="arb_csqaq_clear">${esc(L('清除'))}</button>` : ''}
+        ${showKeyTip ? `<div class="arbtip">${esc(T('CSQAQ Token 只需填写一次并点击“保存”，即可长期使用。', 'Enter your CSQAQ token once and click Save; it persists across restarts and updates.'))}</div>` : ''}
+        <div class="arbfield">
+          <div class="arbline"><b>CSQAQ</b><span class="arbstate ${cqOn ? 'ok' : 'bad'}">${esc(arbStatusText('csqaq'))}</span>
+            <span class="arblinks"><a href="https://docs.csqaq.com/doc-4588854" target="_blank" rel="noopener noreferrer">${esc(T('获取 ApiToken ↗', 'Get ApiToken ↗'))}</a><a href="https://csqaq.com/home" target="_blank" rel="noopener noreferrer">${esc(T('登录 ↗', 'Sign in ↗'))}</a></span></div>
+          <div class="arbinputrow">
+            <input type="password" id="arb_csqaq" autocomplete="off" spellcheck="false" placeholder="${esc(cqPh)}">
+            <button type="button" class="smini" id="arb_csqaq_save">${esc(L('保存'))}</button>
+            ${cqOn ? `<button type="button" class="smini" id="arb_csqaq_clear">${esc(L('清除'))}</button>` : ''}
+          </div>
         </div>
-        <div class="arbline" style="margin-top:8px"><b>SteamDT</b><span class="arbstate ${dtOn ? 'ok' : 'bad'}">${esc(arbStatusText('steamdt'))}</span>
-          <a href="https://www.steamdt.com/my/setting?type=api" target="_blank" rel="noopener noreferrer">${esc(T('直达 API 管理 / 获取 Key ↗', 'Open API settings / Get Key ↗'))}</a></div>
-        <div class="row">
-          <input type="password" id="arb_steamdt" autocomplete="off" spellcheck="false" placeholder="${esc(dtPh)}">
-          <button type="button" class="smini" id="arb_steamdt_save">${esc(L('保存'))}</button>
-          ${dtOn ? `<button type="button" class="smini" id="arb_steamdt_clear">${esc(L('清除'))}</button>` : ''}
+        <div class="arbfield">
+          <div class="arbline"><b>SteamDT</b><span class="arbstate ${dtOn ? 'ok' : 'bad'}">${esc(arbStatusText('steamdt'))}</span>
+            <span class="arblinks"><a href="https://www.steamdt.com/my/setting?type=api" target="_blank" rel="noopener noreferrer">${esc(T('获取 Key ↗', 'Get Key ↗'))}</a></span></div>
+          <div class="arbinputrow">
+            <input type="password" id="arb_steamdt" autocomplete="off" spellcheck="false" placeholder="${esc(dtPh)}">
+            <button type="button" class="smini" id="arb_steamdt_save">${esc(L('保存'))}</button>
+            ${dtOn ? `<button type="button" class="smini" id="arb_steamdt_clear">${esc(L('清除'))}</button>` : ''}
+          </div>
         </div>
-        <div class="row" style="margin-top:8px">
+        <div class="arbfoot">
           <button type="button" class="smini" id="arb_backup">${esc(T('备份 Token', 'Back up tokens'))}</button>
           <button type="button" class="smini" id="arb_restore">${esc(T('恢复备份', 'Restore backup'))}</button>
           <span class="arbmsg" id="arbmsg"></span>
@@ -3757,37 +4030,36 @@
           <button type="button" class="smini" id="arb_ioapply">${esc(T('导入', 'Import'))}</button>
           <button type="button" class="smini" id="arb_ioclose">${esc(L('收起'))}</button>
         </div>
-        <div class="arbnote">${esc(T('Token 只保存在本机扩展存储并同步一份到浏览器同步空间，不会回显到页面；填一次后重启、更新扩展都不需要重填。备份 JSON 是明文，请自行妥善保存。',
-          'Tokens are kept in extension storage and mirrored to browser sync, never echoed back to the page; fill once and restarts/updates keep them. Backup JSON is plaintext — store it safely.'))}</div>
       </div>
       <div class="arbbar">
-        <input type="search" id="arb_q" class="arbf" autocomplete="off" spellcheck="false" placeholder="${esc(T('搜索物品…', 'Search item…'))}">
-        <select id="arb_filter">
-          <option value="all">${esc(T('全部平台', 'All platforms'))}</option>
-          <option value="buff">BUFF163</option>
-          <option value="uu">${esc(T('悠悠有品(UU)', 'YouPin (UU)'))}</option>
-          <option value="c5">C5Game</option>
-          <option value="skinport">Skinport</option>
-          <option value="marketcsgo">Market.CSGO</option>
-          <option value="waxpeer">Waxpeer</option>
-        </select>
-        <select id="arb_sort" title="${esc(T('排序', 'Sort'))}">
-          <option value="ratio">${esc(T('比例 ↑', 'Ratio ↑'))}</option>
-          <option value="volume">${esc(T('成交量 ↓', 'Volume ↓'))}</option>
-          <option value="priceAsc">${esc(T('平台价 ↑', 'Buy price ↑'))}</option>
-          <option value="net">${esc(T('到手余额 ↓', 'Net ↓'))}</option>
-        </select>
-        <label class="arbnum"><span>${esc(T('成交量 ≥', 'Volume ≥'))}</span><input type="number" id="arb_minvol" min="0" step="1" inputmode="numeric" placeholder="${esc(T('不限', 'Any'))}"></label>
-        <label class="arbnum"><span>${esc(T('比例 ≤', 'Ratio ≤'))}</span><input type="number" id="arb_maxratio" min="0" step="0.01" inputmode="decimal" placeholder="${esc(T('如 0.8', 'e.g. 0.8'))}"></label>
-        <label class="arbnum"><span>${esc(T('平台价 ≤', 'Buy ≤'))}</span><input type="number" id="arb_maxprice" min="0" step="0.01" inputmode="decimal" placeholder="${esc(T('不限', 'Any'))}"></label>
-        <button type="button" class="smini" id="arb_refresh">${esc(L('刷新'))}</button>
-        <button type="button" class="smini" id="arb_reset">${esc(T('重置', 'Reset'))}</button>
-        <span class="arbmsg" id="arbts">${ARB_STATE.ts ? esc(fmtTime(ARB_STATE.ts)) : ''}</span>
+        <div class="arbbar-l1">
+          <input type="search" id="arb_q" class="arbf" autocomplete="off" spellcheck="false" placeholder="${esc(T('搜索物品…', 'Search item…'))}">
+          <select id="arb_filter" title="${esc(T('平台', 'Platform'))}">
+            <option value="all">${esc(T('全部平台', 'All platforms'))}</option>
+            <option value="buff">BUFF163</option>
+            <option value="uu">${esc(T('悠悠有品(UU)', 'YouPin (UU)'))}</option>
+            <option value="c5">C5Game</option>
+            <option value="skinport">Skinport</option>
+            <option value="marketcsgo">Market.CSGO</option>
+            <option value="waxpeer">Waxpeer</option>
+          </select>
+          <button type="button" class="smini arbicobtn" id="arb_refresh" title="${esc(T('刷新', 'Refresh'))}" aria-label="${esc(T('刷新', 'Refresh'))}">↻</button>
+          <button type="button" class="smini arbicobtn" id="arb_reset" title="${esc(T('重置', 'Reset'))}" aria-label="${esc(T('重置', 'Reset'))}">↺</button>
+        </div>
+        <div class="arbbar-l2">
+          <select id="arb_sort" title="${esc(T('排序', 'Sort'))}">
+            <option value="ratio">${esc(T('比例 ↑', 'Ratio ↑'))}</option>
+            <option value="volume">${esc(T('成交量 ↓', 'Volume ↓'))}</option>
+            <option value="priceAsc">${esc(T('平台价 ↑', 'Buy price ↑'))}</option>
+            <option value="net">${esc(T('到手余额 ↓', 'Net ↓'))}</option>
+          </select>
+          <label class="arbnum"><span>${esc(T('成交量 ≥', 'Volume ≥'))}</span><input type="number" id="arb_minvol" min="0" step="1" inputmode="numeric" placeholder="${esc(T('不限', 'Any'))}"></label>
+          <label class="arbnum"><span>${esc(T('比例 ≤', 'Ratio ≤'))}</span><input type="number" id="arb_maxratio" min="0" step="0.01" inputmode="decimal" placeholder="${esc(T('如 0.8', 'e.g. 0.8'))}"></label>
+          <label class="arbnum"><span>${esc(T('价 ≤', 'Buy ≤'))}</span><input type="number" id="arb_maxprice" min="0" step="0.01" inputmode="decimal" placeholder="${esc(T('不限', 'Any'))}"></label>
+          <span class="arbmsg" id="arbts">${ARB_STATE.ts ? esc(fmtShortTime(ARB_STATE.ts)) : ''}</span>
+        </div>
       </div>
-      <div id="arbrows">${renderArbRowsHtml()}</div>
-      <div class="arbnote">${esc(T('比例 = 平台售价 ÷ 到手Steam余额（到手Steam余额 = Steam求购价 × 0.87，已扣 5%+10% 手续费），越低越划算；例如 0.262 表示约 0.262 元买 1 元 Steam 余额。数据只作参考，未计交易冷却、汇率波动与提现成本。',
-        'Ratio = buy price ÷ Steam net balance (Steam net = Steam bid × 0.87 after 5%+10% fees); lower is better — 0.262 means about 0.262 CNY buys 1 CNY of Steam balance. Reference only; trade holds, FX moves and payout costs are not included.'))}</div>
-    `;
+      <div id="arbrows">${renderArbRowsHtml()}</div>    `;
     const sel = $('arb_filter'); if (sel) sel.value = ARB_STATE.filter;
     const ss = $('arb_sort'); if (ss) ss.value = ARB_STATE.sort || 'ratio';
     const q = $('arb_q'); if (q) q.value = ARB_STATE.query || '';
@@ -3973,7 +4245,7 @@
       if (sideOpen && sideTab === 'arb') {
         drawArbRows();
         const tsEl = $('arbts');
-        if (tsEl) tsEl.textContent = ARB_STATE.ts ? fmtTime(ARB_STATE.ts) : '';
+        if (tsEl) tsEl.textContent = ARB_STATE.ts ? fmtShortTime(ARB_STATE.ts) : '';
       }
       if (!snap.loading) return;
     }
@@ -4106,7 +4378,7 @@
     if (sideOpen && sideTab === 'arb') {
       drawArbRows();
       const tsEl = $('arbts');
-      if (tsEl) tsEl.textContent = ARB_STATE.ts ? fmtTime(ARB_STATE.ts) : '';
+      if (tsEl) tsEl.textContent = ARB_STATE.ts ? fmtShortTime(ARB_STATE.ts) : '';
     }
     if (cq && cq.ok && cq.loading) pollArbCs(seq, curName, unit);
   }
@@ -4114,6 +4386,14 @@
   function fmtTime(ts) {
     if (!ts) return '—';
     try { return new Date(ts).toLocaleString(); } catch (e) { return '—'; }
+  }
+  function fmtShortTime(ts) {
+    if (!ts) return '';
+    try {
+      const d = new Date(ts);
+      const p = (n) => String(n).padStart(2, '0');
+      return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+    } catch (e) { return ''; }
   }
   function openSide(tab) {
     sideOpen = true;
@@ -4136,7 +4416,7 @@
   }
   function renderSide() {
     if (!sideOpen || !$('sidebody')) return;
-    const titles = { account: T('账号中心', 'Account center'), history: T('交易记录', 'Sales history'), arb: T('倒余额参考', 'Balance flip reference'), fav: T('我的收藏', 'Favorites') };
+    const titles = { account: T('账号', 'Account'), history: T('交易记录', 'Sales'), arb: T('倒余额', 'Balance flip'), fav: T('收藏', 'Favorites') };
     $('sideTitle').textContent = titles[sideTab] || titles.account;
     $('sidetabs').querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.tab === sideTab));
     if (sideTab === 'account') renderAccountSide();
@@ -4152,23 +4432,23 @@
     const st = ledgerStats();
     const bal = d.balance != null ? fmt(d.balance, cur) : '—';
     const avatar = acct.avatar || '';
+    const acctTip = `${L('SteamID')}: ${d.steamid || '—'} · ${L('手续费')} ${((m.fee_percent || 0) * 100).toFixed(0)}%+${((m.publisher_fee || 0) * 100).toFixed(0)}%`;
     $('sidebody').innerHTML = `
-      <div class="acct-card">
-        ${avatar ? `<img src="${esc(avatar)}" alt="">` : `<span class="ava-fb" style="display:flex;width:42px;height:42px">${esc(String(acct.name || 'S').charAt(0).toUpperCase())}</span>`}
-        <div><div class="nm">${esc(acct.name || L('Steam 玩家'))}</div>
-          <div class="sub">${esc(d.logged_in ? L('已登录 Steam') : L('未读取到登录态'))} · ${esc(d.currency || m.currency_name || '—')} · ${esc(L('手续费'))} ${esc(((m.fee_percent || 0) * 100).toFixed(0))}%+${esc(((m.publisher_fee || 0) * 100).toFixed(0))}%</div>
-          <div class="sub">${esc(L('SteamID'))}: ${esc(String(d.steamid || '—'))}</div></div>
+      <div class="acct-card" title="${esc(acctTip)}">
+        ${avatar ? `<img src="${esc(avatar)}" alt="">` : `<span class="ava-fb" style="display:flex;width:36px;height:36px">${esc(String(acct.name || 'S').charAt(0).toUpperCase())}</span>`}
+        <div class="acct-meta">
+          <div class="nm">${esc(acct.name || L('Steam 玩家'))}</div>
+          <div class="sub">${esc(d.logged_in ? L('已登录 Steam') : L('未读取到登录态'))} · ${esc(d.currency || m.currency_name || '—')}</div>
+        </div>
+        <div class="acct-bal"><span>${esc(L('钱包余额'))}</span><b>${esc(bal)}</b></div>
       </div>
       <div class="acct-grid">
-        <div class="acct-tile"><div class="k">${esc(L('钱包余额'))}</div><div class="v">${esc(bal)}</div></div>
         <div class="acct-tile"><div class="k">${esc(L('已售件数（本地台账）'))}</div><div class="v">${st.count}</div></div>
         <div class="acct-tile"><div class="k">${esc(L('交易总额（挂牌）'))}</div><div class="v">${esc(fmt(st.totalListing, cur))}</div></div>
         <div class="acct-tile good"><div class="k">${esc(L('到手总额'))}</div><div class="v">${esc(fmt(st.totalNet, cur))}</div></div>
-        <div class="acct-tile"><div class="k">${esc(L('手续费合计'))}</div><div class="v">${esc(fmt(st.totalFee, cur))}</div></div>
         <div class="acct-tile"><div class="k">${esc(L('收藏物品'))}</div><div class="v">${Object.keys(favorites).length}</div></div>
       </div>
-      <div class="sfilter"><span>${esc(L('数据说明：交易额与已售件数来自本机成功上架台账；远程历史可在「交易记录」同步。'))}${accountRemote.ts ? esc(T(` 已同步 Steam 远程历史 ${accountRemote.total || accountRemote.items.length} 条。`, ` Steam remote history synced: ${accountRemote.total || accountRemote.items.length} rows.`)) : ''}</span></div>
-      <div class="row"><button class="act" id="sideSync">↻ ${esc(L('同步 Steam 历史'))}</button><button class="act" id="sideGoHistory">${esc(L('查看交易记录'))}</button></div>`;
+      <div class="side-actions"><button class="act" id="sideSync">↻ ${esc(L('同步 Steam 历史'))}</button><button class="act" id="sideGoHistory">${esc(L('查看交易记录'))}</button></div>`;
     const a = $('sideSync'); if (a) a.addEventListener('click', () => { sideTab = 'history'; syncRemoteHistory(); renderSide(); });
     const b = $('sideGoHistory'); if (b) b.addEventListener('click', () => { sideTab = 'history'; renderSide(); });
   }
@@ -4208,7 +4488,7 @@
         <span class="mt">${esc(fmt(r.price, cur))}<br>${esc(r.act === 'sell' ? L('卖出') : L('买入'))} · ${esc(r.date || '')}</span></div>`).join('')
         : `<div class="empty">${esc(L('尚未同步远程历史，点刷新读取 Steam 市场历史。'))}</div>`));
     $('sidebody').innerHTML = `
-      <div class="acct-grid">
+      <div class="acct-grid three">
         <div class="acct-tile"><div class="k">${esc(L('本地成交笔数'))}</div><div class="v">${st.count}</div></div>
         <div class="acct-tile good"><div class="k">${esc(L('本地成交总额'))}</div><div class="v">${esc(fmt(st.totalListing, cur))}</div></div>
         <div class="acct-tile"><div class="k">${esc(L('本地到手总额'))}</div><div class="v">${esc(fmt(st.totalNet, cur))}</div></div>
@@ -4236,7 +4516,7 @@
         <span class="mt">${f.lastPrice ? esc(fmt(f.lastPrice, f.currency || cur)) : '—'}<br>${esc(L('收藏'))} ${esc(fmtTime(f.addedAt))}</span>
         <button type="button" class="smini favdel" data-k="${esc(k)}" title="${esc(L('取消收藏'))}">✕</button></div>`;
     }).join('') : `<div class="empty">${esc(L('还没有收藏物品，点击卡片右上角 ☆ 收藏。'))}</div>`;
-    $('sidebody').innerHTML = `<div class="sfilter"><span>${esc(T(`共收藏 ${list.length} 种；收藏保存在本机，换库存仍保留。`, `${list.length} favorites saved locally across inventories.`))}</span><button class="smini" id="favshow">★ ${esc(L('仅看收藏'))}</button></div>${html}`;
+    $('sidebody').innerHTML = `<div class="sfilter"><span>${esc(T(`共 ${list.length} 种`, `${list.length} saved`))}</span><button class="smini" id="favshow">★ ${esc(L('仅看收藏'))}</button></div>${html}`;
     const fs = $('favshow'); if (fs) fs.addEventListener('click', () => { $('catfilter').value = 'fav'; $('favonly').classList.add('active'); renderGrid(); closeSide(); });
     $('sidebody').querySelectorAll('.favdel').forEach((b) => b.addEventListener('click', () => {
       const k = b.dataset.k; if (favorites[k]) { delete favorites[k]; saveFavorites(); renderSide(); renderGrid(); }
