@@ -228,7 +228,19 @@ async function waitCsDone() {
   assert.strictEqual(r.configured.csqaq, true, '失败时保留此前已保存配置');
   assert.strictEqual(localStore.sim_secret_cfg_v1.fields.csqaqToken.v, 'BAD', '失败写入不得改动本地旧值');
 
-  console.log('  ok  background sim:arb-config / sim:arb-prices 集成（10 组断言）');
-  console.log('\n10 checks passed');
+  // 11. sim:fx-rates 返回完整汇率表（用于显示币种换算）
+  r = await send({ type: 'sim:fx-rates', currencyName: 'UAH' });
+  assert.strictEqual(r.ok, true);
+  assert.strictEqual(r.currency, 'UAH');
+  assert.strictEqual(r.rate, 40);
+  assert.strictEqual(r.rates.UAH, 40);
+  assert.strictEqual(r.rates.CNY, 1);
+  r = await send({ type: 'sim:fx-rates', currencyName: 'CNY' });
+  assert.strictEqual(r.ok, true);
+  assert.strictEqual(r.rate, 1);
+  assert.strictEqual(r.rates.CNY, 1);
+
+  console.log('  ok  background sim:arb-config / sim:arb-prices / sim:fx-rates 集成（11 组断言）');
+  console.log('\n11 checks passed');
   process.exit(0);
 })().catch((e) => { console.error(e); process.exit(1); });

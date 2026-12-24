@@ -1472,6 +1472,22 @@ if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.onInstalle
       return true;
     }
 
+    if (msg.type === 'sim:fx-rates') {
+      var fxCur = String(msg.currencyName || 'CNY').toUpperCase();
+      bfGetCnyFxRates().then(function (rates) {
+        var fxRate = Number(rates[fxCur]);
+        var valid = isFinite(fxRate) && fxRate > 0;
+        sendResponse({
+          ok: valid, currency: fxCur, rate: valid ? fxRate : 0, rates: rates,
+          updatedAt: bfFxCache.at, source: 'open.er-api.com',
+          error: valid ? undefined : 'currency_unsupported'
+        });
+      }, function (e) {
+        sendResponse({ ok: false, error: 'fx_unavailable', currency: fxCur, detail: String((e && e.message) || e) });
+      });
+      return true;
+    }
+
     if (msg.type === 'sim:arb-config') {
       // set：只接受非空字段（空串不会清空已有配置）；clear：显式清空某字段；get：只返回布尔状态
       var actP = null;

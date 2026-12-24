@@ -95,6 +95,8 @@ def main():
         check(host.locator("css=#drawer").is_hidden(), "应用筛选后抽屉自动收起")
 
         check(host.locator("css=#inv").text_content() == "抓库存", "默认中文界面")
+        host.locator("css=#setbtn").click()
+        page.wait_for_timeout(120)
         host.locator("css=#lang").click()
         page.wait_for_timeout(200)
         check(host.locator("css=#inv").text_content() == "Load inventory", "切换英文后按钮文案更新")
@@ -103,6 +105,8 @@ def main():
         host.locator("css=#lang").click()
         page.wait_for_timeout(200)
         check(host.locator("css=#inv").text_content() == "抓库存", "切回中文")
+        host.locator("css=#setx").click()
+        page.wait_for_timeout(120)
 
         # 等待登录态就绪（apiReady），否则 loadInventory 直接 return 导致进度条不显示
         host.locator("css=#status.ok").wait_for(state="attached", timeout=8000)

@@ -85,10 +85,11 @@ def main():
     hosts = set(manifest.get("host_permissions", []))
     check(hosts == {"*://steamcommunity.com/*", "https://api.skinport.com/*",
                     "https://market.csgo.com/*", "https://api.waxpeer.com/*",
-                    "https://open.er-api.com/*", "https://raw.githubusercontent.com/*",
+                    "https://open.er-api.com/*", "https://api.csqaq.com/*",
+                    "https://open.steamdt.com/*", "https://raw.githubusercontent.com/*",
                     "https://api.github.com/*", "https://github.com/*",
                     "https://objects.githubusercontent.com/*"},
-          "host_permissions 仅 Steam + 三个公开批量价源 + 汇率 + GitHub 更新")
+          "host_permissions 仅 Steam + 三个公开批量价源 + 汇率 + 倒余额行情 + GitHub 更新")
     check(all((ROOT / v).exists() for v in manifest["icons"].values()), "工具栏图标 16/48/128 齐全")
     check(any(cs.get("world") == "MAIN" for cs in manifest["content_scripts"]), "content script 注入 MAIN world")
 
@@ -174,8 +175,8 @@ def main():
                 "(el, p) => getComputedStyle(el)[p]", prop)
         check("linear-gradient" in css("#stop", "backgroundImage"),
               "UI: 停止按钮 Steam 渐变样式")
-        check("linear-gradient" in css("#inv", "backgroundImage"),
-              "UI: 普通按钮 Steam 蓝色渐变")
+        check(css("#inv", "borderRadius") == "2px" and css("#inv", "backgroundColor") != "",
+              "UI: 普通按钮紧凑方角样式")
         check(css(".hd2", "color") == "rgb(219, 233, 245)",
               "UI: 分区标题浅蓝正文 + 蓝色左边线")
         check(css(".panel", "borderRadius") == "3px", "UI: 面板方正小圆角")

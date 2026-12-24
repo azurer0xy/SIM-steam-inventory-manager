@@ -92,7 +92,7 @@ def main():
         results.append(msg)
 
     manifest = json.loads((ROOT / "manifest.json").read_text(encoding="utf-8"))
-    check(manifest["version"] == "1.5.2", "manifest 版本为 1.5.2: " + manifest["version"])
+    check(manifest["version"] == "1.5.3", "manifest 版本为 1.5.3: " + manifest["version"])
 
     with tempfile.TemporaryDirectory(prefix="sbs-v17-") as profile, sync_playwright() as p:
         kwargs = dict(user_data_dir=profile, headless=True,
@@ -122,7 +122,7 @@ def main():
             js = """(sels) => {
               const sh=document.querySelector('#__sbs_host__').shadowRoot;
               const texts=[];
-              (sels||['#panel','#cbox','#drawer','#updatebar']).forEach(sel=>{
+              (sels||['#panel','#cbox','#drawer','#setdrawer','#updatebar']).forEach(sel=>{
                 const el=sh.querySelector(sel); if(el) texts.push(el.innerText||'');
               });
               const attrs=[];
@@ -206,7 +206,10 @@ def main():
         check(not CJK.search(log2), "出售日志无中文: " + log2[:160])
         check(len(SELL_REQUESTS) == 2, "提交 2 件，实际 %d" % len(SELL_REQUESTS))
 
-        # 4) 更新栏成功/失败英文
+        # 4) 更新栏成功/失败英文（更新栏位于统一设置抽屉）
+        host.locator("css=#setbtn").click()
+        page.wait_for_timeout(150)
+        check(host.locator("css=#setdrawer.open").count() == 1, "设置抽屉打开")
         host.locator("css=#upd").click()
         page.wait_for_function(
             "document.querySelector('#__sbs_host__').shadowRoot.querySelector('#updatebar')"
@@ -234,6 +237,25 @@ def main():
         check(log3.strip() == "Switched to English", "切英文后清空旧中文日志: " + log3[:120])
         check(host.locator("css=#updatebar").inner_text().strip() == "", "切换语言清空旧语言更新栏")
         scan_cn("中文切回英文后")
+
+        # 5a) 英文设置抽屉：自定义显示单位与提示全程英文
+        host.locator("css=#cursel").select_option("__custom__")
+        page.wait_for_timeout(150)
+        host.locator("css=#cursym").fill("pts")
+        host.locator("css=#curratein").fill("0.1")
+        host.locator("css=#curapply").click()
+        page.wait_for_timeout(250)
+        hint = host.locator("css=#currate").inner_text()
+        check("Custom: 1 USD = 0.100 pts" in hint and "display conversion only" in hint,
+              "英文自定义显示单位提示: " + hint)
+        scan_cn("英文自定义显示单位抽屉")
+        host.locator("css=#curreset").click()
+        page.wait_for_timeout(200)
+        hint_back = host.locator("css=#currate").inner_text()
+        check("wallet currency" in hint_back and not CJK.search(hint_back),
+              "英文界面恢复钱包原币提示: " + hint_back)
+        host.locator("css=#setx").click()
+        page.wait_for_timeout(100)
 
         # 5b) 引擎中文错误消息在英文界面下翻译（未登录错误）
         page.evaluate("window.g_steamID='0'")

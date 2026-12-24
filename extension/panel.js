@@ -189,6 +189,400 @@
     } catch (e) { return String(units); }
   }
 
+  // ===== v1.5.3：钱包币种标识与人民币参考价 =====
+  // 场景：国区用户转入低价区（如 UAH）后，钱包价用当地币种表示，对数值缺少概念。
+  // 这里只做只读换算展示，不改变上架/定价/台账所用的钱包币种与金额。
+  const CURRENCY_NAME_BY_CODE = {
+    1: 'USD', 2: 'GBP', 3: 'EUR', 5: 'RUB', 6: 'PLN', 7: 'BRL', 8: 'JPY', 9: 'NOK',
+    10: 'SEK', 11: 'CHF', 12: 'RON', 13: 'TRY', 14: 'HKD', 15: 'AUD', 16: 'NZD',
+    17: 'SGD', 18: 'UAH', 19: 'MXN', 20: 'CAD', 21: 'ZAR', 22: 'CNY', 23: 'INR',
+    24: 'CLP', 25: 'PEN', 26: 'PHP', 27: 'TWD', 28: 'KRW', 29: 'VND', 30: 'IDR',
+    32: 'KZT', 34: 'CRC', 38: 'UYU',
+  };
+  const FX_CACHE_KEY = 'sim_cny_fx_v1';
+  const DISP_KEY = 'sim_disp_cur_v1';
+  const FX_TTL_MS = 6 * 3600 * 1000;
+  const ZERO_DEC_CODES = new Set([8, 24, 28, 29, 30]);
+  const PRESET_CURRENCIES = [
+    { code: 22, zh: '人民币 CNY', en: 'Chinese yuan CNY' },
+    { code: 1, zh: '美元 USD', en: 'US dollar USD' },
+    { code: 3, zh: '欧元 EUR', en: 'Euro EUR' },
+    { code: 2, zh: '英镑 GBP', en: 'British pound GBP' },
+    { code: 14, zh: '港币 HKD', en: 'Hong Kong dollar HKD' },
+    { code: 8, zh: '日元 JPY', en: 'Japanese yen JPY' },
+    { code: 5, zh: '卢布 RUB', en: 'Russian ruble RUB' },
+    { code: 28, zh: '韩元 KRW', en: 'Korean won KRW' },
+    { code: 27, zh: '新台币 TWD', en: 'New Taiwan dollar TWD' },
+    { code: 17, zh: '新加坡元 SGD', en: 'Singapore dollar SGD' },
+    { code: 15, zh: '澳元 AUD', en: 'Australian dollar AUD' },
+    { code: 20, zh: '加元 CAD', en: 'Canadian dollar CAD' },
+  ];
+  function walletCurInfo() {
+    const m = (window.SteamSeller && window.SteamSeller.meta) || null;
+    if (!m) return { code: 0, name: '', unit: 100 };
+    const code = m.currency_code != null ? Number(m.currency_code) : 1;
+    const name = String(m.currency_name || CURRENCY_NAME_BY_CODE[code] || '').toUpperCase();
+    return { code, name, unit: Number(m.price_unit) || 100 };
+  }
+  function currencyNameOf(cur) {
+    const info = walletCurInfo();
+    if (cur == null || Number(cur) === info.code) return info.name || CURRENCY_NAME_BY_CODE[Number(cur)] || '';
+    return CURRENCY_NAME_BY_CODE[Number(cur)] || '';
+  }
+  function currencyGlyph(code) {
+    try { return fmt(0, code).replace(/[0-9.,\s-]/g, '') || CURRENCY_NAME_BY_CODE[Number(code)] || ''; }
+    catch (e) { return CURRENCY_NAME_BY_CODE[Number(code)] || ''; }
+  }
+  function loadDispCfg() {
+    try {
+      const d = JSON.parse(localStorage.getItem(DISP_KEY) || 'null');
+      if (d && ['wallet', 'preset', 'custom'].includes(d.mode)) {
+        return Object.assign({ mode: 'wallet', code: 22, symbol: '¥', rate: 0, decimals: 2 }, d);
+      }
+    } catch (e) { /* 忽略损坏配置 */ }
+    return { mode: 'wallet', code: 22, symbol: '¥', rate: 0, decimals: 2 };
+  }
+  let dispCfg = loadDispCfg();
+  function saveDispCfg() {
+    try { localStorage.setItem(DISP_KEY, JSON.stringify(dispCfg)); } catch (e) {}
+  }
+  let fxInfo = (() => {
+    try {
+      const d = JSON.parse(localStorage.getItem(FX_CACHE_KEY) || 'null');
+      if (d && Number(d.rate) > 0 && d.currency && d.rates && !Array.isArray(d.rates) &&
+          Date.now() - Number(d.at || 0) < FX_TTL_MS) return d;
+    } catch (e) { /* 本地缓存损坏时忽略 */ }
+    return { currency: '', rate: 0, rates: null, at: 0, source: '' };
+  })();
+  let fxReqPromise = null;
+  function isCnyWallet() { return walletCurInfo().name === 'CNY'; }
+  function displayInfo() {
+    const info = walletCurInfo();
+    if (!info.name) return null;
+    const cfg = dispCfg;
+    if (cfg.mode === 'wallet') {
+      return { mode: 'wallet', code: info.code, name: info.name, symbol: currencyGlyph(info.code), native: true, decimals: info.unit === 1 ? 0 : 2 };
+    }
+    if (cfg.mode === 'custom') {
+      const rate = Number(cfg.rate);
+      if (!(rate > 0)) return null;
+      const sym = String(cfg.symbol || cfg.name || '¤').trim().slice(0, 6) || '¤';
+      return { mode: 'custom', code: 0, name: sym, symbol: sym, native: false, rate,
+        decimals: Number.isInteger(Number(cfg.decimals)) ? Math.max(0, Math.min(4, Number(cfg.decimals))) : 2 };
+    }
+    if (cfg.mode === 'preset') {
+      const code = Number(cfg.code);
+      if (!(code > 0)) return null;
+      const name = CURRENCY_NAME_BY_CODE[code] || '';
+      const sym = currencyGlyph(code);
+      if (code === info.code) {
+        return { mode: 'wallet', code, name: info.name, symbol: sym || currencyGlyph(info.code), native: true,
+          decimals: ZERO_DEC_CODES.has(code) || info.unit === 1 ? 0 : 2 };
+      }
+      if (!name) return null;
+      const rates = fxInfo && fxInfo.rates;
+      const wR = rates && Number(rates[info.name]);
+      const dR = rates && Number(rates[name]);
+      if (!(wR > 0) || !(dR > 0)) return null;
+      return { mode: 'preset', code, name, symbol: sym || name, native: false, factor: dR / wR,
+        decimals: ZERO_DEC_CODES.has(code) ? 0 : 2 };
+    }
+    return null;
+  }
+  function isDispOverride() {
+    const d = displayInfo();
+    return !!(d && !d.native);
+  }
+  function fmtDisp(units, cur) {
+    const info = walletCurInfo();
+    const n = Number(units);
+    if (!info.name || !isFinite(n) || (cur != null && Number(cur) !== info.code)) return fmt(units, cur);
+    const d = displayInfo();
+    if (!d) return fmt(units, cur);
+    if (d.native) return fmt(units, cur);
+    const major = n / info.unit;
+    const val = d.mode === 'custom' ? major * d.rate : major * d.factor;
+    if (!isFinite(val)) return fmt(units, cur);
+    const sign = val < 0 ? '-' : '';
+    const sym = d.symbol || '';
+    if (d.mode === 'custom' && (/[\u4e00-\u9fa5]/.test(sym) || sym.length > 2)) {
+      return sign + Math.abs(val).toFixed(d.decimals) + ' ' + sym;
+    }
+    return sign + sym + Math.abs(val).toFixed(d.decimals);
+  }
+  function cnyEnabled() { return !isCnyWallet() && !isDispOverride(); }
+  function fxRateFor(cur) {
+    const info = walletCurInfo();
+    if (!info.name) return 0;
+    if (info.name === 'CNY') return cur == null || Number(cur) === info.code ? 1 : 0;
+    if (cur != null && Number(cur) !== info.code) return 0;
+    const rates = fxInfo && fxInfo.rates;
+    const fromTable = rates && Number(rates[info.name]);
+    if (fromTable > 0) return fromTable;
+    return fxInfo && fxInfo.currency === info.name && Number(fxInfo.rate) > 0 ? Number(fxInfo.rate) : 0;
+  }
+  function fmtCnyAmount(v) {
+    const n = Number(v);
+    if (!isFinite(n)) return '';
+    const a = Math.abs(n);
+    const d = a >= 1 ? 2 : (a >= 0.1 ? 3 : (a >= 0.01 ? 4 : (a >= 0.001 ? 5 : 6)));
+    return (n < 0 ? '-¥' : '¥') + a.toFixed(d);
+  }
+  function fmtFxRate(v) {
+    const n = Number(v);
+    if (!isFinite(n) || n <= 0) return '';
+    if (n >= 100) return n.toFixed(0);
+    if (n >= 1) return n.toFixed(2);
+    if (n >= 0.1) return n.toFixed(3);
+    if (n >= 0.01) return n.toFixed(4);
+    return n.toPrecision(2);
+  }
+  function cnyValueFromUnits(units, cur) {
+    const rate = fxRateFor(cur);
+    if (!(rate > 0)) return null;
+    const n = Number(units);
+    if (!isFinite(n)) return null;
+    return (n / walletCurInfo().unit) / rate;
+  }
+  function cnyTextRaw(units, cur) {
+    const v = cnyValueFromUnits(units, cur);
+    return v == null ? '' : '≈ ' + fmtCnyAmount(v);
+  }
+  function cnyText(units, cur) {
+    if (!cnyEnabled()) return '';
+    return cnyTextRaw(units, cur);
+  }
+  function altPriceText(units, cur) {
+    const info = walletCurInfo();
+    if (!info.name || (cur != null && Number(cur) !== info.code)) return '';
+    if (isDispOverride()) return fmt(units, cur);
+    return cnyText(units, cur);
+  }
+  function cnyNativeText(amount) {
+    if (!cnyEnabled()) return '';
+    const n = Number(amount);
+    if (!isFinite(n) || n <= 0) return '';
+    return '≈ ' + fmtCnyAmount(n);
+  }
+  function cnyNoteTitle() {
+    return T('按参考汇率换算，仅供参考，不影响实际钱包币种结算',
+      'Converted at a reference rate. For reference only; wallet currency settlement is unchanged');
+  }
+  function cnySubHtml(units, cur, cls) {
+    const t = cnyText(units, cur);
+    if (!t) return '';
+    return `<div class="cnyref${cls ? ' ' + cls : ''}" title="${esc(cnyNoteTitle())}">${esc(t)}</div>`;
+  }
+  function altSubHtml(units, cur, cls) {
+    const t = altPriceText(units, cur);
+    if (!t) return '';
+    const tip = isDispOverride()
+      ? T('钱包原币金额；实际挂牌与结算使用该币种', 'Wallet-currency amount; listing and settlement use this currency')
+      : cnyNoteTitle();
+    return `<div class="cnyref altref${cls ? ' ' + cls : ''}" title="${esc(tip)}">${esc(t)}</div>`;
+  }
+  function displayNoteText() {
+    const info = walletCurInfo();
+    if (!info.name) return '';
+    const d = displayInfo();
+    if (!d) return '';
+    if (d.native) {
+      const rate = fxRateFor(info.code);
+      return info.name !== 'CNY' && rate > 0
+        ? T(`1 ${info.name} ≈ ¥${fmtFxRate(1 / rate)}`, `1 ${info.name} ≈ ¥${fmtFxRate(1 / rate)}`) : '';
+    }
+    if (d.mode === 'custom') {
+      return T(`1 ${info.name} = ${fmtFxRate(d.rate)} ${d.symbol}（自定义）`,
+        `1 ${info.name} = ${fmtFxRate(d.rate)} ${d.symbol} (custom)`);
+    }
+    return T(`1 ${info.name} ≈ ${d.symbol}${fmtFxRate(d.factor)}`, `1 ${info.name} ≈ ${d.symbol}${fmtFxRate(d.factor)}`);
+  }
+  function renderCurPop() {
+    const sel = $('cursel');
+    if (!sel) return;
+    const info = walletCurInfo();
+    const val = dispCfg.mode === 'custom' ? '__custom__' : (dispCfg.mode === 'preset' ? String(dispCfg.code) : 'wallet');
+    let opts = `<option value="wallet">${esc(T(`钱包原币（${info.name || '—'}）`, `Wallet currency (${info.name || '—'})`))}</option>`;
+    PRESET_CURRENCIES.forEach((c) => {
+      opts += `<option value="${c.code}">${esc(T(c.zh, c.en))}</option>`;
+    });
+    opts += `<option value="__custom__">${esc(T('自定义显示单位…', 'Custom display unit…'))}</option>`;
+    sel.innerHTML = opts;
+    sel.value = val;
+    const customOpen = val === '__custom__';
+    if ($('curcustom')) $('curcustom').classList.toggle('hidden', !customOpen);
+    if (customOpen) {
+      if ($('cursym')) {
+        $('cursym').value = dispCfg.symbol || '';
+        $('cursym').placeholder = T('如 ¥ / 积分', 'e.g. ¥ / pts');
+      }
+      if ($('curratein')) $('curratein').value = Number(dispCfg.rate) > 0 ? String(dispCfg.rate) : '';
+      if ($('curbase')) $('curbase').textContent = `1 ${info.name || '—'} =`;
+    }
+    const hint = $('currate');
+    if (hint) {
+      const d = displayInfo();
+      if (customOpen) {
+        const r = Number(dispCfg.rate);
+        hint.textContent = r > 0
+          ? T(`自定义：1 ${info.name} = ${fmtFxRate(r)} ${dispCfg.symbol || ''}；仅影响显示换算。`,
+              `Custom: 1 ${info.name} = ${fmtFxRate(r)} ${dispCfg.symbol || ''}; display conversion only.`)
+          : T('填写单位符号与 1 钱包币种可兑换的自定义单位数，然后点应用。',
+              'Enter a unit symbol and how many custom units equal 1 wallet unit, then Apply.');
+      } else if (dispCfg.mode === 'wallet') {
+        const rate = fxRateFor(info.code);
+        hint.textContent = info.name && info.name !== 'CNY' && rate > 0
+          ? T(`钱包原币显示；参考汇率 1 ${info.name} ≈ ¥${fmtFxRate(1 / rate)}`,
+              `Showing wallet currency; reference rate 1 ${info.name} ≈ ¥${fmtFxRate(1 / rate)}`)
+          : T('按 Steam 钱包原币显示价格。', 'Prices are shown in your Steam wallet currency.');
+      } else if (d && !d.native) {
+        hint.textContent = T(`1 ${info.name} ≈ ${d.symbol}${fmtFxRate(d.factor)} · 价格以 ${d.name} 显示`,
+          `1 ${info.name} ≈ ${d.symbol}${fmtFxRate(d.factor)} · prices shown in ${d.name}`);
+      } else if (d && d.native) {
+        hint.textContent = T(`所选货币与钱包币种相同（${info.name}）。`, `Selected currency matches your wallet (${info.name}).`);
+      } else {
+        const cName = CURRENCY_NAME_BY_CODE[Number(dispCfg.code)] || '';
+        hint.textContent = fxReqPromise
+          ? T(`正在获取 ${cName} 汇率…`, `Fetching ${cName} exchange rate…`)
+          : T(`${cName} 汇率暂不可用，当前按钱包原币显示。`, `${cName} rate unavailable; showing wallet currency for now.`);
+      }
+    }
+  }
+  let setOpen = false;
+  function updateSettingsButtons() {
+    const mb = $('modebtn');
+    if (mb) {
+      const full = viewMode === 'full';
+      mb.textContent = full ? T('切换回浮窗', 'Switch to floating') : T('切换全屏', 'Switch to fullscreen');
+      mb.title = full ? T('切换回浮窗模式', 'Switch back to floating mode') : T('切换为全屏模式', 'Switch to fullscreen mode');
+      mb.setAttribute('aria-label', mb.title);
+    }
+    const lb = $('lang');
+    if (lb) {
+      lb.textContent = lang === 'zh' ? 'English' : 'Chinese';
+      lb.title = T('切换界面语言', 'Switch interface language');
+      lb.setAttribute('aria-label', lb.title);
+    }
+  }
+  function openSettings() {
+    setOpen = true;
+    if (sideOpen) closeSide();
+    const d = $('setdrawer');
+    if (d) d.classList.add('open');
+    renderCurPop();
+    updateCnyButton();
+    updateSettingsButtons();
+  }
+  function closeSettings() {
+    setOpen = false;
+    const d = $('setdrawer');
+    if (d) d.classList.remove('open');
+  }
+  function applyDisplayRefresh() {
+    updateCnyButton();
+    renderCurPop();
+    refreshCnyViews();
+    loadFxInfo(false);
+  }
+  function onCurSelectChange() {
+    const sel = $('cursel');
+    if (!sel) return;
+    const v = sel.value;
+    const info = walletCurInfo();
+    if (v === 'wallet') {
+      dispCfg = Object.assign({}, dispCfg, { mode: 'wallet', code: info.code || 22 });
+      saveDispCfg(); applyDisplayRefresh(); return;
+    }
+    if (v === '__custom__') {
+      dispCfg = Object.assign({}, dispCfg, { mode: 'custom' });
+      saveDispCfg(); updateCnyButton(); renderCurPop(); refreshCnyViews();
+      return;
+    }
+    dispCfg = Object.assign({}, dispCfg, { mode: 'preset', code: Number(v) || 22 });
+    saveDispCfg(); applyDisplayRefresh();
+  }
+  function applyCustomCurrency() {
+    const symRaw = String(($('cursym') && $('cursym').value) || '').trim();
+    const sym = symRaw.slice(0, 6) || '¤';
+    const rawRate = String(($('curratein') && $('curratein').value) || '').trim().replace(',', '.');
+    const rate = Number(rawRate);
+    if (!isFinite(rate) || rate <= 0) {
+      if ($('currate')) {
+        $('currate').textContent = T('请输入大于 0 的汇率（例如 1 UAH = 0.17 人民币，则填 0.17）。',
+          'Enter a rate greater than 0 (e.g. 0.17 if 1 UAH = 0.17 CNY).');
+      }
+      if ($('curratein')) $('curratein').focus();
+      return;
+    }
+    dispCfg = { mode: 'custom', code: dispCfg.code || 22, symbol: sym, rate, decimals: 2 };
+    saveDispCfg(); updateCnyButton(); renderCurPop(); refreshCnyViews();
+  }
+
+  function updateCnyButton() {
+    const btn = $('setbtn');
+    if (!btn) return;
+    const info = walletCurInfo();
+    const d = displayInfo();
+    const override = isDispOverride();
+    btn.classList.toggle('on', override);
+    const note = displayNoteText();
+    let label = T(`钱包原币 ${info.name || '—'}`, `Wallet currency ${info.name || '—'}`);
+    if (override && d) {
+      label = d.mode === 'custom'
+        ? T(`自定义单位 ${d.symbol}`, `Custom unit ${d.symbol}`)
+        : `${T('预设货币', 'Preset currency')} ${d.name} ${d.symbol}`;
+    }
+    let tip = T(`设置 · 显示单位：${label}`, `Settings · Display: ${label}`) + (note ? ' · ' + note : '');
+    if (dispCfg.mode !== 'wallet' && !d) {
+      tip += ' · ' + (fxReqPromise ? T('正在获取汇率…', 'fetching rate…') : T('汇率暂不可用，暂按钱包原币显示', 'rate unavailable; showing wallet currency'));
+    }
+    btn.title = tip;
+    btn.setAttribute('aria-label', T('设置', 'Settings'));
+  }
+  function refreshCnyViews() {
+    updateCnyButton();
+    renderCurPop();
+    try { if (items.length || $('grid').children.length) renderGrid(); } catch (e) {}
+    try { if ($('feeSample')) renderSellPanel(); } catch (e) {}
+    if (confirmCtx) { try { updateConfirmUI(false); } catch (e) {} }
+    if (detailCtx) { try { renderDetailModal(); } catch (e) {} }
+    if (sideOpen) { try { renderSide(); } catch (e) {} }
+    if (statusOk) { try { checkStatus(); } catch (e) {} }
+  }
+  function loadFxInfo(force) {
+    const info = walletCurInfo();
+    if (!info.name) { updateCnyButton(); return Promise.resolve(fxInfo); }
+    const needRefs = info.name !== 'CNY' && dispCfg.mode === 'wallet';
+    const needPreset = dispCfg.mode === 'preset' && Number(dispCfg.code) !== info.code;
+    if (!force && !needRefs && !needPreset) { updateCnyButton(); return Promise.resolve(fxInfo); }
+    const fresh = fxInfo && fxInfo.currency === info.name && Number(fxInfo.rate) > 0 && fxInfo.rates &&
+      Date.now() - Number(fxInfo.at || 0) < FX_TTL_MS;
+    if (!force && fresh) { updateCnyButton(); renderCurPop(); return Promise.resolve(fxInfo); }
+    if (fxReqPromise) { renderCurPop(); return fxReqPromise; }
+    const reqCur = info.name;
+    updateCnyButton();
+    fxReqPromise = bgSend('sim:fx-rates', { currencyName: reqCur }, 8000).then((res) => {
+      const nowInfo = walletCurInfo();
+      const rates = res && res.rates && !Array.isArray(res.rates) ? res.rates : null;
+      const rVal = rates && Number(rates[reqCur]) > 0 ? Number(rates[reqCur]) : Number(res && res.rate) || 0;
+      if (res && rVal > 0 && nowInfo.name === reqCur) {
+        fxInfo = { currency: reqCur, rate: rVal, rates: rates || { [reqCur]: rVal },
+          at: Date.now(), source: res.source || 'open.er-api.com' };
+        try { localStorage.setItem(FX_CACHE_KEY, JSON.stringify(fxInfo)); } catch (e) {}
+        return fxInfo;
+      }
+      return fxInfo;
+    }).catch(() => fxInfo).then((val) => {
+      fxReqPromise = null;
+      updateCnyButton();
+      renderCurPop();
+      if (val && Number(val.rate) > 0) refreshCnyViews();
+      return val;
+    });
+    renderCurPop();
+    return fxReqPromise;
+  }
+
   // ---- 创建宿主与 Shadow DOM ----
   // CDN 预热：在首次显示物品卡片前就完成到 Steam 图片 CDN 的 DNS + TLS 握手，
   // 首屏图片明显更快出现（幂等：重复注入只加一次）。
@@ -1060,6 +1454,69 @@
         .arbhead { font-size:8.5px; }
         .arbrow .anm { font-size:10px; }
       }
+      /* ===== v1.5.3：钱包币种标识与人民币参考价 ===== */
+      .cnyref { color:#8fa6b8; font-size:9.5px; line-height:1.3; font-weight:400;
+        font-variant-numeric:tabular-nums; white-space:nowrap; }
+      .cnyref:empty { display:none; }
+      .status .acct .sub { flex-wrap:wrap; row-gap:1px; white-space:normal; overflow:visible; }
+      .status .acct .sub > span { white-space:nowrap; }
+      .curcode { padding:0 4px; border:1px solid #2e4a60; border-radius:2px; color:#9ccbe8;
+        background:#182a39; font-size:9.5px; font-weight:600; line-height:14px; letter-spacing:.2px; }
+      .wallet .cnyref.inline { margin-left:4px; padding-left:5px; border-left:1px solid #2c4154;
+        color:#a9bccb; font-weight:500; font-size:10px; }
+      .card .cnyref.cardcny { margin-top:0; margin-bottom:1px; font-size:9.5px; color:#8ba4b7; }
+      .fee-tile .cnyref { margin-top:1px; font-size:9px; color:#7f97a9; }
+      .feesum { margin-top:4px; padding-top:3px; border-top:1px solid #253646; font-size:10px;
+        color:#9db2c3; white-space:normal; }
+      .ctotsub { margin-top:3px; font-size:10.5px; color:#9db2c3; white-space:normal; }
+      .dprice-cny { margin-top:1px; font-size:10.5px; color:#93aec1; }
+      .acct-bal small.cnyref { display:block; margin-top:0; font-size:9px; color:#8ba4b6; text-align:right; }
+      .acct-tile .cnyref { margin-top:1px; font-size:9px; color:#8299aa; }
+      .srow .mt .cnyref { display:block; font-size:9px; color:#849cae; }
+      .hd .iconbtn#setbtn { font-size:14px; color:#8fa8ba; }
+      .hd .iconbtn#setbtn:hover:not(:disabled) { color:#d5e5f2; }
+      .hd .iconbtn#setbtn.on { color:#b6e019; border-color:#3f5214; background:#1b2615; }
+
+      /* 底部出售抽屉：定价入口与费用详情 */
+      .sellzone .pricingbar { display:flex; align-items:center; gap:6px; width:100%; margin:0 0 6px;
+        padding:5px 8px; background:#192735; border:1px solid #2a3f52; border-radius:2px;
+        color:#b8cfdf; font-family:inherit; font-size:11px; line-height:1.2; cursor:pointer; text-align:left; }
+      .sellzone .pricingbar:hover { background:#203247; border-color:#3d617c; }
+      .sellzone .pricingbar .pbar-ico { color:#78b6de; font-size:11px; }
+      .sellzone .pricingbar .pbar-lbl { color:#d6e4ef; font-weight:600; }
+      .sellzone .pricingbar .pchip { color:var(--lime); font-weight:600; font-variant-numeric:tabular-nums; }
+      .sellzone .pricingbar .pbar-more { margin-left:auto; color:#7f97a9; font-size:10px; }
+      .sellzone .pricingbar:focus-visible { outline:none; border-color:var(--blue); }
+
+      /* 设置抽屉 */
+      .set-side { width:min(400px,100vw); }
+      .set-side .sbody { padding:10px 11px 14px; }
+      .setsec { background:#101a25; border:1px solid #223247; border-radius:2px;
+        padding:8px 10px 9px; margin-bottom:8px; }
+      .setsec-ttl { margin-bottom:4px; font-size:9.5px; color:#7690a4; letter-spacing:.45px; }
+      .setrow { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:5px 0; }
+      .setrow + .setrow { border-top:1px solid #1b2938; }
+      .setrow label, .setrow .setlabel { flex:0 0 auto; margin:0; font-size:11px; font-weight:500;
+        letter-spacing:0; color:#c3d4e2; }
+      .setrow select, .setrow input { flex:1; min-width:0; max-width:190px; padding:4px 6px;
+        font-size:11px; background:#0e1621; color:#dbe9f5; border:1px solid #2a3f52;
+        border-radius:2px; font-family:inherit; box-shadow:none; }
+      .setrow input#cursym { max-width:96px; flex:0 0 96px; text-align:center; }
+      .setrow select:focus, .setrow input:focus { outline:none; border-color:var(--blue); }
+      .curratein-wrap { display:flex; align-items:center; gap:5px; flex:1; justify-content:flex-end;
+        font-size:10.5px; color:#8fa6b8; white-space:nowrap; }
+      .curratein-wrap input { flex:0 0 84px; width:84px; max-width:84px; }
+      .sethint { margin:4px 0 2px; font-size:10px; line-height:1.45; color:#7f95a7; }
+      .curcustom { margin:4px 0 6px; padding:3px 7px 7px; background:#0d161f;
+        border:1px solid #263b4d; border-radius:2px; }
+      .curcustom .setrow { padding:4px 0; }
+      .curcustom .setrow + .setrow { border-top:0; }
+      .setrow-actions { display:flex; gap:6px; align-items:center; margin-top:3px; }
+      .setrow-actions .act { padding:5px 10px; font-size:11px; }
+      .set-side .updatebar { margin:6px 0 0; font-size:10.5px; }
+      @media (max-width:520px) {
+        .sellzone .pricingbar .pbar-more { display:none; }
+      }
     </style>
     <button class="fab" id="fab" title="SIM · Steam Inventory Manager" aria-label="打开 SIM 批量出售面板"><img src="data:image/png;base64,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" width="56" height="56" alt="" aria-hidden="true" style="pointer-events:none;display:block"></button>
     <div class="panel" id="panel">
@@ -1067,9 +1524,7 @@
         <div class="ttl"><span class="mark">S</span><b>SIM</b>
           <span class="bsub">STEAM INVENTORY MANAGER</span><small id="ver"></small></div>
         <div class="hdacts">
-          <button class="iconbtn" id="modebtn" title="切换浮窗/全屏 / Floating or fullscreen" aria-label="切换浮窗或全屏">⛶</button>
-          <button class="iconbtn" id="lang" title="切换语言 / Switch language" aria-label="切换语言">中</button>
-          <button class="iconbtn" id="upd" title="检查更新 / Check updates" aria-label="检查更新">↻</button>
+          <button class="iconbtn" id="setbtn" title="设置" aria-label="设置">⚙</button>
           <button class="x" id="x" aria-label="关闭">×</button>
         </div>
       </div>
@@ -1077,7 +1532,6 @@
         <div class="status" id="status" title="点击：打开所选游戏库存页 / 登录 Steam">检测登录态…</div>
         <!-- v1.0.8：登录/开库存页已融入状态卡点击与自动探测；按钮保留供内部与测试调用，UI 隐藏 -->
         <button class="act hidden" id="loginbtn">检测登录态…</button>
-        <div class="updatebar hidden" id="updatebar"></div>
 
         <div class="quick">
           <select id="game" title="库存分类">
@@ -1092,7 +1546,6 @@
                未取到的可售件时出现，点击后引擎命中缓存、只请求未取到的物品。 -->
           <button class="act resume hidden" id="resumeprice" title="补抓上次未取到的底价">续抓剩余</button>
           <button class="act filterbtn" id="filterbtn" title="筛选 / 定价"><span class="ico">⚙</span><span class="lbl">筛选</span></button>
-          <button class="act pricingbtn" id="pricingbtn" title="出售二级面板：定价 / 压价 / 费用明细"><span class="ico">◈</span><span class="lbl">定价</span><span class="pchip" id="pricingchip">−0</span></button>
         </div>
         <div class="progress hidden" id="progress"><div class="fill" id="progressfill"></div><div class="lab" id="progresslab"></div></div>
 
@@ -1149,6 +1602,7 @@
         </div>
 
         <div class="sellzone" id="sellzone">
+          <button type="button" class="pricingbar" id="pricingbtn" title="定价与费用详情"><span class="pbar-ico">◈</span><span class="pbar-lbl" data-i18n-src="定价">定价</span><span class="pchip" id="pricingchip">−0</span><span class="pbar-more" data-i18n-src="费用详情 ›">费用详情 ›</span></button>
           <div class="row">
             <button class="act sell" id="sellsel" disabled><span data-i18n-src="出售选中">出售选中</span> · <span id="sellcnt">0</span></button>
             <button class="act stop hidden" id="stop" disabled title="停止当前操作">■</button>
@@ -1239,6 +1693,33 @@
           <button type="button" data-tab="fav">收藏</button>
       </div>
       <div class="sbody" id="sidebody"></div>
+    </div>
+
+    <!-- v1.5.3：统一设置抽屉（价格显示单位 / 窗口模式 / 语言 / 更新） -->
+    <div class="side set-side" id="setdrawer">
+      <div class="shead"><b><span class="geo-hex"></span><span data-i18n-src="设置">设置</span></b>
+        <div class="shead-actions"><button type="button" class="spx" id="setx" aria-label="关闭">×</button></div>
+      </div>
+      <div class="sbody" id="setbody">
+        <div class="setsec">
+          <div class="setsec-ttl" data-i18n-src="显示">显示</div>
+          <div class="setrow"><label for="cursel" data-i18n-src="价格显示单位">价格显示单位</label><select id="cursel"></select></div>
+          <div class="sethint" id="currate"></div>
+          <div class="curcustom hidden" id="curcustom">
+            <div class="setrow"><label for="cursym" data-i18n-src="单位符号">单位符号</label><input id="cursym" type="text" maxlength="6" placeholder="¥"></div>
+            <div class="setrow"><label for="curratein" data-i18n-src="自定义汇率">自定义汇率</label><span class="curratein-wrap"><span id="curbase">1 UAH =</span><input id="curratein" type="number" min="0" step="0.0001" inputmode="decimal"></span></div>
+            <div class="setrow-actions"><button type="button" class="act" id="curapply" data-i18n-src="应用">应用</button><button type="button" class="smini" id="curreset" data-i18n-src="恢复钱包原币">恢复钱包原币</button></div>
+          </div>
+          <div class="sethint" data-i18n-src="仅影响显示换算，实际挂牌与结算仍使用钱包币种。">仅影响显示换算，实际挂牌与结算仍使用钱包币种。</div>
+          <div class="setrow"><span class="setlabel" data-i18n-src="窗口模式">窗口模式</span><button type="button" class="smini" id="modebtn">切换全屏</button></div>
+        </div>
+        <div class="setsec">
+          <div class="setsec-ttl" data-i18n-src="界面与更新">界面与更新</div>
+          <div class="setrow"><span class="setlabel" data-i18n-src="界面语言">界面语言</span><button type="button" class="smini" id="lang">中文</button></div>
+          <div class="setrow"><span class="setlabel" data-i18n-src="版本更新">版本更新</span><button type="button" class="smini" id="upd" data-i18n-src="检查更新">检查更新</button></div>
+          <div class="updatebar hidden" id="updatebar"></div>
+        </div>
+      </div>
     </div>
   `;
 
@@ -1492,6 +1973,15 @@
     ['手动下载', 'Download manually'], ['发布页', 'Release page'],
     ['当前物品暂无外部平台报价（或钱包币种未被外部平台支持）', 'No external quotes for current items (or wallet currency unsupported)'],
     ['保存', 'Save'], ['清除', 'Clear'], ['收起', 'Collapse'],
+    ['设置', 'Settings'], ['显示', 'Display'], ['价格显示单位', 'Price display unit'],
+    ['单位符号', 'Unit symbol'], ['自定义汇率', 'Custom rate'], ['应用', 'Apply'],
+    ['恢复钱包原币', 'Restore wallet currency'], ['窗口模式', 'Window mode'],
+    ['界面语言', 'Interface language'], ['界面与更新', 'Interface & updates'],
+    ['版本更新', 'Updates'], ['切换全屏', 'Switch to fullscreen'], ['切换回浮窗', 'Switch to floating'],
+    ['仅影响显示换算，实际挂牌与结算仍使用钱包币种。',
+      'Display conversion only; listings and settlement still use your wallet currency.'],
+    ['自定义显示单位…', 'Custom display unit…'], ['费用详情 ›', 'Fee details ›'],
+    ['定价与费用详情', 'Pricing and fee details'],
   ];
   let lang = (() => { try { return localStorage.getItem('sim_lang') === 'en' ? 'en' : 'zh'; } catch (e) { return 'zh'; } })();
   let logExpanded = false;  // 日志展开态（提前声明，供初始化 applyLang 使用）
@@ -1527,9 +2017,9 @@
     shadow.querySelectorAll('[data-i18n-title]').forEach((el) => { el.title = L(el.dataset.i18nTitle); });
     shadow.querySelectorAll('[data-i18n-ph]').forEach((el) => { el.placeholder = L(el.dataset.i18nPh); });
     shadow.querySelectorAll('[data-i18n-aria]').forEach((el) => { el.setAttribute('aria-label', L(el.dataset.i18nAria)); });
-    $('lang').textContent = lang === 'zh' ? '中' : 'EN';
-    $('lang').title = lang === 'zh' ? 'Switch to English' : 'Switch to Chinese';
-    $('lang').setAttribute('aria-label', T('切换语言', 'Switch language'));
+    updateSettingsButtons();
+    renderCurPop();
+    updateCnyButton();
     $('logtoggle').textContent = logExpanded ? T('收起日志 ▴', 'Hide log ▴') : T('日志 ▾', 'Log ▾');
     if (inventoryCatalog) renderGameOptions(inventoryCatalog, catalogFallback);
     if (skipDynamic) {
@@ -1631,12 +2121,7 @@
     if (!pnl) return;
     const full = viewMode === 'full';
     pnl.classList.toggle('full', full);
-    if ($('modebtn')) {
-      $('modebtn').classList.toggle('active', full);
-      $('modebtn').textContent = full ? '▣' : '⛶';
-      $('modebtn').title = full ? L('切换回浮窗 / Floating mode') : L('切换为全屏 / Fullscreen mode');
-      $('modebtn').setAttribute('aria-label', full ? L('切换回浮窗') : L('切换为全屏'));
-    }
+    updateSettingsButtons();
     if ($('side')) $('side').classList.toggle('fullscreen-side', full);
     try { localStorage.setItem('sim_view_mode', viewMode); } catch (e) {}
   }
@@ -1660,10 +2145,10 @@
     const sample = samplePricedItem();
     const chip = $('pricingchip');
     if (chip) {
-      if (opt.priceMode === 'fixed') chip.textContent = L('固定 ') + fmt(opt.fixedPrice, cur);
-      else chip.textContent = (opt.undercut ? '−' : '') + fmt(opt.undercut, cur);
+      if (opt.priceMode === 'fixed') chip.textContent = L('固定 ') + fmtDisp(opt.fixedPrice, cur);
+      else chip.textContent = (opt.undercut ? '−' : '') + fmtDisp(opt.undercut, cur);
     }
-    if ($('pbcur')) $('pbcur').textContent = curSymbol(cur);
+    if ($('pbcur')) $('pbcur').textContent = `${curSymbol(cur)} ${currencyNameOf(cur)}`.trim();
     const sel = selectedSellableItems();
     const target = sel.length ? T(`已选 ${selectedStacks().length} 种 / ${sel.length} 件`, `${selectedStacks().length} kinds / ${sel.length} items selected`) : T('全部有底价物品', 'All priced items');
     if ($('sp_target')) $('sp_target').textContent = T('对象：', 'Target: ') + target;
@@ -1677,17 +2162,27 @@
     const totalSteam = ok.reduce((n, p) => n + (Number(p.steam_fee) || 0) * amt(p), 0);
     const totalPub = ok.reduce((n, p) => n + (Number(p.publisher_fee) || 0) * amt(p), 0);
     if ($('feePreview')) {
+      const dispOverride = isDispOverride();
+      const netAlt = dispOverride ? fmt(totalNet, cur) : cnyText(totalNet, cur);
+      const listAlt = dispOverride ? fmt(totalListing, cur) : cnyText(totalListing, cur);
+      const feesAlt = dispOverride ? fmt(totalSteam + totalPub, cur) : cnyText(totalSteam + totalPub, cur);
+      const feeAltLine = netAlt
+        ? `<div class="cnyref altref feesum" title="${esc(dispOverride
+            ? T('钱包原币金额；实际挂牌与结算使用该币种', 'Wallet-currency amount; listing and settlement use this currency')
+            : cnyNoteTitle())}">${esc(dispOverride ? T('实际钱包：到手 ', 'Wallet: net ') : T('预计到手 ', 'Est. net '))}${esc(netAlt)}` +
+          (listAlt ? ` · ${esc(T('挂牌总额 ', 'Listed '))}${esc(listAlt)}` : '') + `</div>`
+        : '';
       $('feePreview').innerHTML = `<div class="fee-grid">
         <div class="fee-tile"><div class="k">${esc(L('可售件数'))}</div><div class="v">${ok.reduce((n,p)=>n+amt(p),0)}</div></div>
-        <div class="fee-tile"><div class="k">${esc(L('挂牌总额'))}</div><div class="v">${esc(fmt(totalListing, cur))}</div></div>
-        <div class="fee-tile cost"><div class="k">${esc(L('手续费合计'))}</div><div class="v">${esc(fmt(totalSteam + totalPub, cur))}</div></div>
-        <div class="fee-tile good"><div class="k">${esc(L('预计到手'))}</div><div class="v">${esc(fmt(totalNet, cur))}</div></div>
+        <div class="fee-tile"><div class="k">${esc(L('挂牌总额'))}</div><div class="v">${esc(fmtDisp(totalListing, cur))}</div>${listAlt ? `<div class="cnyref altref">${esc(listAlt)}</div>` : ''}</div>
+        <div class="fee-tile cost"><div class="k">${esc(L('手续费合计'))}</div><div class="v">${esc(fmtDisp(totalSteam + totalPub, cur))}</div>${feesAlt ? `<div class="cnyref altref">${esc(feesAlt)}</div>` : ''}</div>
+        <div class="fee-tile good"><div class="k">${esc(L('预计到手'))}</div><div class="v">${esc(fmtDisp(totalNet, cur))}</div>${netAlt ? `<div class="cnyref altref">${esc(netAlt)}</div>` : ''}</div>
       </div>
       <div class="fee-bar" title="${esc(T('到手 / Steam 手续费 / 发行商费', 'Net / Steam fee / publisher fee'))}">
         <i class="net" style="width:${totalListing ? Math.max(0, totalNet / totalListing * 100) : 0}%"></i>
         <i class="steam" style="width:${totalListing ? Math.max(0, totalSteam / totalListing * 100) : 0}%"></i>
         <i class="pub" style="width:${totalListing ? Math.max(0, totalPub / totalListing * 100) : 0}%"></i>
-      </div>`;
+      </div>${feeAltLine}`;
     }
     if ($('feeSample')) {
       if (!sample) {
@@ -1699,12 +2194,12 @@
         } else {
           const low = sample.lowest || 0;
           const diff = low - p.listing;
-          $('feeSample').innerHTML = `<div class="fee-itemname">${esc(sample.name)}${diff > 0 ? ` <span>${esc(L('压价'))} ${esc(fmt(diff, cur))}</span>` : ''}</div>
+          $('feeSample').innerHTML = `<div class="fee-itemname">${esc(sample.name)}${diff > 0 ? ` <span>${esc(L('压价'))} ${esc(fmtDisp(diff, cur))}</span>` : ''}</div>
             <div class="fee-grid">
-              <div class="fee-tile"><div class="k">${esc(L('初始最低价'))}</div><div class="v">${esc(fmt(low, cur))}</div></div>
-              <div class="fee-tile"><div class="k">${esc(L('上架挂牌价'))}</div><div class="v">${esc(fmt(p.listing, cur))}</div></div>
-              <div class="fee-tile cost"><div class="k">${esc(L('手续费合计'))}</div><div class="v">−${esc(fmt(p.total_fee != null ? p.total_fee : p.listing - p.received, cur))}</div></div>
-              <div class="fee-tile good"><div class="k">${esc(L('卖家到手价'))}</div><div class="v">${esc(fmt(p.received, cur))}</div></div>
+              <div class="fee-tile"><div class="k">${esc(L('初始最低价'))}</div><div class="v">${esc(fmtDisp(low, cur))}</div>${altSubHtml(low, cur)}</div>
+              <div class="fee-tile"><div class="k">${esc(L('上架挂牌价'))}</div><div class="v">${esc(fmtDisp(p.listing, cur))}</div>${altSubHtml(p.listing, cur)}</div>
+              <div class="fee-tile cost"><div class="k">${esc(L('手续费合计'))}</div><div class="v">−${esc(fmtDisp(p.total_fee != null ? p.total_fee : p.listing - p.received, cur))}</div>${altSubHtml(p.total_fee != null ? p.total_fee : p.listing - p.received, cur)}</div>
+              <div class="fee-tile good"><div class="k">${esc(L('卖家到手价'))}</div><div class="v">${esc(fmtDisp(p.received, cur))}</div>${altSubHtml(p.received, cur)}</div>
             </div>
             <div class="fee-bar" title="${esc(T('到手 / Steam / 发行商', 'Net / Steam / Publisher'))}"><i class="net" style="width:${p.listing ? p.received / p.listing * 100 : 0}%"></i><i class="steam" style="width:${p.listing ? (p.steam_fee || 0) / p.listing * 100 : 0}%"></i><i class="pub" style="width:${p.listing ? (p.publisher_fee || 0) / p.listing * 100 : 0}%"></i></div>`;
         }
@@ -1742,7 +2237,7 @@
       <path d="${line}" fill="none" stroke="${col}" stroke-width="2" vector-effect="non-scaling-stroke"/>
       <circle cx="${x(arr.length - 1).toFixed(1)}" cy="${y(arr[arr.length - 1].p).toFixed(1)}" r="3.5" fill="${col}" stroke="#101a25" stroke-width="2"/>
       <polygon points="10,8 22,8 16,16" fill="${col}" opacity=".8"/>
-      <text x="510" y="14" text-anchor="end" fill="#8f98a0" font-size="10">${esc(T('区间最低 ', 'Low '))}${esc(fmt(min, cur))} · ${esc(T('最高 ', 'High '))}${esc(fmt(max, cur))}</text>
+      <text x="510" y="14" text-anchor="end" fill="#8f98a0" font-size="10">${esc(T('区间最低 ', 'Low '))}${esc(fmtDisp(min, cur))} · ${esc(T('最高 ', 'High '))}${esc(fmtDisp(max, cur))}</text>
     </svg>`;
   }
   function chgHtml(units, pct, cur, pctOnly) {
@@ -1750,7 +2245,7 @@
     const sign = up ? '+' : '';
     if (pctOnly) return `<span class="chg ${up ? 'up' : 'down'}">${sign}${Number(pct || 0).toFixed(2)}%</span>`;
     if (!pct && !units) return `<span class="chg">0.00%</span>`;
-    return `<span class="chg ${up ? 'up' : 'down'}">${sign}${esc(fmt(units, cur))} · ${sign}${Number(pct || 0).toFixed(2)}%</span>`;
+    return `<span class="chg ${up ? 'up' : 'down'}">${sign}${esc(fmtDisp(units, cur))} · ${sign}${Number(pct || 0).toFixed(2)}%</span>`;
   }
   function renderDetailModal() {
     if (!detailCtx) return;
@@ -1780,16 +2275,17 @@
     $('dbody').innerHTML = `
       <div class="dtop"><div class="dimg">${thumb ? `<img src="${esc(thumb)}" alt="">` : '◈'}</div>
         <div><div class="dname">${esc(stack.name)}</div>
-          <div class="dprice">${low ? esc(fmt(low, cur)) : '—'}${chgHtml(d.change_24h || 0, d.change_pct_24h || 0, cur)}</div>
+          <div class="dprice">${low ? esc(fmtDisp(low, cur)) : '—'}${chgHtml(d.change_24h || 0, d.change_pct_24h || 0, cur)}</div>
+          ${low ? altSubHtml(low, cur, 'dprice-cny') : ''}
           <div class="dsub">${esc(T('24h 涨跌', '24h change'))}: ${hasHist ? pctText(d.change_pct_24h) : '—'} · ${esc(T('7日', '7d'))}: ${hasHist ? pctText(d.change_pct_7d) : '—'} · ${esc(T('30日', '30d'))}: ${hasHist ? pctText(d.change_pct_30d) : '—'}</div></div></div>
-      <div class="sparkwrap geo-bg">${svgSparkline(hist, cur, low ? fmt(low, cur) : '—')}</div>
+      <div class="sparkwrap geo-bg">${svgSparkline(hist, cur, low ? fmtDisp(low, cur) : '—')}</div>
       <div class="dgrid">
-        <div class="dcell"><div class="k">${esc(L('当前最低价'))}</div><div class="v good">${low ? esc(fmt(low, cur)) : '—'}</div></div>
-        <div class="dcell"><div class="k">${esc(L('最高求购价'))}</div><div class="v buy">${buy ? esc(fmt(buy, cur)) : '—'}</div></div>
+        <div class="dcell"><div class="k">${esc(L('当前最低价'))}</div><div class="v good">${low ? esc(fmtDisp(low, cur)) : '—'}</div></div>
+        <div class="dcell"><div class="k">${esc(L('最高求购价'))}</div><div class="v buy">${buy ? esc(fmtDisp(buy, cur)) : '—'}</div></div>
         <div class="dcell"><div class="k">${esc(L('求购数量'))}</div><div class="v">${d.buy_qty != null ? esc(String(d.buy_qty)) : '—'}</div></div>
         <div class="dcell"><div class="k">${esc(L('日成交量'))}</div><div class="v">${vol ? esc(String(vol)) : '—'}</div></div>
         <div class="dcell"><div class="k">${esc(L('在售挂单'))}</div><div class="v">${d.listings_total ? esc(String(d.listings_total)) : '—'}</div></div>
-        <div class="dcell"><div class="k">${esc(L('中位价'))}</div><div class="v">${d.median_price ? esc(fmt(d.median_price, cur)) : '—'}</div></div>
+        <div class="dcell"><div class="k">${esc(L('中位价'))}</div><div class="v">${d.median_price ? esc(fmtDisp(d.median_price, cur)) : '—'}</div></div>
         <div class="dcell"><div class="k">${esc(L('30日涨跌'))}</div><div class="v">${hasHist ? chgHtml(d.change_30d || 0, d.change_pct_30d || 0, cur, true) : '—'}</div></div>
         <div class="dcell"><div class="k">${esc(L('30日成交量'))}</div><div class="v">${d.volume_30d ? esc(String(d.volume_30d)) : '—'}</div></div>
       </div>
@@ -1798,7 +2294,11 @@
         <button type="button" class="act" id="drefresh">↻ ${L('刷新行情')}</button>
         <a class="act" href="${esc(marketUrl)}" target="_blank" rel="noopener">↗ ${L('Steam 市场')}</a>
       </div>
-      <div class="dnote">${esc(T('Steam 公开行情 · 仅供参考', 'Steam public market data · for reference only'))}${esc(d.cached ? T(' · 缓存', ' · cached') : '')}</div>`;
+      <div class="dnote">${esc(T('Steam 公开行情 · 仅供参考', 'Steam public market data · for reference only'))}${esc(d.cached ? T(' · 缓存', ' · cached') : '')}${(() => {
+        const rate = fxRateFor(cur), name = currencyNameOf(cur);
+        return rate > 0 && name && name !== 'CNY' && cnyEnabled()
+          ? esc(` · 1 ${name} ≈ ¥${fmtFxRate(1 / rate)}`) : '';
+      })()}</div>`;
     const favBtn = $('dfav');
     if (favBtn) favBtn.addEventListener('click', () => {
       toggleFav({ appid: rep.appid, name: stack.name, icon_thumb: thumb, lowest: low, price_ts: Date.now() });
@@ -2007,7 +2507,7 @@
       const wear = s.wear ? `<span class="wear">${esc(s.wear)}</span>` : '';
       const price = noPrice
         ? `<small>${esc(L(noMarket ? '无市场价' : '未取到价（重试抓底价）'))}</small>`
-        : `${esc(fmt(priced[0].lowest, cur))} <small>${esc(L('/ 件'))}</small>`;
+        : `${esc(fmtDisp(priced[0].lowest, cur))} <small>${esc(L('/ 件'))}</small>`;
       const stackCount = priced.length || s.items.length;
       const stackTag = stackCount > 1 ? `<span class="stack">×${stackCount}</span>` : '';
       // 自定义出售数量：堆叠 >1 件时显示，缺省=全部；同时作用于单种出售与一键出售
@@ -2027,8 +2527,12 @@
       const rep = priced[0] || s.items[0] || {};
       const fav = isFav(rep);
       const buy = priced.slice().sort((a, b) => (b.buy_price || 0) - (a.buy_price || 0))[0];
+      const cnyPrice = priced.length ? altSubHtml(priced[0].lowest, cur, 'cardcny') : '<div class="cnyref altref cardcny"></div>';
       const metrics = [];
-      if (buy && buy.buy_price) metrics.push(`<span title="${esc(T('最高求购价', 'Highest buy order'))}">${esc(L('求购'))} ${esc(fmt(buy.buy_price, cur))}</span>`);
+      if (buy && buy.buy_price) {
+        const buyCny = altPriceText(buy.buy_price, cur);
+        metrics.push(`<span title="${esc(T('最高求购价', 'Highest buy order'))}${buyCny ? ' · ' + esc(isDispOverride() ? T('钱包原币 ', 'Wallet ') + buyCny : buyCny) : ''}">${esc(L('求购'))} ${esc(fmtDisp(buy.buy_price, cur))}</span>`);
+      }
       if (rep.volume) metrics.push(`<span title="${esc(T('日成交量', 'Daily volume'))}">${esc(L('量'))} ${esc(String(rep.volume))}</span>`);
       const metricsHtml = metrics.length ? `<div class="mini-metrics">${metrics.join('')}</div>` : '';
       return `<div class="card${noPrice ? ' no-price' : ''}${isSel ? ' sel' : ''}" data-key="${esc(s.key)}">
@@ -2044,6 +2548,7 @@
             <div class="pr">${price}</div>
             ${qtyRow}
           </div>
+          ${cnyPrice}
           ${metricsHtml}
           <div class="cardacts">
             <button class="sellone" data-i="${idx}"${noPrice || busy || selling ? ' disabled' : ''}>${oneLabel}</button>
@@ -2126,8 +2631,16 @@
   }
 
   // 折叠/展开
-  $('fab').addEventListener('click', () => $('panel').classList.toggle('open'));
-  $('x').addEventListener('click', () => $('panel').classList.remove('open'));
+  $('fab').addEventListener('click', () => {
+    const willOpen = !$('panel').classList.contains('open');
+    $('panel').classList.toggle('open', willOpen);
+    if (!willOpen) { if (setOpen) closeSettings(); if (sideOpen) closeSide(); }
+  });
+  $('x').addEventListener('click', () => {
+    $('panel').classList.remove('open');
+    if (setOpen) closeSettings();
+    if (sideOpen) closeSide();
+  });
   $('logtoggle').addEventListener('click', () => {
     logExpanded = !logExpanded;
     logEl.classList.toggle('open', logExpanded);
@@ -2331,7 +2844,7 @@
   }
   function initPriceBar() {
     const cur = (window.SteamSeller && window.SteamSeller.meta || {}).currency_code ?? 1;
-    $('pbcur').textContent = curSymbol(cur);
+    $('pbcur').textContent = `${curSymbol(cur)} ${currencyNameOf(cur)}`.trim();
     const step = 1 / priceUnit();
     $('underamt').step = String(step);
     setUndercutUnits(Number($('under').value) || 0);
@@ -2675,8 +3188,17 @@
         // 钱包余额（engine.status().balance，最小单位）。null=读不到，不显示。
         // v1.1.0 UI 大改：steamid / 会话正常 / 手续费规则等冗余文字全部移入 title 悬浮，
         // 主视觉只保留头像 + 昵称 + 币种 + 钱包胶囊 + 几何状态点 + 费率几何标记。
+        // v1.5.3：始终显式显示钱包币种代码（如 UAH），并追加人民币参考价，方便转区用户理解数值。
+        const curName = currencyNameOf(m.currency_code) || String(d.currency || m.currency_name || '').toUpperCase();
         const bal = d.balance != null ? fmt(d.balance, m.currency_code) : null;
-        const balText = bal != null ? `${esc(L('余额 '))}${esc(bal)}` : esc(d.currency || m.currency_name);
+        const cnyBal = bal != null && !isCnyWallet() ? cnyTextRaw(d.balance, m.currency_code) : '';
+        const balHtml = bal != null
+          ? `<span class="wallet">${esc(L('余额 '))}${esc(bal)}${cnyBal
+              ? `<span class="cnyref inline" title="${esc(cnyNoteTitle())}">${esc(cnyBal)}</span>` : ''}</span>`
+          : '';
+        const rate = fxRateFor(m.currency_code);
+        const rateTip = rate > 0 && curName && curName !== 'CNY'
+          ? ` · 1 ${curName} ≈ ¥${fmtFxRate(1 / rate)}` : '';
         const feeTip = `${esc(L('手续费 '))}${(m.fee_percent * 100).toFixed(0)}% + ` +
           `${(m.publisher_fee * 100).toFixed(0)}% · ${m.use_round ? 'round' : 'floor'} · ` +
           `steamid ${esc(d.steamid)}`;
@@ -2689,11 +3211,14 @@
             `<div class="who"><div class="nm" title="${esc(nm)}">${esc(nm)}</div>` +
               `<div class="sub"><span class="dot" title="${esc(L('会话正常'))}"></span>` +
                 `<span>${esc(L('已登录'))}</span>` +
-                `<span class="wallet">${balText}</span></div></div>` +
+                `<span class="curcode" title="${esc(T('Steam 钱包币种', 'Steam wallet currency'))}">${esc(curName)}</span>` +
+                `${balHtml}</div></div>` +
             `<span class="fee" title="${esc(L('费率与账户详情'))}${T('：', ': ')}${feeTip}">%</span>` +
           `</div>` +
           `<button type="button" class="acctbtn" id="acctbtn" title="${esc(L('账号抽屉：账号 / 交易记录 / 收藏'))}">▤</button>`;
-        st.title = `${esc(L('已登录'))} · ${esc(d.currency || m.currency_name)}${bal != null ? ' · ' + esc(L('余额 ')) + esc(bal) : ''}`;
+        st.title = `${L('已登录')} · ${curName}${rateTip}${bal != null ? ' · ' + L('余额 ') + bal + (cnyBal ? ' (' + cnyBal + ')' : '') : ''}`;
+        updateCnyButton();
+        loadFxInfo();
         // 头像加载失败 -> 显示首字母占位（用 JS 绑定，避免 inline 事件在 CSP 下失效）
         if (avatar) {
           const img = $('ava');
@@ -2935,8 +3460,16 @@
     const pk = String(it.lowest) + '|' + String(cur);
     const pr = card.querySelector('.pr');
     if (pr && card.dataset.priceKey !== pk) {
-      pr.innerHTML = `${esc(fmt(it.lowest, cur))} <small>${esc(L('/ 件'))}</small>`;
+      pr.innerHTML = `${esc(fmtDisp(it.lowest, cur))} <small>${esc(L('/ 件'))}</small>`;
       card.dataset.priceKey = pk;
+    }
+    const cnyEl = card.querySelector('.cardcny');
+    if (cnyEl) {
+      const cnyTxt = altPriceText(it.lowest, cur);
+      cnyEl.textContent = cnyTxt;
+      cnyEl.title = cnyTxt
+        ? (isDispOverride() ? T('钱包原币金额；实际挂牌与结算使用该币种', 'Wallet-currency amount; listing and settlement use this currency') : cnyNoteTitle())
+        : '';
     }
     card.classList.remove('no-price');
     const s = stacks[idx];
@@ -3381,8 +3914,8 @@
     const sum = $('sum');
     sum.style.display = 'block';
     sum.innerHTML = `<b>${esc(L('预览：'))}${okUnits}${esc(L(' 件可上架 / '))}${badUnits}${esc(L(' 件跳过'))}</b><br>` +
-      `${esc(L('预计到手 '))}${esc(fmt(recv, cur))} · ${esc(L('买家挂牌 '))}${esc(fmt(ok.reduce((s,p)=>s+p.listing*amtOf(p),0), cur))}` +
-      ok.slice(0, 6).map((p) => `<br>· ${esc(p.name)} ×${esc(p.amount)} ${esc(T('到手 ', 'net '))}${esc(fmt(p.received, cur))}`).join('') +
+      `${esc(L('预计到手 '))}${esc(fmtDisp(recv, cur))} · ${esc(L('买家挂牌 '))}${esc(fmtDisp(ok.reduce((s,p)=>s+p.listing*amtOf(p),0), cur))}` +
+      ok.slice(0, 6).map((p) => `<br>· ${esc(p.name)} ×${esc(p.amount)} ${esc(T('到手 ', 'net '))}${esc(fmtDisp(p.received, cur))}`).join('') +
       (ok.length > 6 ? `<br>${esc(T(`… 另 ${ok.length - 6} 种`, `… +${ok.length - 6} more`))}` : '');
     if (doLog) log(T(`预览完成：${okUnits} 件可上架 / ${badUnits} 件跳过（未提交）`,
       `Preview done: ${okUnits} listable / ${badUnits} skipped (nothing submitted)`));
@@ -3480,9 +4013,9 @@
       const sub = el.querySelector('.csub');
       if (sub) {
         if (p && p.ok) {
-          sub.textContent = T(`最低 ${fmt(r.rep.lowest, cur)}`, `Low ${fmt(r.rep.lowest, cur)}`) +
-            T(` · 费 ${fmt(p.total_fee || 0, cur)}（Steam ${fmt(p.steam_fee || 0, cur)}+发行 ${fmt(p.publisher_fee || 0, cur)}）`,
-              ` · fee ${fmt(p.total_fee || 0, cur)} (Steam ${fmt(p.steam_fee || 0, cur)}+pub ${fmt(p.publisher_fee || 0, cur)})`) +
+          sub.textContent = T(`最低 ${fmtDisp(r.rep.lowest, cur)}`, `Low ${fmtDisp(r.rep.lowest, cur)}`) +
+            T(` · 费 ${fmtDisp(p.total_fee || 0, cur)}（Steam ${fmtDisp(p.steam_fee || 0, cur)}+发行 ${fmtDisp(p.publisher_fee || 0, cur)}）`,
+              ` · fee ${fmtDisp(p.total_fee || 0, cur)} (Steam ${fmtDisp(p.steam_fee || 0, cur)}+pub ${fmtDisp(p.publisher_fee || 0, cur)})`) +
             (rowIsEdited(r) ? T(' · 已改', ' · edited') : '');
         } else {
           sub.textContent = L((p && p.error) || '售价无效');
@@ -3490,26 +4023,37 @@
       }
       const netEl = el.querySelector('.cnet');
       if (netEl) {
-        netEl.textContent = (p && p.ok) ? fmt(p.received, cur) : '—';
+        netEl.textContent = (p && p.ok) ? fmtDisp(p.received, cur) : '—';
         netEl.className = 'cnet' + (p && p.ok ? '' : ' err');
-        if (p && p.ok) netEl.title = T(`单件到手 ${fmt(p.received, cur)}`, `Per item net ${fmt(p.received, cur)}`);
+        if (p && p.ok) {
+          const nativeTip = isDispOverride() ? T(' · 实际钱包 ', ' · wallet ') + fmt(p.received, cur) : '';
+          netEl.title = T(`单件到手 ${fmtDisp(p.received, cur)}`, `Per item net ${fmtDisp(p.received, cur)}`) + nativeTip;
+        }
       }
     });
     const kinds = rows.length;
+    const buyerAlt = altPriceText(buyer, cur);
+    const netAlt = altPriceText(net, cur);
+    const altLine = buyerAlt && netAlt
+      ? (isDispOverride()
+        ? `<div class="cnyref altref ctotsub">${esc(T('实际钱包：买家共付 ', 'Wallet: buyers pay '))}${esc(buyerAlt)} · ${esc(T('到手约 ', 'net '))}${esc(netAlt)}</div>`
+        : `<div class="cnyref ctotsub">${esc(T('参考：买家共付 ', 'Ref: buyers pay '))}${esc(buyerAlt)} · ${esc(T('到手约 ', 'net '))}${esc(netAlt)}</div>`)
+      : '';
     $('cfmsum').innerHTML =
       `<div class="cmain">${esc(T(`共 ${kinds} 种 · ${totalItems} 件`, `${kinds} kinds · ${totalItems} items`))}</div>` +
-      `<div class="ctot">${esc(T('买家共付 ', 'Buyers pay '))}<b>${esc(fmt(buyer, cur))}</b> · ` +
-        `${esc(T('手续费 ', 'fees '))}<b>${esc(fmt(Math.max(0, buyer - net), cur))}</b> · ` +
-        `${esc(T('到手约 ', 'net '))}<b>${esc(fmt(net, cur))}</b></div>`;
+      `<div class="ctot">${esc(T('买家共付 ', 'Buyers pay '))}<b>${esc(fmtDisp(buyer, cur))}</b> · ` +
+        `${esc(T('手续费 ', 'fees '))}<b>${esc(fmtDisp(Math.max(0, buyer - net), cur))}</b> · ` +
+        `${esc(T('到手约 ', 'net '))}<b>${esc(fmtDisp(net, cur))}</b></div>${altLine}`;
     let baseText;
     if (confirmCtx.baseOpts.priceMode === 'fixed') {
-      baseText = T(`固定到手 ${fmt(confirmCtx.baseOpts.fixedPrice, cur)}`,
-        `Fixed net ${fmt(confirmCtx.baseOpts.fixedPrice, cur)}`);
+      baseText = T(`固定到手 ${fmtDisp(confirmCtx.baseOpts.fixedPrice, cur)}`,
+        `Fixed net ${fmtDisp(confirmCtx.baseOpts.fixedPrice, cur)}`);
     } else {
       const u = Number(confirmCtx.baseOpts.undercut) || 0;
       baseText = T('基准 最低价', 'Base lowest') +
-        (u ? T(' · 压价 −', ' · undercut −') + fmt(u, cur) : T(' · 未压价', ' · no undercut'));
+        (u ? T(' · 压价 −', ' · undercut −') + fmtDisp(u, cur) : T(' · 未压价', ' · no undercut'));
     }
+    if (isDispOverride()) baseText += T(` · 实际挂牌币种 ${currencyNameOf(cur)}`, ` · actual listing currency ${currencyNameOf(cur)}`);
     const editedCount = rows.filter(rowIsEdited).length;
     if (editedCount) baseText += T(` · 已改 ${editedCount} 项`, ` · ${editedCount} edited`);
     $('cfmbase').textContent = baseText;
@@ -3961,8 +4505,8 @@
       const plat = arbPlatformLabel(r.src) || r.srcName || '';
       html += `<div class="arbrow">
         <div class="an" title="${esc(label)} · ${esc(r.name)}">${ico}<span class="antxt"><span class="anm">${esc(label)}</span><small>${esc(plat)}</small></span></div>
-        <div class="num acell"><span class="av">${esc(fmt(r.extPrice, cur))}</span><small>${esc(T('求购 ', 'Bid '))}${bid ? esc(fmt(bid, cur)) : '—'}</small></div>
-        <div class="num acell"><span class="av">${esc(fmt(r.received || 0, cur))}</span><small>${esc(T('量 ', 'Vol '))}${esc(String(Number(r.volume) || 0))}</small></div>
+        <div class="num acell"><span class="av">${esc(fmtDisp(r.extPrice, cur))}</span><small>${esc(T('求购 ', 'Bid '))}${bid ? esc(fmtDisp(bid, cur)) : '—'}</small></div>
+        <div class="num acell"><span class="av">${esc(fmtDisp(r.received || 0, cur))}</span><small>${esc(T('量 ', 'Vol '))}${esc(String(Number(r.volume) || 0))}</small></div>
         <div class="rat ${cost <= 0.8 ? 'good' : ''}" title="${esc(T('比例 = 平台售价 ÷ 到手Steam余额，越低越划算', 'Ratio = buy price ÷ Steam net balance; lower is better'))}">${cost.toFixed(3)}</div>
       </div>`;
     });
@@ -4396,6 +4940,7 @@
     } catch (e) { return ''; }
   }
   function openSide(tab) {
+    if (setOpen) closeSettings();
     sideOpen = true;
     if (tab) sideTab = tab;
     $('side').classList.add('open');
@@ -4431,6 +4976,7 @@
     const acct = d.account || {};
     const st = ledgerStats();
     const bal = d.balance != null ? fmt(d.balance, cur) : '—';
+    const balCny = d.balance != null && !isCnyWallet() ? cnyTextRaw(d.balance, cur) : '';
     const avatar = acct.avatar || '';
     const acctTip = `${L('SteamID')}: ${d.steamid || '—'} · ${L('手续费')} ${((m.fee_percent || 0) * 100).toFixed(0)}%+${((m.publisher_fee || 0) * 100).toFixed(0)}%`;
     $('sidebody').innerHTML = `
@@ -4440,12 +4986,12 @@
           <div class="nm">${esc(acct.name || L('Steam 玩家'))}</div>
           <div class="sub">${esc(d.logged_in ? L('已登录 Steam') : L('未读取到登录态'))} · ${esc(d.currency || m.currency_name || '—')}</div>
         </div>
-        <div class="acct-bal"><span>${esc(L('钱包余额'))}</span><b>${esc(bal)}</b></div>
+        <div class="acct-bal"><span>${esc(L('钱包余额'))} ${esc(currencyNameOf(cur))}</span><b>${esc(bal)}</b>${balCny ? `<small class="cnyref" title="${esc(cnyNoteTitle())}">${esc(balCny)}</small>` : ''}</div>
       </div>
       <div class="acct-grid">
         <div class="acct-tile"><div class="k">${esc(L('已售件数（本地台账）'))}</div><div class="v">${st.count}</div></div>
-        <div class="acct-tile"><div class="k">${esc(L('交易总额（挂牌）'))}</div><div class="v">${esc(fmt(st.totalListing, cur))}</div></div>
-        <div class="acct-tile good"><div class="k">${esc(L('到手总额'))}</div><div class="v">${esc(fmt(st.totalNet, cur))}</div></div>
+        <div class="acct-tile"><div class="k">${esc(L('交易总额（挂牌）'))}</div><div class="v">${esc(fmtDisp(st.totalListing, cur))}</div>${altSubHtml(st.totalListing, cur)}</div>
+        <div class="acct-tile good"><div class="k">${esc(L('到手总额'))}</div><div class="v">${esc(fmtDisp(st.totalNet, cur))}</div>${altSubHtml(st.totalNet, cur)}</div>
         <div class="acct-tile"><div class="k">${esc(L('收藏物品'))}</div><div class="v">${Object.keys(favorites).length}</div></div>
       </div>
       <div class="side-actions"><button class="act" id="sideSync">↻ ${esc(L('同步 Steam 历史'))}</button><button class="act" id="sideGoHistory">${esc(L('查看交易记录'))}</button></div>`;
@@ -4479,22 +5025,22 @@
     const remoteSellTotal = remoteSellRows.reduce((sum, r) => sum + (Number(r.price) || 0), 0);
     const localHtml = localRows.length ? localRows.slice(0, 100).map((r) => `
       <div class="srow"><span class="ic">▣</span><span class="nm" title="${esc(r.name)}">${esc(r.name)}</span>
-      <span class="mt">${esc(fmt(r.listing, r.currency || cur))}<br><b>${esc(L('到手'))} ${esc(fmt(r.received, r.currency || cur))}</b><br>${esc(fmtTime(r.ts))}</span></div>`).join('')
+      <span class="mt">${esc(fmtDisp(r.listing, r.currency || cur))}<br><b>${esc(L('到手'))} ${esc(fmtDisp(r.received, r.currency || cur))}</b><br>${esc(fmtTime(r.ts))}</span></div>`).join('')
       : `<div class="empty">${esc(L('暂无本地成交记录；成功上架后会记入台账。'))}</div>`;
     const remoteHtml = accountRemote.loading ? `<div class="empty">${esc(L('正在读取 Steam 历史…'))}</div>`
       : (accountRemote.error ? `<div class="empty">${esc(L(accountRemote.error))}</div>`
       : (remoteRows.length ? remoteRows.slice(0, 100).map((r) => `
         <div class="srow"><span class="ic">${r.act === 'sell' ? '↗' : '↙'}</span><span class="nm">${esc(r.name)}</span>
-        <span class="mt">${esc(fmt(r.price, cur))}<br>${esc(r.act === 'sell' ? L('卖出') : L('买入'))} · ${esc(r.date || '')}</span></div>`).join('')
+        <span class="mt">${esc(fmtDisp(r.price, cur))}<br>${esc(r.act === 'sell' ? L('卖出') : L('买入'))} · ${esc(r.date || '')}</span></div>`).join('')
         : `<div class="empty">${esc(L('尚未同步远程历史，点刷新读取 Steam 市场历史。'))}</div>`));
     $('sidebody').innerHTML = `
       <div class="acct-grid three">
         <div class="acct-tile"><div class="k">${esc(L('本地成交笔数'))}</div><div class="v">${st.count}</div></div>
-        <div class="acct-tile good"><div class="k">${esc(L('本地成交总额'))}</div><div class="v">${esc(fmt(st.totalListing, cur))}</div></div>
-        <div class="acct-tile"><div class="k">${esc(L('本地到手总额'))}</div><div class="v">${esc(fmt(st.totalNet, cur))}</div></div>
+        <div class="acct-tile good"><div class="k">${esc(L('本地成交总额'))}</div><div class="v">${esc(fmtDisp(st.totalListing, cur))}</div></div>
+        <div class="acct-tile"><div class="k">${esc(L('本地到手总额'))}</div><div class="v">${esc(fmtDisp(st.totalNet, cur))}</div></div>
         <div class="acct-tile"><div class="k">${esc(L('远程历史条数'))}</div><div class="v">${accountRemote.ts ? (accountRemote.total || accountRemote.items.length) : '—'}</div></div>
         <div class="acct-tile"><div class="k">${esc(L('远程卖出笔数'))}</div><div class="v">${accountRemote.ts ? remoteSellRows.length : '—'}</div></div>
-        <div class="acct-tile good"><div class="k">${esc(L('远程卖出入账'))}</div><div class="v">${accountRemote.ts ? esc(fmt(remoteSellTotal, cur)) : '—'}</div></div>
+        <div class="acct-tile good"><div class="k">${esc(L('远程卖出入账'))}</div><div class="v">${accountRemote.ts ? esc(fmtDisp(remoteSellTotal, cur)) : '—'}</div></div>
       </div>
       <div class="sfilter">
         <span>${esc(L('筛选'))}</span>
@@ -4513,7 +5059,7 @@
       const k = String(f.appid) + '|' + f.name;
       return `<div class="srow"><span class="ic">${f.icon ? `<img src="${esc(f.icon)}" style="width:100%;height:100%;object-fit:contain">` : '★'}</span>
         <span class="nm" title="${esc(f.name)}">${esc(f.name)}</span>
-        <span class="mt">${f.lastPrice ? esc(fmt(f.lastPrice, f.currency || cur)) : '—'}<br>${esc(L('收藏'))} ${esc(fmtTime(f.addedAt))}</span>
+        <span class="mt">${f.lastPrice ? esc(fmtDisp(f.lastPrice, f.currency || cur)) : '—'}<br>${esc(L('收藏'))} ${esc(fmtTime(f.addedAt))}</span>
         <button type="button" class="smini favdel" data-k="${esc(k)}" title="${esc(L('取消收藏'))}">✕</button></div>`;
     }).join('') : `<div class="empty">${esc(L('还没有收藏物品，点击卡片右上角 ☆ 收藏。'))}</div>`;
     $('sidebody').innerHTML = `<div class="sfilter"><span>${esc(T(`共 ${list.length} 种`, `${list.length} saved`))}</span><button class="smini" id="favshow">★ ${esc(L('仅看收藏'))}</button></div>${html}`;
@@ -4533,6 +5079,15 @@
   });
 
   // ===== v1.5 Beta：全屏/二级面板/详情/抽屉事件 =====
+  $('setbtn').addEventListener('click', openSettings);
+  $('setx').addEventListener('click', closeSettings);
+  $('cursel').addEventListener('change', onCurSelectChange);
+  $('curapply').addEventListener('click', applyCustomCurrency);
+  $('curreset').addEventListener('click', () => {
+    const info = walletCurInfo();
+    dispCfg = Object.assign({}, dispCfg, { mode: 'wallet', code: info.code || 22 });
+    saveDispCfg(); applyDisplayRefresh();
+  });
   $('modebtn').addEventListener('click', toggleViewMode);
   $('pricingbtn').addEventListener('click', openSellPanel);
   $('spx').addEventListener('click', closeSellPanel);
@@ -4564,6 +5119,7 @@
     if (e.key !== 'Escape') return;
     if (!$('detailmask').classList.contains('hidden')) closeDetail();
     else if (!$('sellmask').classList.contains('hidden')) closeSellPanel();
+    else if (setOpen) closeSettings();
     else if (sideOpen) closeSide();
     else if (pricing && !selling) { /* v1.5：移除主界面暂停按钮，Esc 也不打断快速抓价 */ }
   });

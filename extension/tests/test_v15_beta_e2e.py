@@ -114,10 +114,14 @@ def main():
         check(host.locator("css=.favbtn.on").count()==1,"收藏按钮高亮")
         host.locator("css=#favonly").click(); page.wait_for_timeout(100)
         # 7 display modes
+        host.locator("css=#setbtn").click(); page.wait_for_timeout(120)
+        check(host.locator("css=#setdrawer.open").count()==1,"设置按钮打开统一设置抽屉")
         host.locator("css=#modebtn").click(); page.wait_for_timeout(100)
         check("full" in (host.locator("css=#panel").get_attribute("class") or ""),"全屏模式切换")
         host.locator("css=#modebtn").click(); page.wait_for_timeout(100)
         check("full" not in (host.locator("css=#panel").get_attribute("class") or ""),"可切回浮窗模式")
+        host.locator("css=#setx").click(); page.wait_for_timeout(100)
+        check(host.locator("css=#setdrawer.open").count()==0,"设置抽屉可关闭")
         # 3 account drawer + sell ledger
         host.locator("css=.card .chk").first.check()
         host.locator("css=#sellsel").click(); page.wait_for_timeout(150)
