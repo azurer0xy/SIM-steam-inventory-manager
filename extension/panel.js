@@ -189,7 +189,7 @@
     } catch (e) { return String(units); }
   }
 
-  // ===== v1.5.3：钱包币种标识与人民币参考价 =====
+  // ===== v1.5.2：钱包币种标识与人民币参考价 =====
   // 场景：国区用户转入低价区（如 UAH）后，钱包价用当地币种表示，对数值缺少概念。
   // 这里只做只读换算展示，不改变上架/定价/台账所用的钱包币种与金额。
   const CURRENCY_NAME_BY_CODE = {
@@ -1454,7 +1454,7 @@
         .arbhead { font-size:8.5px; }
         .arbrow .anm { font-size:10px; }
       }
-      /* ===== v1.5.3：钱包币种标识与人民币参考价 ===== */
+      /* ===== v1.5.2：钱包币种标识与人民币参考价 ===== */
       .cnyref { color:#8fa6b8; font-size:9.5px; line-height:1.3; font-weight:400;
         font-variant-numeric:tabular-nums; white-space:nowrap; }
       .cnyref:empty { display:none; }
@@ -1698,7 +1698,7 @@
       <div class="sbody" id="sidebody"></div>
     </div>
 
-    <!-- v1.5.3：统一设置抽屉（价格显示单位 / 窗口模式 / 语言 / 更新） -->
+    <!-- v1.5.2：统一设置抽屉（价格显示单位 / 窗口模式 / 语言 / 更新） -->
     <div class="side set-side" id="setdrawer">
       <div class="shead"><b><span class="geo-hex"></span><span data-i18n-src="设置">设置</span></b>
         <div class="shead-actions"><button type="button" class="spx" id="setx" aria-label="关闭">×</button></div>
@@ -2371,7 +2371,7 @@
     return Array.from(map.values());
   }
 
-  // v1.5.3：筛选条按「当前游戏/库存分类」动态生成，不再对非 CS2 游戏硬塞武器箱。
+  // v1.5.2：筛选条按「当前游戏/库存分类」动态生成，不再对非 CS2 游戏硬塞武器箱。
   // invFilterMeta 存下当前动态选项（type:/rarity: 用下标映射，避免标签字符进 option value）。
   let invFilterMeta = { appKey: '', types: [], rarities: [], isCS2: false, isCards: false, sig: '' };
   function currentInvPair() {
@@ -3306,7 +3306,7 @@
         // 钱包余额（engine.status().balance，最小单位）。null=读不到，不显示。
         // v1.1.0 UI 大改：steamid / 会话正常 / 手续费规则等冗余文字全部移入 title 悬浮，
         // 主视觉只保留头像 + 昵称 + 币种 + 钱包胶囊 + 几何状态点 + 费率几何标记。
-        // v1.5.3：始终显式显示钱包币种代码（如 UAH），并追加人民币参考价，方便转区用户理解数值。
+        // v1.5.2：始终显式显示钱包币种代码（如 UAH），并追加人民币参考价，方便转区用户理解数值。
         const curName = currencyNameOf(m.currency_code) || String(d.currency || m.currency_name || '').toUpperCase();
         const bal = d.balance != null ? fmt(d.balance, m.currency_code) : null;
         const cnyBal = bal != null && !isCnyWallet() ? cnyTextRaw(d.balance, m.currency_code) : '';

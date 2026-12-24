@@ -1,13 +1,13 @@
 {
-  "version": "1.5.3",
-  "tag": "v1.5.3-beta",
-  "name": "v1.5.3 Beta — 价格显示单位与统一设置抽屉",
-  "prerelease": true,
-  "url": "https://github.com/azurer0xy/SIM-steam-inventory-manager/releases/tag/v1.5.3-beta",
+  "version": "1.5.2",
+  "tag": "v1.5.2",
+  "name": "v1.5.2 正式版 — UI 精简 · 自定义显示货币单位 · 动态筛选与涨跌修复",
+  "prerelease": false,
+  "url": "https://github.com/azurer0xy/SIM-steam-inventory-manager/releases/tag/v1.5.2",
   "stable": {
-    "version": "1.5.1",
-    "tag": "v1.5.1",
-    "url": "https://github.com/azurer0xy/SIM-steam-inventory-manager/releases/tag/v1.5.1"
+    "version": "1.5.2",
+    "tag": "v1.5.2",
+    "url": "https://github.com/azurer0xy/SIM-steam-inventory-manager/releases/tag/v1.5.2"
   },
-  "updated_at": "2026-12-24T18:20:05+08:00"
+  "updated_at": "2026-12-24T19:07:14+08:00"
 }

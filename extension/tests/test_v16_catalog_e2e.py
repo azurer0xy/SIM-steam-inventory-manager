@@ -124,7 +124,7 @@ def main():
     check("g_rgAppContextData" in popup_js and "parseCatalog" in popup_js,
           "popup 使用 g_rgAppContextData 动态解析库存分类")
     check("asset_count" in popup_js, "popup 按 asset_count 过滤空分类")
-    check(manifest["version"] == "1.5.3", "manifest 版本为 1.5.3: " + manifest["version"])
+    check(manifest["version"] == "1.5.2", "manifest 版本为 1.5.2: " + manifest["version"])
 
     with tempfile.TemporaryDirectory(prefix="sbs-v16-") as profile, sync_playwright() as p:
         kwargs = dict(user_data_dir=profile, headless=True,

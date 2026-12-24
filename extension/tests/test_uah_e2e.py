@@ -126,7 +126,7 @@ def main():
             " return c && c.textContent.includes('¥'); }", timeout=8000)
         ref0 = host.locator("css=.card .cardcny").first.inner_text()
         check("≈ ¥1.72" in ref0, f"默认钱包原币下方显示人民币参考 ≈ ¥1.72: {ref0!r}")
-        # 顶栏保留账号、设置与关闭（v1.5.3：账号入口移到设置旁）；定价入口移入底部出售抽屉
+        # 顶栏保留账号、设置与关闭（v1.5.2：账号入口移到设置旁）；定价入口移入底部出售抽屉
         hd = host.locator("css=#panel .hd .hdacts button")
         check(hd.count() == 3 and host.locator("css=#panel .hd #acctbtn").count() == 1
               and host.locator("css=#panel .hd #setbtn").count() == 1

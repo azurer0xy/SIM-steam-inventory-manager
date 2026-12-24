@@ -24,6 +24,7 @@ window.g_rgWalletInfo={wallet_currency_code:1,wallet_fee_percent:0.05,
 document.cookie='sessionid=TESTSESSION';
 </script><h1>Mock Steam</h1></body></html>"""
 MANIFEST = json.loads((ROOT / "manifest.json").read_text(encoding="utf-8"))
+VERSION_META = json.loads((ROOT.parent / "version.json").read_text(encoding="utf-8"))
 CUR_VERSION = MANIFEST["version"]
 CJK = re.compile(r"[\u4e00-\u9fff]")
 
@@ -85,8 +86,12 @@ def main():
         results.append((msg, True))
 
     # 静态检查
-    check(CUR_VERSION == "1.5.3", "manifest 版本为 1.5.3: " + CUR_VERSION)
-    check(MANIFEST.get("version_name") == "1.5.3 Beta", "manifest version_name 为 1.5.3 Beta")
+    check(CUR_VERSION == "1.5.2", "manifest 版本为 1.5.2: " + CUR_VERSION)
+    check(MANIFEST.get("version_name") == "1.5.2", "manifest version_name 为 1.5.2")
+    check(VERSION_META.get("version") == "1.5.2" and VERSION_META.get("tag") == "v1.5.2"
+          and VERSION_META.get("prerelease") is False
+          and (VERSION_META.get("stable") or {}).get("tag") == "v1.5.2",
+          "version.json 指向 v1.5.2 正式版")
     panel_src = (ROOT / "panel.js").read_text(encoding="utf-8")
     bg_src = (ROOT / "background.js").read_text(encoding="utf-8")
     check("sim:check-update" in panel_src and "sim:download-update" in panel_src,
@@ -113,6 +118,12 @@ def main():
         "stable": {"tag": "v1.6",
                    "url": "https://github.com/azurer0xy/SIM-steam-inventory-manager/releases/tag/v1.6"},
     }
+    meta_same = {
+        "version": "1.5.2", "tag": "v1.5.2", "prerelease": False,
+        "url": "https://github.com/azurer0xy/SIM-steam-inventory-manager/releases/tag/v1.5.2",
+        "stable": {"tag": "v1.5.2",
+                   "url": "https://github.com/azurer0xy/SIM-steam-inventory-manager/releases/tag/v1.5.2"},
+    }
     meta_new_pre = {
         "tag": "v1.6-beta", "prerelease": True,
         "url": "https://github.com/azurer0xy/SIM-steam-inventory-manager/releases/tag/v1.6-beta",
@@ -131,8 +142,10 @@ def main():
 
     scenarios = [
         # name, handler, lang, expects(list str in text), absent(list), expect_link, extra(fn(seen,text))
-        ("当前预发行版 1.5.3-beta 高于已发布 v1.3", make_handler(raw=meta_cur), "zh",
-         ["当前预发行版", "v1.5.3-beta", "可能不稳定", "v1.3"], ["已是最新"], False),
+        ("当前正式版 1.5.2 高于已发布 v1.3", make_handler(raw=meta_cur), "zh",
+         ["当前 v1.5.2 高于已发布版本", "v1.3"], ["已是最新"], False),
+        ("当前正式版与最新发布一致", make_handler(raw=meta_same), "zh",
+         ["已是最新版本", "v1.5.2"], [], False),
         ("发现更高正式版 1.6", make_handler(raw=meta_new), "zh",
          ["发现新版本", "v1.6", "查看更新"], ["预发行"], True),
         ("发现更高预发行版 v1.6-beta", make_handler(raw=meta_new_pre), "zh",
@@ -145,8 +158,8 @@ def main():
          ["检查失败", "手动查看"], [], True),
         ("英文预发行提示无残留中文", make_handler(raw=meta_new_pre), "en",
          ["Pre-release", "v1.6-beta", "may be unstable", "stable v1.3", "View →"], ["正式版"], True),
-        ("英文当前预发行版无残留中文", make_handler(raw=meta_cur), "en",
-         ["Current pre-release", "v1.5.3-beta", "may be unstable", "stable v1.3"], ["正式版"], False),
+        ("英文当前正式版无残留中文", make_handler(raw=meta_cur), "en",
+         ["Current v1.5.2 is ahead of published", "v1.3"], ["正式版"], False),
     ]
 
     exe = edge_executable()
@@ -173,10 +186,9 @@ def main():
                 page.wait_for_timeout(1200)
                 host = page.locator("#__sbs_host__")
                 check(host.count() == 1, f"[{name}] 面板注入成功")
-                # v1.4 正式版：顶栏显示 v1.4
                 ver_txt = host.locator("css=#ver").inner_text()
-                check(ver_txt.strip() == "v1.5.3 Beta",
-                      f"[{name}] 顶栏版本标识应为 v1.5.3 Beta，实际: {ver_txt!r}")
+                check(ver_txt.strip() == "v1.5.2",
+                      f"[{name}] 顶栏版本标识应为 v1.5.2，实际: {ver_txt!r}")
                 host.locator("css=#fab").click()
                 page.wait_for_timeout(200)
                 host.locator("css=#setbtn").click()

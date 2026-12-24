@@ -1212,7 +1212,7 @@ async function run() {
     }
   });
 
-  await test('v1.5.3 parsePrice：UAH 逗号小数 3 位（2,167₴）按小数解析，不放大 1000 倍', async () => {
+  await test('v1.5.2 parsePrice：UAH 逗号小数 3 位（2,167₴）按小数解析，不放大 1000 倍', async () => {
     const cases = [['2,167₴', 217], ['1,880₴', 188], ['4,00₴', 400], ['1,5₴', 150]];
     for (const [str, expect] of cases) {
       const env = makeEnv({ priceHandler: () => ({ success: true, lowest_price: str }) });

@@ -134,7 +134,7 @@
     return 'other';
   }
 
-  // 物品标签元数据（v1.5.3）：给筛选条提供与游戏/库存相关的中性字段，
+  // 物品标签元数据（v1.5.2）：给筛选条提供与游戏/库存相关的中性字段，
   // 不再把非 CS2 物品也硬塞进「武器箱」筛选。
   // 返回 type_key/type_name、rarity_key/rarity_name（品质/稀有度）、foil。
   function tagDisplayName(t) {
@@ -854,8 +854,7 @@
 
   const api = {
     meta: {
-      version: '1.5.3',
-      channel: 'beta',
+      version: '1.5.2',
       currency_code: currencyCode,
       currency_name: currencyName,
       price_unit: priceUnit,
@@ -1028,7 +1027,7 @@
           // icon_url 已补全 CDN 域名（库存接口返回的是相对 token，直接用会 404）
           icon_url: fullIconUrl(rawIcon),
           icon_thumb: thumbUrl(rawIcon),
-          // 物品分类与标签元数据（v1.5.3）：筛选条按当前游戏动态生成选项
+          // 物品分类与标签元数据（v1.5.2）：筛选条按当前游戏动态生成选项
           category: meta.category,
           type_key: meta.type_key,
           type_name: meta.type_name,
