@@ -126,10 +126,14 @@ def main():
             " return c && c.textContent.includes('¥'); }", timeout=8000)
         ref0 = host.locator("css=.card .cardcny").first.inner_text()
         check("≈ ¥1.72" in ref0, f"默认钱包原币下方显示人民币参考 ≈ ¥1.72: {ref0!r}")
-        # 顶栏仅保留设置与关闭；定价入口移入底部出售抽屉
+        # 顶栏保留账号、设置与关闭（v1.5.3：账号入口移到设置旁）；定价入口移入底部出售抽屉
         hd = host.locator("css=#panel .hd .hdacts button")
-        check(hd.count() == 2 and host.locator("css=#panel .hd #setbtn").count() == 1
-              and host.locator("css=#panel .hd #x").count() == 1, "顶栏仅保留设置与关闭按钮")
+        check(hd.count() == 3 and host.locator("css=#panel .hd #acctbtn").count() == 1
+              and host.locator("css=#panel .hd #setbtn").count() == 1
+              and host.locator("css=#panel .hd #x").count() == 1, "顶栏保留账号/设置/关闭按钮")
+        check(host.locator("css=#panel .hd #acctbtn + #setbtn").count() == 1
+              and host.locator("css=#panel .hd #acctbtn svg").count() == 1,
+              "账号按钮紧邻设置图标并使用新 SVG 图标")
         check(host.locator("css=#panel .hd #modebtn").count() == 0
               and host.locator("css=#panel .hd #lang").count() == 0
               and host.locator("css=#panel .hd #upd").count() == 0, "全屏/语言/更新已移出顶栏")

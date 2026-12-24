@@ -1473,7 +1473,9 @@
       .acct-bal small.cnyref { display:block; margin-top:0; font-size:9px; color:#8ba4b6; text-align:right; }
       .acct-tile .cnyref { margin-top:1px; font-size:9px; color:#8299aa; }
       .srow .mt .cnyref { display:block; font-size:9px; color:#849cae; }
-      .hd .iconbtn#setbtn { font-size:14px; color:#8fa8ba; }
+      .hd .iconbtn#acctbtn, .hd .iconbtn#setbtn { font-size:14px; color:#8fa8ba; }
+      .hd .iconbtn#acctbtn svg { display:block; width:14px; height:14px; }
+      .hd .iconbtn#acctbtn:hover:not(:disabled) { color:#d5e5f2; }
       .hd .iconbtn#setbtn:hover:not(:disabled) { color:#d5e5f2; }
       .hd .iconbtn#setbtn.on { color:#b6e019; border-color:#3f5214; background:#1b2615; }
 
@@ -1524,6 +1526,7 @@
         <div class="ttl"><span class="mark">S</span><b>SIM</b>
           <span class="bsub">STEAM INVENTORY MANAGER</span><small id="ver"></small></div>
         <div class="hdacts">
+          <button class="iconbtn" id="acctbtn" title="账号中心" aria-label="账号中心"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.2" y="2.2" width="11.6" height="11.6" rx="1.1"/><path d="M4.7 5h6.6M4.7 8h6.6M4.7 11h6.6"/></svg></button>
           <button class="iconbtn" id="setbtn" title="设置" aria-label="设置">⚙</button>
           <button class="x" id="x" aria-label="关闭">×</button>
         </div>
@@ -1792,6 +1795,9 @@
     ['抓库存', 'Load inventory'], ['抓底价', 'Fetch prices'],     ['筛选 ▾', 'Filters ▾'], ['筛选', 'Filters'],
     ['筛选与定价', 'Filters & pricing'], ['收起 ×', 'Collapse ×'], ['应用筛选', 'Apply'],
     ['分类', 'Category'], ['检测库存分类…', 'Detecting inventories…'],
+    ['物品类型', 'Item type'], ['稀有度', 'Rarity'], ['品质', 'Quality'],
+    ['卡牌', 'Cards'], ['普通卡', 'Standard card'], ['闪卡', 'Foil card'],
+    ['仅收藏', 'Favorites only'], ['武器箱', 'Cases'],
     ['自定义 appid / contextid', 'Custom appid / contextid'],
     ['仅影响显示，自动收起。', 'Display only; closes on apply.'],
     ['分类筛选（仅影响展示）', 'Category (display only)'], ['全部物品', 'All items'],
@@ -2241,11 +2247,18 @@
     </svg>`;
   }
   function chgHtml(units, pct, cur, pctOnly) {
-    const up = units >= 0;
+    const hasP = pct != null && isFinite(Number(pct));
+    const hasU = units != null && isFinite(Number(units));
+    if (pctOnly) {
+      if (!hasP) return `<span class="chg">—</span>`;
+      const up = Number(pct) >= 0;
+      return `<span class="chg ${up ? 'up' : 'down'}">${up ? '+' : ''}${Number(pct).toFixed(2)}%</span>`;
+    }
+    if (!hasP || !hasU) return '';
+    const up = Number(units) >= 0;
     const sign = up ? '+' : '';
-    if (pctOnly) return `<span class="chg ${up ? 'up' : 'down'}">${sign}${Number(pct || 0).toFixed(2)}%</span>`;
-    if (!pct && !units) return `<span class="chg">0.00%</span>`;
-    return `<span class="chg ${up ? 'up' : 'down'}">${sign}${esc(fmtDisp(units, cur))} · ${sign}${Number(pct || 0).toFixed(2)}%</span>`;
+    if (!Number(pct) && !Number(units)) return `<span class="chg">0.00%</span>`;
+    return `<span class="chg ${up ? 'up' : 'down'}">${sign}${esc(fmtDisp(units, cur))} · ${sign}${Number(pct).toFixed(2)}%</span>`;
   }
   function renderDetailModal() {
     if (!detailCtx) return;
@@ -2272,10 +2285,11 @@
     const hasHist = hist.length > 0;
     const pctText = (x) => x == null ? '—' : (x >= 0 ? '+' : '') + Number(x).toFixed(2) + '%';
     const marketUrl = 'https://steamcommunity.com/market/listings/' + encodeURIComponent(rep.appid || '730') + '/' + encodeURIComponent(stack.name);
+    const chg24Html = hasHist && d.change_pct_24h != null ? chgHtml(d.change_24h, d.change_pct_24h, cur) : '';
     $('dbody').innerHTML = `
       <div class="dtop"><div class="dimg">${thumb ? `<img src="${esc(thumb)}" alt="">` : '◈'}</div>
         <div><div class="dname">${esc(stack.name)}</div>
-          <div class="dprice">${low ? esc(fmtDisp(low, cur)) : '—'}${chgHtml(d.change_24h || 0, d.change_pct_24h || 0, cur)}</div>
+          <div class="dprice">${low ? esc(fmtDisp(low, cur)) : '—'}${chg24Html}</div>
           ${low ? altSubHtml(low, cur, 'dprice-cny') : ''}
           <div class="dsub">${esc(T('24h 涨跌', '24h change'))}: ${hasHist ? pctText(d.change_pct_24h) : '—'} · ${esc(T('7日', '7d'))}: ${hasHist ? pctText(d.change_pct_7d) : '—'} · ${esc(T('30日', '30d'))}: ${hasHist ? pctText(d.change_pct_30d) : '—'}</div></div></div>
       <div class="sparkwrap geo-bg">${svgSparkline(hist, cur, low ? fmtDisp(low, cur) : '—')}</div>
@@ -2286,7 +2300,7 @@
         <div class="dcell"><div class="k">${esc(L('日成交量'))}</div><div class="v">${vol ? esc(String(vol)) : '—'}</div></div>
         <div class="dcell"><div class="k">${esc(L('在售挂单'))}</div><div class="v">${d.listings_total ? esc(String(d.listings_total)) : '—'}</div></div>
         <div class="dcell"><div class="k">${esc(L('中位价'))}</div><div class="v">${d.median_price ? esc(fmtDisp(d.median_price, cur)) : '—'}</div></div>
-        <div class="dcell"><div class="k">${esc(L('30日涨跌'))}</div><div class="v">${hasHist ? chgHtml(d.change_30d || 0, d.change_pct_30d || 0, cur, true) : '—'}</div></div>
+        <div class="dcell"><div class="k">${esc(L('30日涨跌'))}</div><div class="v">${hasHist && d.change_pct_30d != null ? chgHtml(d.change_30d, d.change_pct_30d, cur, true) : '—'}</div></div>
         <div class="dcell"><div class="k">${esc(L('30日成交量'))}</div><div class="v">${d.volume_30d ? esc(String(d.volume_30d)) : '—'}</div></div>
       </div>
       <div class="dacts">
@@ -2357,6 +2371,104 @@
     return Array.from(map.values());
   }
 
+  // v1.5.3：筛选条按「当前游戏/库存分类」动态生成，不再对非 CS2 游戏硬塞武器箱。
+  // invFilterMeta 存下当前动态选项（type:/rarity: 用下标映射，避免标签字符进 option value）。
+  let invFilterMeta = { appKey: '', types: [], rarities: [], isCS2: false, isCards: false, sig: '' };
+  function currentInvPair() {
+    const gv = $('game') ? String($('game').value || '') : '';
+    const m = /^(\d+)_(\d+)$/.exec(gv);
+    if (m) return [m[1], m[2]];
+    const it = items[0] || {};
+    return [String(it.appid || ''), String(it.contextid || '')];
+  }
+  function buildInvFilterMeta() {
+    const pair = currentInvPair();
+    const appid = pair[0], ctx = pair[1];
+    const isCS2 = appid === '730' && ctx !== '6';
+    const isCards = appid === '753' || (appid === '730' && ctx === '6');
+    const typeMap = new Map(), rarityMap = new Map();
+    const bump = (map, key, name) => {
+      if (!key) return;
+      let o = map.get(key);
+      if (!o) { o = { key: key, label: name || key, count: 0 }; map.set(key, o); }
+      if ((!o.label || o.label === key) && name) o.label = name;
+      o.count++;
+    };
+    items.forEach((it) => {
+      if (!it) return;
+      // 武器箱/容器在 CS2 用固定「仅武器箱/排除武器箱」项，后面会从物品类型里剔除
+      bump(typeMap, it.type_key, it.type_name);
+      bump(rarityMap, it.rarity_key, it.rarity_name);
+    });
+    let types = Array.from(typeMap.values());
+    if (isCS2) types = types.filter((t) => t.key !== 'container' && t.key !== 'case');
+    // 单一类型/稀有度没有筛选价值，避免无意义的下拉项
+    if (types.length < 2) types = [];
+    let rarities = Array.from(rarityMap.values());
+    if (rarities.length < 2) rarities = [];
+    const byCount = (a, b) => b.count - a.count || String(a.label).localeCompare(String(b.label));
+    types.sort(byCount); rarities.sort(byCount);
+    return { appKey: appid + '_' + ctx, types: types, rarities: rarities, isCS2: isCS2, isCards: isCards };
+  }
+  function rebuildCatFilter() {
+    const sel = $('catfilter');
+    if (!sel) return invFilterMeta;
+    const meta = buildInvFilterMeta();
+    const prevVal = sel.value || 'all';
+    const langKey = lang;
+    const sig = [meta.appKey, meta.isCS2 ? '1' : '0', meta.isCards ? '1' : '0', langKey,
+      meta.types.map((t) => t.key + ':' + t.label + ':' + t.count).join(','),
+      meta.rarities.map((t) => t.key + ':' + t.label + ':' + t.count).join(',')].join('|');
+    if (sel.dataset.filterSig !== sig) {
+      let html = `<option value="all">${esc(L('全部物品'))}</option>` +
+        `<option value="fav">${esc(L('仅收藏'))}</option>`;
+      if (meta.isCS2) {
+        html += `<optgroup label="${esc(L('武器箱'))}">` +
+          `<option value="case">${esc(L('仅武器箱'))}</option>` +
+          `<option value="notcase">${esc(L('排除武器箱'))}</option></optgroup>`;
+      }
+      if (meta.isCards) {
+        html += `<optgroup label="${esc(L('卡牌'))}">` +
+          `<option value="normal">${esc(L('普通卡'))}</option>` +
+          `<option value="foil">${esc(L('闪卡'))}</option></optgroup>`;
+      }
+      if (meta.types.length) {
+        html += `<optgroup label="${esc(L('物品类型'))}">` + meta.types.map((t, i) =>
+          `<option value="type:${i}">${esc(t.label)} (${t.count})</option>`).join('') + `</optgroup>`;
+      }
+      if (meta.rarities.length) {
+        html += `<optgroup label="${esc(L('稀有度'))}">` + meta.rarities.map((t, i) =>
+          `<option value="rarity:${i}">${esc(t.label)} (${t.count})</option>`).join('') + `</optgroup>`;
+      }
+      sel.innerHTML = html;
+      sel.dataset.filterSig = sig;
+    }
+    // 切换游戏/库存分类后回到「全部物品」；同游戏内重绘保留用户当前选择
+    let next = prevVal;
+    if (meta.appKey !== invFilterMeta.appKey) next = 'all';
+    if (!Array.from(sel.options).some((o) => o.value === next)) next = 'all';
+    sel.value = next;
+    invFilterMeta = Object.assign({}, meta, { sig: sig });
+    return invFilterMeta;
+  }
+  function catFilterLabel(v) {
+    v = String(v || 'all');
+    if (v === 'case') return L('仅武器箱');
+    if (v === 'notcase') return L('排除武器箱');
+    if (v === 'fav') return L('仅收藏');
+    if (v === 'foil') return L('闪卡');
+    if (v === 'normal') return L('普通卡');
+    if (v.indexOf('type:') === 0) {
+      const t = invFilterMeta.types[Number(v.slice(5))];
+      return t ? t.label : L('全部物品');
+    }
+    if (v.indexOf('rarity:') === 0) {
+      const t = invFilterMeta.rarities[Number(v.slice(7))];
+      return t ? t.label : L('全部物品');
+    }
+    return L('全部物品');
+  }
+
   // 有底价的、可出售的原始物品（展开所有堆叠）。
   // 隐藏开关只管「看」，不管「卖」：不可售物品即使被显示也绝不进入出售集合。
   function sellableItems() { return items.filter((i) => i.sellable !== false && i.lowest); }
@@ -2365,10 +2477,19 @@
   // 老数据可能没有 category 字段，按 other 处理。
   function shownItems() {
     let out = items;
-    const cat = $('catfilter') ? $('catfilter').value : 'all';
+    const cat = $('catfilter') ? String($('catfilter').value || 'all') : 'all';
     if (cat === 'case') out = out.filter((i) => i.category === 'case');
     else if (cat === 'notcase') out = out.filter((i) => (i.category || 'other') !== 'case');
     else if (cat === 'fav') out = out.filter((i) => isFav(i));
+    else if (cat === 'foil') out = out.filter((i) => !!i.foil);
+    else if (cat === 'normal') out = out.filter((i) => !i.foil);
+    else if (cat.indexOf('type:') === 0) {
+      const t = invFilterMeta.types[Number(cat.slice(5))];
+      out = t ? out.filter((i) => i.type_key === t.key) : [];
+    } else if (cat.indexOf('rarity:') === 0) {
+      const t = invFilterMeta.rarities[Number(cat.slice(7))];
+      out = t ? out.filter((i) => i.rarity_key === t.key) : [];
+    }
     if ($('hideunsellable') && $('hideunsellable').checked) {
       out = out.filter((i) => i.sellable !== false);
     }
@@ -2450,6 +2571,7 @@
     // 旧卡片节点会被 innerHTML 整体替换；先断开观察器，避免旧 img 被 observer 永久持有导致内存泄漏
     if (imgObserver) imgObserver.disconnect();
     allStacks = items.length ? buildStacks(items) : [];
+    rebuildCatFilter();
     const shown = shownItems();
     const hiddenTotal = items.length - shown.length;
     $('hidetip').textContent = hiddenTotal
@@ -2671,7 +2793,7 @@
     $('drawer').classList.add('hidden');
     $('filterbtn').querySelector('.lbl').textContent = L('筛选');
     renderGrid();
-    log(T('筛选已应用：', 'Filters applied: ') + L({ all: '全部物品', case: '仅武器箱', notcase: '排除武器箱' }[$('catfilter').value] || '全部物品'));
+    log(T('筛选已应用：', 'Filters applied: ') + catFilterLabel($('catfilter').value));
     // v1.0.8：筛选确认后自动抓底价。
     // v1.1.0 修复：按钮隐藏后，续抓用尽轮次仍有失败件时，用户再点「应用筛选」
     // 必须能补抓（引擎命中缓存只请求未取到的），否则失败件永久无入口重试。
@@ -2692,9 +2814,9 @@
     renderGrid();
   });
   $('catfilter').addEventListener('change', () => {
-    renderGrid();
     const v = $('catfilter').value;
-    log(L(v === 'case' ? '分类筛选：仅显示武器箱' : v === 'notcase' ? '分类筛选：已排除武器箱' : '分类筛选：全部物品'));
+    renderGrid();
+    log(T('分类筛选：', 'Category filter: ') + catFilterLabel(v));
   });
   $('hideunsellable').addEventListener('change', () => {
     renderGrid();
@@ -2806,11 +2928,7 @@
     startLoginWatch(appid, ctx);
   });
   // 状态卡点击 = 原登录按钮动作（v1.0.8：按钮隐藏，界面更简洁）
-  $('status').addEventListener('click', (e) => {
-    const ab = e.target && e.target.closest ? e.target.closest('#acctbtn') : null;
-    if (ab) { e.stopPropagation(); openSide('account'); return; }
-    $('loginbtn').click();
-  });
+  $('status').addEventListener('click', () => { $('loginbtn').click(); });
   // v1.5：主界面压价条与引擎隐藏字段 #under（最小单位）双向同步。
   // 输入框按「主货币单位」展示（如美元 0.05），引擎仍接收最小单位（5）。
   function priceUnit() {
@@ -3214,8 +3332,7 @@
                 `<span class="curcode" title="${esc(T('Steam 钱包币种', 'Steam wallet currency'))}">${esc(curName)}</span>` +
                 `${balHtml}</div></div>` +
             `<span class="fee" title="${esc(L('费率与账户详情'))}${T('：', ': ')}${feeTip}">%</span>` +
-          `</div>` +
-          `<button type="button" class="acctbtn" id="acctbtn" title="${esc(L('账号抽屉：账号 / 交易记录 / 收藏'))}">▤</button>`;
+          `</div>`;
         st.title = `${L('已登录')} · ${curName}${rateTip}${bal != null ? ' · ' + L('余额 ') + bal + (cnyBal ? ' (' + cnyBal + ')' : '') : ''}`;
         updateCnyButton();
         loadFxInfo();
@@ -5079,6 +5196,7 @@
   });
 
   // ===== v1.5 Beta：全屏/二级面板/详情/抽屉事件 =====
+  $('acctbtn').addEventListener('click', () => openSide('account'));
   $('setbtn').addEventListener('click', openSettings);
   $('setx').addEventListener('click', closeSettings);
   $('cursel').addEventListener('change', onCurSelectChange);

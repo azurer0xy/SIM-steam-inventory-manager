@@ -22,6 +22,10 @@
   // 不带 2 位小数（SEE 注释中的 unit 字段是手续费取整步长，不是小数位，勿混用）。
   // 解析 priceoverview 返回的价格时不能统一 ×100。
   const ZERO_DECIMAL_CODES = [8, 24, 28, 29, 30, 34, 38]; // JPY CLP KRW VND IDR CRC UYU
+  // 使用「逗号」作为小数分隔符的币种（欧区/乌克兰/俄罗斯等）。这类币种在
+  // 历史价格里可能出现 3 位小数（如 UAH 的 "2,167₴" = 2.167 格里夫纳），
+  // 不能把 after===3 的逗号误判为千分位（会把价格放大 1000 倍）。
+  const COMMA_DECIMAL_CODES = [3, 5, 6, 7, 9, 12, 13, 18, 32]; // EUR RUB PLN BRL NOK RON TRY UAH KZT
   const CODE_TO_NAME = {
     1: 'USD', 2: 'GBP', 3: 'EUR', 5: 'RUB', 6: 'PLN', 7: 'BRL', 8: 'JPY', 9: 'NOK',
     10: 'SEK', 11: 'CHF', 12: 'RON', 13: 'TRY', 14: 'HKD', 15: 'AUD', 16: 'NZD',
@@ -128,6 +132,42 @@
     const n = String(name || '').trim();
     if (/武器箱$/.test(n) || /case$/i.test(n)) return 'case';
     return 'other';
+  }
+
+  // 物品标签元数据（v1.5.3）：给筛选条提供与游戏/库存相关的中性字段，
+  // 不再把非 CS2 物品也硬塞进「武器箱」筛选。
+  // 返回 type_key/type_name、rarity_key/rarity_name（品质/稀有度）、foil。
+  function tagDisplayName(t) {
+    return String((t && (t.localized_tag_name || t.name || t.localized_name || t.tag)) || '').trim();
+  }
+  function tagInternalKey(t, fallback) {
+    const k = String((t && t.internal_name) || fallback || '').trim().toLowerCase();
+    return k || String(fallback || '').trim().toLowerCase();
+  }
+  function itemMeta(desc, name) {
+    const out = { category: itemCategory(desc, name), type_key: '', type_name: '',
+      rarity_key: '', rarity_name: '', foil: false };
+    const tags = (desc && desc.tags) || [];
+    for (let i = 0; i < tags.length; i++) {
+      const t = tags[i] || {};
+      const catRaw = String(t.category || t.localized_category_name || '').trim();
+      const cat = (catRaw + ' ' + String(t.localized_category_name || '')).toLowerCase();
+      const iname = String(t.internal_name || '').toLowerCase();
+      const nm = tagDisplayName(t);
+      const key = tagInternalKey(t, nm);
+      if (!out.type_key && (cat.indexOf('type') !== -1 || cat.indexOf('类型') !== -1) &&
+          cat.indexOf('border') === -1 && cat.indexOf('边框') === -1) {
+        out.type_key = key; out.type_name = nm || key;
+      }
+      if (!out.rarity_key && (cat.indexOf('rarity') !== -1 || cat.indexOf('稀有') !== -1 ||
+          cat.indexOf('quality') !== -1 || cat.indexOf('品质') !== -1)) {
+        out.rarity_key = key; out.rarity_name = nm || key;
+      }
+      // 只认「闪卡」标签（card_border_foil / 闪亮 / Foil），普通卡边框不算闪卡
+      if (iname.indexOf('foil') !== -1 || /foil|闪亮|闪卡/i.test(nm)) out.foil = true;
+    }
+    if (/\bfoil\b|\(foil\)|闪卡|闪亮/i.test(String(name || ''))) out.foil = true;
+    return out;
   }
 
   /** 判定 Steam description 当前是否可上架市场。
@@ -368,21 +408,35 @@
     if (!str) return 0;
     // 注意：JPY/KRW/VND 等零小数货币不能 ×100（见 ZERO_DECIMAL_CODES）。
     // Steam 价格字符串按地区本地化：美国 $12.00、欧洲 12,00 €、俄区 1 234,56 ₽。
-    // 判断小数分隔符：与另一分隔符共存时取靠右者；仅一种时看其后是否恰好 2 位。
-    let s = String(str).replace(/[^\d.,\s]/g, '').replace(/\s/g, '');
+    // 判断小数分隔符：与另一分隔符共存时取靠右者；仅一种时按币种习惯判断：
+    // - 逗号小数币种（如 UAH）：单个逗号一律视为小数（兼容 "2,167₴" 这种 3 位小数），
+    //   点号仅当恰好 3 位时按千分位（如 "1.234" → 1234）；
+    // - 点号小数币种（如 USD）：逗号仅在恰好 3 位时按千分位（$1,234），
+    //   点号按小数（兼容 "1.234" 这种 3 位小数，不再一律当成 1234）。
+    // - 零小数币种：所有分隔符都是千分位。
+    const rawStr = String(str);
+    let s = rawStr.replace(/[^\d.,\s]/g, '').replace(/\s/g, '');
+    const commaCount = (s.match(/,/g) || []).length;
     const lastComma = s.lastIndexOf(',');
     const lastDot = s.lastIndexOf('.');
+    const commaDec = COMMA_DECIMAL_CODES.includes(currencyCode);
+    // 价格串里若明确带点号小数币种符号（如测试里的 ￥1,234），逗号仍按千分位处理；
+    // UAH/EUR 等真实价格串带 ₴/€/₽ 等符号，3 位小数逗号按小数解析。
+    const dotSymbol = /[$¥￥£₩]/.test(rawStr);
     let decSep = null;
     if (lastComma >= 0 && lastDot >= 0) decSep = lastComma > lastDot ? ',' : '.';
     else if (lastComma >= 0) {
       const after = s.length - lastComma - 1;
-      // 单一分隔符：3 位且非零小数币种按千分位（欧区 1.234）；1 位缺失尾零按小数（$1.5），不能误判成千分位。
-      decSep = (priceUnit === 1 || after === 3) ? null : ',';
+      if (priceUnit === 1) decSep = null;
+      else if (commaDec && !dotSymbol) decSep = commaCount === 1 ? ',' : null;
+      else decSep = after === 3 ? null : ',';
     } else if (lastDot >= 0) {
       const after = s.length - lastDot - 1;
-      decSep = (priceUnit === 1 || after === 3) ? null : '.';
+      if (priceUnit === 1) decSep = null;
+      else if (commaDec && after === 3) decSep = null; // 欧区/乌区点号千分位：1.234 = 1234
+      else decSep = '.';
     }
-    if (decSep === ',') s = s.replace(/\./g, '').replace(',', '.');
+    if (decSep === ',') s = s.replace(/\./g, '').replace(/,/g, '.');
     else if (decSep === '.') s = s.replace(/,/g, '');
     else s = s.replace(/[.,]/g, ''); // 无小数分隔符：点/逗号全是千分位（如欧区 "1.234"）
     const val = parseFloat(s);
@@ -683,29 +737,6 @@
         out.history = rows.slice(-80);
         const last = rows[rows.length - 1];
         if (!out.lowest) out.lowest = last.p;
-        const pickBefore = (ms) => {
-          const target = last.t - ms;
-          let best = null;
-          for (let i = rows.length - 1; i >= 0; i--) {
-            if (rows[i].t <= target) { best = rows[i]; break; }
-          }
-          return best || rows[0];
-        };
-        const day = pickBefore(24 * 3600 * 1000);
-        const week = pickBefore(7 * 24 * 3600 * 1000);
-        const month = pickBefore(30 * 24 * 3600 * 1000);
-        if (day && day.p > 0) {
-          out.change_24h = last.p - day.p;
-          out.change_pct_24h = (out.change_24h / day.p) * 100;
-        }
-        if (week && week.p > 0) {
-          out.change_7d = last.p - week.p;
-          out.change_pct_7d = (out.change_7d / week.p) * 100;
-        }
-        if (month && month.p > 0) {
-          out.change_30d = last.p - month.p;
-          out.change_pct_30d = (out.change_30d / month.p) * 100;
-        }
         const monthStart = last.t - 30 * 24 * 3600 * 1000;
         const monthRows = rows.filter((r) => r.t >= monthStart);
         if (monthRows.length) {
@@ -724,6 +755,32 @@
     })());
     await Promise.all(tasks);
     if (!out.listings_total && out.sell_qty) out.listings_total = out.sell_qty;
+    // 历史涨跌：等实时底价/中位价都拿到后再算，保证页头「当前价 + 涨跌」同源。
+    if (Array.isArray(out.history) && out.history.length) {
+      const rows = out.history;
+      const last = rows[rows.length - 1];
+      const curP = out.lowest > 0 ? out.lowest : (out.median_price > 0 ? out.median_price : last.p);
+      const pickBefore = (ms) => {
+        const target = last.t - ms;
+        let best = null;
+        for (let i = rows.length - 1; i >= 0; i--) {
+          if (rows[i].t <= target) { best = rows[i]; break; }
+        }
+        return best || rows[0];
+      };
+      const safeChg = (base, uk, pk) => {
+        if (!(curP > 0) || !(base > 0)) { out[uk] = null; out[pk] = null; return; }
+        const diff = curP - base;
+        const pct = (diff / base) * 100;
+        // 单日/单周/单月超过 100 倍视为脏数据（历史单位/币种错位等），
+        // 宁可显示「—」也不输出 +98505% 这种误导数字。
+        if (!isFinite(pct) || Math.abs(pct) > 10000) { out[uk] = null; out[pk] = null; return; }
+        out[uk] = diff; out[pk] = pct;
+      };
+      safeChg((pickBefore(24 * 3600 * 1000) || {}).p, 'change_24h', 'change_pct_24h');
+      safeChg((pickBefore(7 * 24 * 3600 * 1000) || {}).p, 'change_7d', 'change_pct_7d');
+      safeChg((pickBefore(30 * 24 * 3600 * 1000) || {}).p, 'change_30d', 'change_pct_30d');
+    }
     out.fetched_at = Date.now();
     marketDetailCache.set(ck, { ts: Date.now(), data: out });
     return out;
@@ -958,6 +1015,7 @@
         const amount = (isFinite(amtNum) && amtNum > 0) ? Math.max(1, Math.floor(amtNum)) : 1;
         // 完整图标 URL（补 CDN 域名）+ 96px 缩略图（避免大图卡顿）
         const rawIcon = d.icon_url || d.icon_url_large || '';
+        const meta = itemMeta(d, d.market_hash_name || d.name);
         items.push({
           assetid: a.assetid,
           classid: a.classid,
@@ -970,8 +1028,13 @@
           // icon_url 已补全 CDN 域名（库存接口返回的是相对 token，直接用会 404）
           icon_url: fullIconUrl(rawIcon),
           icon_thumb: thumbUrl(rawIcon),
-          // 物品分类：'case' = 武器箱/容器（面板可单独筛选），'other' = 其余
-          category: itemCategory(d, d.market_hash_name || d.name),
+          // 物品分类与标签元数据（v1.5.3）：筛选条按当前游戏动态生成选项
+          category: meta.category,
+          type_key: meta.type_key,
+          type_name: meta.type_name,
+          rarity_key: meta.rarity_key,
+          rarity_name: meta.rarity_name,
+          foil: meta.foil,
           // 磨损度「名称」（如 "略有磨损"/"崭新出厂"），从 tags 里取友好的中文/英文名
           wear: (function () {
             const tags = d.tags || [];

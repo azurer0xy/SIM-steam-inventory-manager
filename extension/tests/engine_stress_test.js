@@ -1212,6 +1212,17 @@ async function run() {
     }
   });
 
+  await test('v1.5.3 parsePrice：UAH 逗号小数 3 位（2,167₴）按小数解析，不放大 1000 倍', async () => {
+    const cases = [['2,167₴', 217], ['1,880₴', 188], ['4,00₴', 400], ['1,5₴', 150]];
+    for (const [str, expect] of cases) {
+      const env = makeEnv({ priceHandler: () => ({ success: true, lowest_price: str }) });
+      const items = [{ appid: '730', contextid: '2', name: 'UAH_' + str, lowest: null }];
+      await env.api.fetchPrices(items, 1);
+      assert(items[0].lowest === expect,
+        'parsePrice(' + str + ') = ' + items[0].lowest + ', 期望 ' + expect);
+    }
+  });
+
   await test('v1.8 重抓失败清理旧价/旧 no_market，避免把过期价当最新价', async () => {
     const env = makeEnv({
       orderbookHandler: () => ({ __httpStatus: 403, body: {} }),

@@ -13,7 +13,7 @@
 
 **English** · [简体中文](#简体中文)
 
-> **v1.5.3 Beta — Display-currency settings & a single Settings drawer** — pick what currency prices are shown in: wallet original, 12 preset currencies (CNY / USD / EUR / GBP / HKD / JPY / RUB / KRW / TWD / SGD / AUD / CAD) converted with live reference rates, or a fully custom unit symbol + rate (e.g. `1 UAH = 7 pts`). Cards, market details, pricing & fee breakdown, confirm dialog, account ledger and balance-flip views all follow the chosen display unit, keep the wallet-currency amount as a small reference (or native amount when displaying a preset/custom unit), while listing and settlement stay in the Steam wallet currency. Fullscreen, language and update check now live with the display-currency picker inside one **Settings** drawer — the top bar keeps only **⚙** and **×** — and the **Pricing / fee details** entry moves into the bottom sell drawer above **Sell selected**.
+> **v1.5.3 Beta — Display-currency settings & a single Settings drawer** — pick what currency prices are shown in: wallet original, 12 preset currencies (CNY / USD / EUR / GBP / HKD / JPY / RUB / KRW / TWD / SGD / AUD / CAD) converted with live reference rates, or a fully custom unit symbol + rate (e.g. `1 UAH = 7 pts`). Cards, market details, pricing & fee breakdown, confirm dialog, account ledger and balance-flip views all follow the chosen display unit, keep the wallet-currency amount as a small reference (or native amount when displaying a preset/custom unit), while listing and settlement stay in the Steam wallet currency. Fullscreen, language and update check now live with the display-currency picker inside one **Settings** drawer — the top bar keeps an account center button (new icon, next to **⚙**), **⚙** and **×** — and the **Pricing / fee details** entry moves into the bottom sell drawer above **Sell selected**. The filter drawer now adapts to the selected game/inventory: CS2 keeps case filters plus tagged item types/rarity, Dota 2 filters by type/rarity, Steam cards offer standard/foil filters; UAH 3-decimal history prices no longer inflate 24h/30d change by 1000×.
 >
 > **v1.5.2 Beta — Cleaner, quieter UI** — slimmer 500 px main panel, fewer decorative elements and helper texts, compact status card / quick actions / filter drawer / list header, condensed cards (thumbnail, name, price, buy orders only with a compact `↗` details button), logs collapsed by default, trimmed sell and pricing panels, 8 key market metrics, more compact account/balance-flip layouts, shorter timestamps, and narrow-screen wrapping.
 >
@@ -102,7 +102,7 @@ See [`extension/README.md`](extension/README.md) for full features and parameter
 
 [English](#sim--steam-inventory-manager) · **简体中文**
 
-> **v1.5.3 Beta —— 自定义显示货币单位与统一设置抽屉**：价格显示单位可选「钱包原币」、12 种预设货币（人民币 / 美元 / 欧元 / 英镑 / 港币 / 日元 / 卢布 / 韩元 / 新台币 / 新加坡元 / 澳元 / 加元，按实时参考汇率换算），或完全自定义单位符号与汇率（例如 `1 UAH = 7 积分`）；卡片、市场详情、定价与费用明细、确认弹窗、账号台账、倒余额列表全部按所选单位显示，并保留钱包原币小字对照（选择预设/自定义单位时小字回显钱包原币，实际挂牌与结算仍用 Steam 钱包币种）。全屏、界面语言、检查更新与价格显示单位统一收进一个「设置」抽屉，顶栏只保留 **⚙** 与 **×**；「定价 / 费用详情」入口移入底部出售抽屉、位于绿色「出售选中」按钮上方。
+> **v1.5.3 Beta —— 自定义显示货币单位与统一设置抽屉**：价格显示单位可选「钱包原币」、12 种预设货币（人民币 / 美元 / 欧元 / 英镑 / 港币 / 日元 / 卢布 / 韩元 / 新台币 / 新加坡元 / 澳元 / 加元，按实时参考汇率换算），或完全自定义单位符号与汇率（例如 `1 UAH = 7 积分`）；卡片、市场详情、定价与费用明细、确认弹窗、账号台账、倒余额列表全部按所选单位显示，并保留钱包原币小字对照（选择预设/自定义单位时小字回显钱包原币，实际挂牌与结算仍用 Steam 钱包币种）。全屏、界面语言、检查更新与价格显示单位统一收进一个「设置」抽屉，顶栏保留账号中心入口（新图标，紧邻 **⚙**）、**⚙** 与 **×**；「定价 / 费用详情」入口移入底部出售抽屉、位于绿色「出售选中」按钮上方。筛选抽屉按当前游戏动态生成：CS2 保留武器箱并可筛物品类型/稀有度，Dota 2 按类型/稀有度筛选，Steam 卡牌提供普通卡/闪卡；同时修复 UAH 历史价格三位小数被误判千分位导致 24h/30 日涨跌放大千倍的问题。
 >
 > **v1.5.2 Beta —— UI 精简优化**：主面板收窄至 500px，去掉装饰性几何元素与冗余说明；状态卡、快捷工具条、筛选抽屉、列表头、出售与定价面板、市场详情（仅保留 8 项核心指标）、账号抽屉与倒余额列表统一下调文字密度；卡片只保留缩略图、名称、价格与求购量，详情收为 `↗` 图标，日志默认折叠，时间戳缩短为 `MM-DD HH:mm`，并补充窄屏自动换行。
 >
@@ -118,7 +118,7 @@ See [`extension/README.md`](extension/README.md) for full features and parameter
 | 主面板 | 筛选与定价 | 确认上架 |
 |:---:|:---:|:---:|
 | <img src="docs/screenshots/panel_main.png" width="260" alt="SIM 主面板"> | <img src="docs/screenshots/panel_filter.png" width="260" alt="SIM 筛选与定价抽屉"> | <img src="docs/screenshots/panel_confirm.png" width="260" alt="SIM 确认上架弹窗"> |
-| **账号与库存** —— 状态卡、钱包余额、真实库存分类选择、压价条、`×N` 堆叠卡片与实时最低价。 | **筛选与定价** —— 全部 / 仅武器箱 / 排除武器箱，隐藏不可售或无底价物品，选择定价模式并预览、应用。 | **上架前核对** —— 买家共付与预计到手、逐行买家价与 ± 微调，取消或确认后串行上架。 |
+| **账号与库存** —— 状态卡、钱包余额、真实库存分类选择、压价条、`×N` 堆叠卡片与实时最低价。 | **筛选与定价** —— 全部 / 仅收藏，并按当前游戏动态显示武器箱、物品类型、稀有度或普通卡/闪卡筛选；隐藏不可售或无底价物品，选择定价模式并预览、应用。 | **上架前核对** —— 买家共付与预计到手、逐行买家价与 ± 微调，取消或确认后串行上架。 |
 
 **工具栏弹窗**：选择游戏分类并一键打开库存页，面板随后自动抓取库存与底价。
 
